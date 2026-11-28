@@ -1,0 +1,98 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Graduation bot (ADR 0154 § 10, BT-5304)
+# =======================================
+# Every test lands `incubating` in targets.toml. After 10 consecutive green nightlies on
+# a target it graduates to `blocking`: this workflow opens (or updates) the PR that
+# flips it. Graduation only makes the gate stricter, so it needs no owner REVIEW of its
+# substance. Demotion is weakening and is never done here.
+#
+# TOKEN. A PR opened with the default GITHUB_TOKEN does not trigger other workflows, so
+# its required checks would never run. Set the repository secret GRADUATION_BOT_TOKEN
+# (a fine-grained token or GitHub App token with contents: write and pull-requests:
+# write) to make the PR a normal one. Without it the PR is still opened and says so.
+# targets.toml is owner-gated by CODEOWNERS, which is advisory here, so the PR merges once
+# its required checks pass.
+
+name: Graduate
+
+on:
+  schedule:
+    # Daily, after the nightly gate run has had time to finish.
+    - cron: '47 8 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the graduations and open no PR'
+        type: boolean
+        default: false
+
+concurrency:
+  group: graduate
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+
+jobs:
+  graduate:
+    name: Open graduation PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Find tests with 10 consecutive green nightlies
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # `shell: bash` adds pipefail: a crash in graduate.ts must not hide behind tee.
+        shell: bash
+        run: npx tsx scripts/governance/graduate.ts ${{ inputs.dry_run && '--dry-run' || '' }} | tee graduation.log
+
+      - name: Open or update the graduation PR
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GRADUATION_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_BOT_TOKEN: ${{ secrets.GRADUATION_BOT_TOKEN != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- targets.toml; then
+            echo "nothing to graduate"
+            exit 0
+          fi
+          branch=bot/graduation
+          git config user.name "beamtalk-uat graduation bot"
+          git config user.email "noreply@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add targets.toml
+          git commit -m "Graduate tests to blocking (10 consecutive green nightlies)"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+          {
+            echo "ADR 0154 § 10: these tests were green in 10 consecutive nightly gate runs on the listed target, so they become \`blocking\` there."
+            echo
+            echo '```'
+            grep '^graduate:' graduation.log
+            echo '```'
+            echo
+            echo "This only makes the gate stricter. Demotion back to \`incubating\` is weakening and needs the owner (CLAUDE.md rule 2)."
+            if [ "$HAS_BOT_TOKEN" != "true" ]; then
+              echo
+              echo "> Opened with the default token, so required checks did not start. Set \`GRADUATION_BOT_TOKEN\` (see graduate.yml) or push an empty commit as the owner."
+            fi
+          } > body.md
+          if gh pr view "$branch" --json state --jq .state 2>/dev/null | grep -q OPEN; then
+            gh pr edit "$branch" --body-file body.md
+          else
+            gh pr create --head "$branch" --base main --title "Graduate tests to blocking" --body-file body.md
+          fi

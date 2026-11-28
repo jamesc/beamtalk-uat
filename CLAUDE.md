@@ -1,64 +1,150 @@
 # beamtalk-uat — agent guide
 
-> **Migration state (BT-5303, ADR 0154 Phase 0).** The new TypeScript harness
-> (Playwright Test + Zod; see `README.md`) now owns `just uat`, `just uat-local`
-> and `just test`, but it only runs a plumbing smoke so far. Everything below that
-> mentions scenarios, `projects/*/expect.toml`, `cargo test` or `BEAMTALK_UAT_BIN`
-> describes the **legacy Rust harness**, which keeps running until BT-5305 switches
-> `uat.yml`. Until then run it with `just legacy-uat [version]`,
-> `just legacy-uat-local <bin>` and `just legacy-test`. A green `just uat` does
-> **not** mean the legacy scenarios passed.
-
-This repo is the **acceptance gate** for Beamtalk (Linear epic BT-2253). It is a
-*separate consumer* of Beamtalk, modelled on the Swamp gate pattern
+This repo is the **acceptance gate** for Beamtalk (Linear epic BT-5302,
+[ADR 0154](https://github.com/jamesc/beamtalk/blob/main/docs/ADR/0154-uat-external-acceptance-gate-for-full-environments.md)).
+It is a *separate consumer* of Beamtalk, modelled on the Swamp gate pattern
 (<https://stack72.dev/the-gate-between-our-agent-code-and-our-users/>).
 
-## The one principle that matters
+## The rules (ADR 0154 § 2)
 
-**The released toolchain bundle is the artifact under test — not source.**
-The harness installs a published `beamtalk-<version>` release (the same bundle a
-user installs) and drives it through real `beamtalk.toml` projects:
-`beamtalk build`, `beamtalk run`. We never build Beamtalk from source here.
+Read these before you touch anything. They are not suggestions.
 
-**Tests are more accurate than the code under test.** When a UAT scenario fails,
-the default assumption is that **the Beamtalk toolchain must change, not the
-scenario**. A scenario encodes a user-facing contract; if behaviour drifts from
-it, that is the regression. Only weaken a scenario when the contract itself was
-wrong — and say so explicitly.
+1. **Tests are more accurate than the code under test.** When a test fails, the
+   default assumption is that Beamtalk (the toolchain, IDE, extension or
+   installer) must change, not the test.
+2. **Never weaken, relax, skip or update a test, schema or threshold to match
+   current behaviour unless the owner explicitly asks you to update the UAT.**
+   That covers:
+   - loosening a Zod schema;
+   - raising a perf threshold or multiplier;
+   - widening a timeout, or adding a retry;
+   - adding a target or OTP exclusion;
+   - demoting a `blocking` test to `incubating`;
+   - changing the perf method;
+   - `.skip`, `.fixme`, `.only`, or deleting an `expect(`, a `.parse(`, a `test(`
+     or a `step(`.
+3. **Every red files a Linear Bug** against `BT`. (`triage.yml` will automate it,
+   BT-5309; until then you file it. See [Filing a Bug](#filing-a-bug).)
+4. **Every regression gets a permanent test.** A bug found against a published
+   artifact by hand, by a user or by a downstream package is not closed until uat
+   has a test that fails on the broken release and passes on the fixed one.
+   BT-5283 and BT-5264 are the first two.
+5. **Independence.** uat never imports, vendors or builds Beamtalk source. The
+   *published artifacts* are what is under test, installed the way a user installs
+   them, with only what a user has (ADR § 1, the user-only rule).
 
-## When something fails: file a Linear Bug
+Adding tests, steps, assertions or schemas needs no owner review: the suite is
+meant to compound. Making it weaker does, and it is enforced (next section).
 
-This gate exists to **catch toolchain regressions** — so a failure is a finding,
-not a chore to route around. **On any failure, file a Linear issue (type `Bug`)
-against the Beamtalk (`BT`) project.** This applies to:
+## What enforces rule 2
 
-- a red UAT scenario (`just uat` / `cargo test`), on any platform;
-- a crash, panic, or unexpected behaviour from the released bundle hit *while
-  developing* scenarios (build/run/CLI/REPL/MCP/LSP) — even if no scenario
-  asserts it yet;
+`CLAUDE.md` alone is not a gate. Two things back it up, and the owner has decided that
+**these checks are the enforced gate; a required code-owner review is not**:
+
+- **`governance.yml` (a tripwire, not proof; required check `Governance`).** It diffs
+  `tests/**` and `lib/**` and fails, pending an APPROVED review from the owner (a
+  user, not an App) on the head SHA, if a PR deletes a line with `expect(` or
+  `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or
+  changes the constants in `lib/bench.ts`. A determined refactor can evade it. Do not
+  restructure code to dodge it. If it fires on a legitimate change, say so in the PR
+  and let the owner decide.
+- **The Claude review (`Claude BeamTalk Review`, required).**
+- **`CODEOWNERS` is advisory.** Every expected value that is not written inline in a
+  test step lives in an owner-gated path: `schemas/**`, `bench/thresholds.toml`,
+  `targets.toml`, `playwright.config.ts`, `.github/**`, `CODEOWNERS`, and
+  `scripts/governance/**` (the tripwire's own code). The owner is auto-requested as
+  reviewer on them, but branch protection does not require that review. Treat these
+  paths as owner-gated anyway (rule 2). Branch protection is a repo setting only the
+  owner changes (see [README § Governance](./README.md#governance)); do **not** try.
+
+**Agents open PRs as the Claude GitHub App, never under the owner's user account.**
+GitHub does not let an author approve their own PR, so a PR opened as the owner can
+never get the owner's review (the tripwire needs one). If the only identity you have is
+the owner's, say so in
+the PR and do not present a self-authored PR as reviewed.
+
+## Incubating and blocking (`targets.toml`)
+
+Every gated test is listed in `targets.toml` with a status, its declared targets and
+OTP legs, and any exclusion with its **product** reason (ADR § 10):
+
+- Every new test, step, target or OTP leg **lands `incubating`**. It runs
+  everywhere and a red files a Bug, but a red incubating test **never fails the gate
+  result**. This is how a test that is red on purpose can land without freezing a release.
+- It graduates to `blocking` after **10 consecutive green nightlies on that
+  target**. `graduate.yml` opens that PR; graduation only makes the gate stricter,
+  so it needs no review of its substance.
+- **Demotion back to `incubating` is weakening (rule 2) and needs the owner.**
+- A test that runs but is **not listed** in `targets.toml` fails its leg: add it
+  (as `incubating`) in the same PR.
+
+## Filing a Bug
+
+The gate exists to **catch toolchain regressions**, so a failure is a finding, not a
+chore to route around. **On any red, file a Linear issue (type `Bug`) against the
+Beamtalk (`BT`) project.** That covers:
+
+- a red test on any target, **including a red `incubating` test**;
+- a crash, panic or unexpected behaviour from the released bundle hit *while
+  developing* tests (build / run / CLI / REPL / MCP / LSP), even if no test asserts it yet;
 - a contract drift you notice by hand against the installed toolchain.
 
-Do **not** silently work around a toolchain bug or weaken a scenario to make it
-pass. If a scenario must change because the *contract* was wrong, say so in the
-issue and the commit.
+Do **not** silently work around a toolchain bug or weaken a test to make it pass.
+If a test must change because the *contract* was wrong, say so in the issue and the
+commit, and get the owner's explicit say-so first (rule 2).
 
-**Filing (use the Linear MCP `save_issue` tool — `streamlinear-cli` is not
-installed here):**
+Use the Linear MCP `save_issue` tool (`streamlinear-cli` is not installed here):
 
-- Team `BT`, assignee `me`, priority 3 (raise for data-loss / crash-on-trivial-input).
-- Labels: `Bug` (issue type) + one **Item Area** (`cli`, `repl`, `runtime`,
-  `codegen`, `parser`, `stdlib`, `class-system`, `lsp`) + one **Item Size**
-  (`S`/`M`/`L`/`XL`) + `agent-ready` (or `needs-spec` if under-specified).
-- Body: the failing command / scenario name, the **released version under test**
-  (`BEAMTALK_UAT_VERSION` / `tc.version`), expected vs actual, and a minimal
-  repro. Note it was surfaced by beamtalk-uat.
-- If you add or keep a scenario that stays red until the bug is fixed, link the
-  issue from the scenario's `expect.toml` comment.
+- Team `BT`, assignee `me`, priority 3 (raise for data loss or a crash on trivial input).
+- Labels: `Bug` (issue type) + one **Item Area** (`cli`, `repl`, `runtime`, `codegen`,
+  `parser`, `stdlib`, `class-system`, `lsp`) + one **Item Size** (`S`/`M`/`L`/`XL`) +
+  `agent-ready` (or `needs-spec` if under-specified).
+- Body: the failing test ID and command, the **released version under test**
+  (`BEAMTALK_UAT_VERSION`, or the version in `.uat/toolchain.json`), expected vs
+  actual, and a minimal repro. Note it was surfaced by beamtalk-uat.
+- If a test stays red until the bug is fixed, link the issue from the test.
 
-Example: BT-2476 (`beamtalk new` scaffolds a project that fails its own
-`fmt-check`) — found via the `cli_*` scenarios, exactly the drift this gate is for.
+Example: BT-2476 (`beamtalk new` scaffolds a project that fails its own `fmt-check`)
+was found by the `cli_*` scenarios, which is exactly the drift this gate is for.
 
-## Layout
+## Working on the harness (TypeScript: Playwright Test + Zod)
+
+`README.md` has the layout and how a run works. In short:
+
+```sh
+just install    # npm ci
+just test       # the harness's tests of itself (hermetic, no toolchain, no network)
+just uat        # the gate vs the latest release (needs gh, Erlang/OTP)
+just uat edge   # ... vs the rolling edge pre-release
+just uat-local ~/.beamtalk/bin/beamtalk   # ... vs a binary you already have
+```
+
+Selectors: `latest | edge | nightly | vX.Y.Z | local:<path>` (`BEAMTALK_UAT_VERSION`).
+If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
+**skipped** cleanly; a missing pinned version or `latest` fails loudly.
+
+- Tests live in `tests/smoke/` (gated; listed in `targets.toml`) and
+  `tests/harness/` (tests *of the harness*; hermetic, not gated by `targets.toml`).
+  Import `test`/`expect` from `lib/index.ts`; drive the toolchain through the `uat`
+  handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). Stop every process you spawn.
+- A new gated test needs a `[[test]]` entry in `targets.toml` (`incubating`). The
+  harness self-test `every test in the gated project is listed` enforces it.
+- Zod schemas in `schemas/` are owner-gated: you may add to them, not loosen them.
+- Run `just test` and `npm run typecheck` before you push.
+- Setup or the pre-push hook failing is a finding too: report the error. Never work
+  around it with `--no-verify`.
+
+## Migration state (BT-5303 / BT-5305, ADR 0154 Phase 0)
+
+The TypeScript harness owns `just uat`, `just uat-local` and `just test`, but it only
+runs a plumbing smoke so far. The **legacy Rust harness** (the sections below, plus
+`src/`, `tests/*.rs`, `projects/*/expect.toml`, `Cargo.*`, `uat.yml`) keeps running
+until BT-5305 switches `uat.yml` and deletes it. Until then run it with
+`just legacy-uat [version]`, `just legacy-uat-local <bin>` and `just legacy-test`.
+A green `just uat` does **not** mean the legacy scenarios passed. Rules 1 to 5 apply to
+the legacy scenarios too: do not weaken an `expect.toml`.
+
+## Legacy Rust harness — layout
 
 | Path | What |
 | --- | --- |
@@ -69,9 +155,9 @@ Example: BT-2476 (`beamtalk new` scaffolds a project that fails its own
 | `projects/<name>/` | A real Beamtalk package under test — `beamtalk.toml`, sources in `src/`, optional BUnit tests in `test/`, and an `expect.toml` declaring the assertion surface. |
 | `tests/scenarios.rs` | General driver test — auto-discovers and runs all `expect.toml` scenarios. |
 | `tests/smoke.rs` | Original smoke test (version check + direct BUnit invocation). |
-| `Justfile` | `just uat [version]` runs the suite; `just uat-local <bin>` against a local binary. |
+| `Justfile` | `just legacy-uat [version]` runs the legacy suite; `just legacy-uat-local <bin>` against a local binary. |
 
-## Assertion surfaces
+### Legacy assertion surfaces
 
 * **`beamtalk test` (BUnit)** — the default. Deterministic pass/fail via exit
   code; a `test/*.bt` `TestCase` asserts with `self assert: expr equals: value`.
@@ -111,13 +197,13 @@ Example: BT-2476 (`beamtalk new` scaffolds a project that fails its own
   other tools take raw `arguments` JSON. One scenario per tool/behaviour
   (`projects/mcp_*`).
 
-## Running
+### Running the legacy harness
 
 ```sh
-just uat              # latest release
-just uat v0.4.0       # a specific release
-just uat nightly      # rolling nightly
-just uat-local ~/.beamtalk/bin/beamtalk   # an already-installed binary
+just legacy-uat              # latest release
+just legacy-uat v0.4.0       # a specific release
+just legacy-uat nightly      # rolling nightly
+just legacy-uat-local ~/.beamtalk/bin/beamtalk   # an already-installed binary
 ```
 
 Selection env vars: `BEAMTALK_UAT_VERSION` (`latest`/`nightly`/`edge`/`vX.Y.Z`)
@@ -129,7 +215,7 @@ what `ci.yml`'s per-PR e2e gate installs. If a rolling pre-release
 rather than failing it (BT-2497); a missing *pinned* version (`vX.Y.Z`) or
 `latest` still fails loudly.
 
-## Requirements
+### Legacy requirements
 
 * `gh` (authenticated) — downloads release assets from `jamesc/beamtalk`.
 * Erlang/OTP on PATH — `beamtalk build`/`run` need a BEAM runtime.
@@ -143,7 +229,7 @@ are our own data, not the artifact under test — so scenario parsing uses `toml
 `serde` (which is what makes the `[[scenario]]` / `[[step]]` tables below
 possible). Don't re-litigate this; see BT-2480.
 
-## Adding a scenario
+### Adding a legacy scenario
 
 The general scenario driver (BT-2450) auto-discovers every `projects/<name>/`
 directory that contains an `expect.toml`. No per-scenario Rust test code needed.
@@ -248,4 +334,4 @@ directory that contains an `expect.toml`. No per-scenario Rust test code needed.
    Combine both forms with `[[scenario.step]]` (a stepped scenario inside a
    fanned-out file).
 
-4. Done — `just uat` picks it up automatically via `tests/scenarios.rs`.
+4. Done — `just legacy-uat` picks it up automatically via `tests/scenarios.rs`.

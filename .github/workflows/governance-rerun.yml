@@ -1,0 +1,60 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Re-evaluates the Governance tripwire when a review changes (BT-5304)
+# ====================================================================
+# governance.yml reads the owner's approval from the reviews API, and that approval
+# arrives after the check ran. Instead of producing a second `Governance` check (which
+# might not attach to the PR head), re-run the original `pull_request` run for the head
+# SHA: it re-reads the reviews, and its result is the one branch protection sees.
+#
+# This job is deliberately NOT named `Governance`, so it can never satisfy or replace
+# the required check. A fork PR gets a read-only token here and cannot re-run: fork
+# PRs are not accepted in this repo, and the owner re-runs the check by hand if one is.
+
+name: Governance re-run
+
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+# Its own group: it must never cancel an in-flight governance run.
+concurrency:
+  group: governance-rerun-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    name: Re-run Governance after a review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Re-run the Governance run for the head SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            row="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow governance.yml --event pull_request \
+              --commit "$HEAD_SHA" --limit 1 --json databaseId,status --jq '.[0] | "\(.databaseId) \(.status)"')"
+            id="${row% *}"; status="${row#* }"
+            if [ -z "$id" ] || [ "$id" = "null" ]; then
+              echo "::notice title=governance::no Governance run for ${HEAD_SHA:0:7} yet; nothing to re-run"
+              exit 0
+            fi
+            if [ "$status" = "completed" ]; then
+              gh run rerun "$id" --repo "$GITHUB_REPOSITORY"
+              echo "re-ran Governance run $id"
+              exit 0
+            fi
+            echo "Governance run $id is $status; waiting"
+            sleep 20
+          done
+          echo "::error title=governance::the Governance run never completed"
+          exit 1

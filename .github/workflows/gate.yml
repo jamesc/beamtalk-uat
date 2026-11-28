@@ -28,6 +28,9 @@
 
 name: Gate
 
+# The channel is in the run title so graduate.yml can find the nightly runs.
+run-name: ${{ format('Gate · {0} · {1}', github.event.client_payload.channel || inputs.version || 'release', github.event.client_payload.version || github.event.client_payload.tag || '') }}
+
 on:
   repository_dispatch:
     types: [beamtalk-artifact, beamtalk-release]
@@ -126,6 +129,12 @@ jobs:
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
       BEAMTALK_UAT_LEG: ${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
+      # What scripts/governance/gate-result.ts needs to look up the leg in targets.toml.
+      BEAMTALK_UAT_TARGET: ${{ matrix.target }}
+      BEAMTALK_UAT_OTP_ROLE: ${{ matrix.otp_role }}
+      BEAMTALK_UAT_CHANNEL: ${{ needs.resolve.outputs.channel }}
+      # Whole project on this leg (no grep, one shard): an absent blocking test is a red.
+      BEAMTALK_UAT_COMPLETE: ${{ matrix.grep == '' && matrix.shards == 1 }}
       CI: 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
@@ -162,12 +171,27 @@ jobs:
         shell: bash
         run: npm run install-toolchain
 
-      - name: Run the gate
+      # Playwright's own exit code is NOT the leg's result: a red incubating test must
+      # not fail the gate (ADR 0154 § 10). The next step decides from targets.toml.
+      - name: Run the tests
         shell: bash
         run: |
           args=(--project=smoke --trace off --shard="${{ matrix.shard }}/${{ matrix.shards }}")
           if [ -n "${{ matrix.grep }}" ]; then args+=(--grep "${{ matrix.grep }}"); fi
-          npx playwright test "${args[@]}"
+          npx playwright test "${args[@]}" || echo "playwright exited $? -- the gate result step decides"
+
+      - name: Gate result (blocking reds fail the leg; incubating reds do not)
+        shell: bash
+        run: npx tsx scripts/governance/gate-result.ts
+
+      - name: Upload the leg's gate result (read by graduate.yml)
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: gate-result-${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: test-results/gate-result.json
+          retention-days: 30
+          if-no-files-found: ignore
 
       - name: Upload report and failure bundles
         if: always()

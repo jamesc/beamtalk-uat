@@ -1,0 +1,199 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// targets.toml's per-test status (incubating/blocking), the gate result computed from
+// it, and graduation (ADR 0154 § 10, BT-5304).
+
+import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { collectResults, evaluateLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
+import { applyGraduations, findGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
+import { parseTargets } from '../../lib/targets.ts';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const real = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+
+const T = (extra: string) => `
+[targets.linux-x86_64]
+runner = "ubuntu-24.04"
+required = ["edge"]
+[targets.macos-arm64]
+runner = "macos-15"
+required = ["edge"]
+[[leg]]
+target = "linux-x86_64"
+otp = "min"
+channels = ["edge"]
+[[leg]]
+target = "macos-arm64"
+otp = "max"
+channels = ["edge"]
+${extra}`;
+
+const ENTRIES = `
+# a comment that must survive
+[[test]]
+id = "smoke/a.test.ts::alpha"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "smoke/a.test.ts::beta"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64"]
+otp = ["min", "max"]
+[[test.exclude]]
+target = "macos-arm64"
+reason = "the product has no such feature on macOS arm64"
+`;
+
+/** A report in Playwright's JSON shape: top suite = file, specs = tests. */
+function report(outcomes: Record<string, 'expected' | 'unexpected' | 'skipped'>, errors: string[] = []): PlaywrightReport {
+  return {
+    errors: errors.map((message) => ({ message })),
+    suites: [
+      {
+        title: 'smoke/a.test.ts',
+        file: 'smoke/a.test.ts',
+        specs: Object.entries(outcomes).map(([title, status]) => ({ title, file: 'smoke/a.test.ts', tests: [{ status }] })),
+      },
+    ],
+  };
+}
+
+test('every test in the gated project is listed in targets.toml, and nothing stale is', () => {
+  const out = execFileSync(process.execPath, [join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--list', '--project=smoke', '--reporter=json'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const ran = collectResults(JSON.parse(out) as PlaywrightReport).map((r) => r.id).sort();
+  const listed = parseTargets(real).test.map((t) => t.id).sort();
+  expect(listed).toEqual([...new Set(ran)]);
+});
+
+test('the real targets.toml entries declare targets and give every exclusion a product reason', () => {
+  const t = parseTargets(real);
+  for (const e of t.test) {
+    expect(e.targets.length, e.id).toBeGreaterThan(0);
+    for (const x of e.exclude) expect(x.reason.length, `${e.id} exclusion reason`).toBeGreaterThanOrEqual(10);
+  }
+});
+
+test('a red incubating test never fails the leg; a red blocking test does', () => {
+  const targets = parseTargets(T(ENTRIES));
+  const leg = { target: 'linux-x86_64', otp: 'min' } as const;
+  const inc = evaluateLeg(report({ alpha: 'unexpected', beta: 'expected' }), targets, leg);
+  expect(inc.verdict).toBe('pass');
+  expect(inc.incubating_failures).toEqual(['smoke/a.test.ts::alpha']);
+  const blk = evaluateLeg(report({ alpha: 'expected', beta: 'unexpected' }), targets, leg);
+  expect(blk.verdict).toBe('fail');
+  expect(blk.blocking_failures).toEqual(['smoke/a.test.ts::beta']);
+});
+
+test('flaky (green only on a retry) is red, not green', () => {
+  const r = report({ alpha: 'expected', beta: 'flaky' as never });
+  expect(evaluateLeg(r, parseTargets(T(ENTRIES)), { target: 'linux-x86_64', otp: 'min' }).verdict).toBe('fail');
+});
+
+test('a skipped blocking test fails the leg; an absent one fails a complete leg only', () => {
+  const targets = parseTargets(T(ENTRIES));
+  const leg = { target: 'linux-x86_64', otp: 'min' } as const;
+  const skipped = evaluateLeg(report({ alpha: 'expected', beta: 'skipped' }), targets, leg);
+  expect(skipped.verdict).toBe('fail');
+  expect(skipped.blocking_not_run).toEqual(['smoke/a.test.ts::beta']);
+  // beta never ran at all (renamed, removed, or stopped by the globalTimeout)
+  expect(evaluateLeg(report({ alpha: 'expected' }), targets, leg).verdict).toBe('pass'); // grep/shard leg: unknowable
+  expect(evaluateLeg(report({ alpha: 'expected' }), targets, leg, { complete: true }).verdict).toBe('fail');
+  // an incubating test that is skipped or absent never fails the leg
+  expect(evaluateLeg(report({ alpha: 'skipped', beta: 'expected' }), targets, leg, { complete: true }).verdict).toBe('pass');
+});
+
+test('an unlisted test or a report error fails the leg', () => {
+  const targets = parseTargets(T(ENTRIES));
+  const leg = { target: 'linux-x86_64', otp: 'min' } as const;
+  const unlisted = evaluateLeg(report({ alpha: 'expected', beta: 'expected', gamma: 'expected' }), targets, leg);
+  expect(unlisted.verdict).toBe('fail');
+  expect(unlisted.unlisted).toEqual(['smoke/a.test.ts::gamma']);
+  expect(evaluateLeg(report({ alpha: 'expected' }, ['worker crashed']), targets, leg).verdict).toBe('fail');
+});
+
+test('an exclusion or an undeclared OTP role takes the test off that leg', () => {
+  const targets = parseTargets(T(ENTRIES));
+  // beta is excluded on macos-arm64: a red there does not gate (and does not count as a result).
+  const r = evaluateLeg(report({ alpha: 'expected', beta: 'unexpected' }), targets, { target: 'macos-arm64', otp: 'max' });
+  expect(r.verdict).toBe('pass');
+  expect(r.results['smoke/a.test.ts::beta']).toBeUndefined();
+});
+
+test('an exclusion on an undeclared target, or a vague reason, is rejected', () => {
+  const bad = (body: string) => () => parseTargets(T(body));
+  expect(bad(`[[test]]\nid = "x::y"\nstatus = "incubating"\ntargets = ["linux-x86_64"]\notp = ["min"]\n[[test.exclude]]\ntarget = "macos-arm64"\nreason = "does not exist there"\n`)).toThrow(/undeclared target/);
+  expect(bad(`[[test]]\nid = "x::y"\nstatus = "incubating"\ntargets = ["linux-x86_64"]\notp = ["min"]\n[[test.exclude]]\ntarget = "linux-x86_64"\nreason = "flaky"\n`)).toThrow();
+  expect(bad(`[[test]]\nid = "x::y"\nstatus = "wip"\ntargets = ["linux-x86_64"]\notp = ["min"]\n`)).toThrow();
+});
+
+// ── Graduation ─────────────────────────────────────────────────────────────
+
+function nightly(n: number, mut: (i: number) => { alphaLinux?: 'passed' | 'failed'; alphaMac?: 'passed' | 'failed' } = () => ({})): NightlyRun[] {
+  return Array.from({ length: n }, (_, i) => {
+    const m = mut(i);
+    const id = 'smoke/a.test.ts::alpha';
+    const leg = (target: 'linux-x86_64' | 'macos-arm64', otp: 'min' | 'max', o: 'passed' | 'failed') => ({
+      target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], unlisted: [], blocking_not_run: [], errors: [], results: { [id]: o },
+    });
+    return { runId: 1000 - i, legs: [leg('linux-x86_64', 'min', m.alphaLinux ?? 'passed'), leg('macos-arm64', 'max', m.alphaMac ?? 'passed')] };
+  });
+}
+
+const TOML = T(ENTRIES);
+
+test('10 consecutive green nightlies on every target flips the test to blocking, keeping comments', () => {
+  const grads = findGraduations(TOML, nightly(GRADUATION_STREAK));
+  expect(grads).toEqual([
+    { id: 'smoke/a.test.ts::alpha', target: 'linux-x86_64' },
+    { id: 'smoke/a.test.ts::alpha', target: 'macos-arm64' },
+  ]);
+  const out = applyGraduations(TOML, grads);
+  expect(out).toContain('# a comment that must survive');
+  const alpha = parseTargets(out).test.find((t) => t.id.endsWith('alpha'))!;
+  expect(alpha.status).toBe('blocking');
+  expect(alpha.status_by_target).toEqual({});
+  // beta was already blocking and is untouched
+  expect(parseTargets(out).test.find((t) => t.id.endsWith('beta'))).toEqual(parseTargets(TOML).test.find((t) => t.id.endsWith('beta')));
+});
+
+test('graduating on one target sets a per-target override and leaves the test incubating elsewhere', () => {
+  const history = nightly(GRADUATION_STREAK, () => ({ alphaMac: 'failed' }));
+  const grads = findGraduations(TOML, history);
+  expect(grads).toEqual([{ id: 'smoke/a.test.ts::alpha', target: 'linux-x86_64' }]);
+  const alpha = parseTargets(applyGraduations(TOML, grads)).test.find((t) => t.id.endsWith('alpha'))!;
+  expect(alpha.status).toBe('incubating');
+  expect(alpha.status_by_target).toEqual({ 'linux-x86_64': 'blocking' });
+  // ...and the second graduation completes it
+  const again = applyGraduations(applyGraduations(TOML, grads), [{ id: 'smoke/a.test.ts::alpha', target: 'macos-arm64' }]);
+  expect(parseTargets(again).test.find((t) => t.id.endsWith('alpha'))!.status).toBe('blocking');
+});
+
+test('9 nightlies, or one red anywhere in the last 10, graduates nothing', () => {
+  expect(findGraduations(TOML, nightly(9))).toEqual([]);
+  expect(findGraduations(TOML, nightly(12, (i) => (i === 9 ? { alphaLinux: 'failed' } : {})))).toEqual([{ id: 'smoke/a.test.ts::alpha', target: 'macos-arm64' }]);
+  // a red OLDER than the streak window does not matter
+  expect(findGraduations(TOML, nightly(12, (i) => (i === 10 ? { alphaLinux: 'failed' } : {}))).length).toBe(2);
+});
+
+test('a night where a target did not report breaks its streak', () => {
+  const history = nightly(GRADUATION_STREAK);
+  history[3] = { ...history[3]!, legs: history[3]!.legs.filter((l) => l.target !== 'macos-arm64') };
+  expect(findGraduations(TOML, history)).toEqual([{ id: 'smoke/a.test.ts::alpha', target: 'linux-x86_64' }]);
+});
+
+test('shards of one leg merge, and a failure in any shard wins', () => {
+  const [a, b] = nightly(1)[0]!.legs;
+  const merged = mergeLegs([a!, { ...a!, results: { 'smoke/a.test.ts::alpha': 'failed' as const } }, b!]);
+  expect(merged).toHaveLength(2);
+  expect(merged.find((l) => l.target === 'linux-x86_64')!.results['smoke/a.test.ts::alpha']).toBe('failed');
+});

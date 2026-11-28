@@ -1,9 +1,11 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 #
-# Targets, runners and the per-target OTP assignment (ADR 0154 § 3).
+# Targets, runners, the per-target OTP assignment (ADR 0154 § 3) and the status of
+# every gated test (§ 10).
 # OWNER-GATED: exclusions and incubating/blocking status live here, so changes
-# need a code-owner review (ADR § 2). Do not add an exclusion to make CI green.
+# need a code-owner review (ADR § 2). Do not add an exclusion to make CI green,
+# and never demote a blocking test: that is weakening (CLAUDE.md rule 2).
 #
 # Runners are the images beamtalk's release/edge/nightly workflows build on
 # (pinned in BT-5306). `required` lists the channels in which a missing asset for
@@ -66,3 +68,40 @@ target = "windows-x86_64"
 otp = "max"
 channels = ["nightly", "release"]
 shards = 1
+
+# ── Gated tests (ADR 0154 § 10) ──────────────────────────────────────────
+# One [[test]] per test in the gated project (`smoke` today) and nothing else: the
+# `harness` project tests the harness itself and is not gated here. The runner
+# (scripts/governance/gate-result.ts) reads this file, and a test that runs but is not
+# listed fails its leg, so a new test cannot slip in un-classified.
+#
+#   id      <file under tests/>::<title>  (nested describes joined with " › ")
+#   status  "incubating" | "blocking". EVERY new test starts incubating: it runs
+#           everywhere and a red files a Bug, but a red incubating test never fails the
+#           gate. It graduates to blocking after 10 consecutive green nightlies on a
+#           target; graduate.yml opens that PR and it needs no owner review.
+#           Demotion back to incubating is weakening and needs the owner.
+#   status_by_target  per-target override of `status`, written by the graduation bot
+#           when a test graduates on one target before the others.
+#   targets / otp  the legs the test is declared for (otp is the min or max major role
+#           of [[leg]] above). A leg outside this set does not gate the test.
+#   [[test.exclude]]  target (and optionally otp) the test does not run on, with the
+#           PRODUCT reason. "CI is flaky" is not a reason. Needs the owner.
+
+[[test]]
+id = "smoke/plumbing.test.ts::the installed bundle reports a version"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "smoke/plumbing.test.ts::the harness env is isolated from the runner"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "smoke/plumbing.test.ts::beamtalk new scaffolds a project that builds"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]

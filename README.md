@@ -43,7 +43,9 @@ on `PATH` is that major.
 | `lib/artifacts.ts` | The failure bundle. |
 | `lib/index.ts` | The test API: `test`, `expect`, and the per-test `uat` handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). |
 | `schemas/` | Zod: the dispatch payloads, the resolve manifest, the installed-toolchain record. |
-| `targets.toml` | Targets, runner images and the per-target OTP legs (owner-gated). |
+| `targets.toml` | Targets, runner images, the per-target OTP legs, and every gated test's status (`incubating`/`blocking`), declared targets and exclusions (owner-gated). |
+| `CODEOWNERS` | The owner-gated paths (see [Governance](#governance)). |
+| `scripts/governance/` | The `governance.yml` tripwire (`check-diff.ts`, `rules.ts`), the per-leg gate result (`gate-result.ts`) and the graduation bot (`graduate.ts`). Owner-gated. |
 | `scripts/resolve.ts` | Entry point of the `resolve` job. `scripts/prepare-toolchain.ts` installs the toolchain before `playwright test`. |
 | `tests/harness/` | Tests **of the harness** (project `harness`): resolver, matrix, selector, proc, env, and a nested run that proves the failure bundle and leak checks. |
 | `tests/smoke/` | A plumbing smoke against the real bundle (project `smoke`). Journeys, contracts and adversarial tests arrive in later phases (ADR § 5). |
@@ -87,12 +89,85 @@ test('the bundle reports a version', { tag: '@max-otp' }, async ({ uat }) => {
 Stop every long-lived process you `uat.spawn` before the test ends. Tag a test
 `@max-otp` to include it in linux's max-major leg.
 
+**Every gated test (in `tests/smoke/`, and later layers) needs a `[[test]]` entry in
+`targets.toml`**, id `<file under tests/>::<title>`, status `incubating`. A test that
+runs but is not listed fails its leg, and the harness self-test
+`every test in the gated project is listed` fails the PR. A red `incubating` test
+files a Bug but never fails the gate result; after 10 consecutive green nightlies on a
+target, `graduate.yml` opens a PR that makes it `blocking` there.
+
+## Governance
+
+The rules are in [`CLAUDE.md`](./CLAUDE.md) (and `AGENTS.md`, which says the same).
+ADR 0154 § 2 and § 10 define the mechanisms; this section is how they are wired and
+what the **owner** has to switch on.
+
+| Mechanism | Where | What it does |
+| --- | --- | --- |
+| Code owners (advisory) | `CODEOWNERS` | `schemas/**`, `bench/thresholds.toml`, `targets.toml`, `playwright.config.ts`, `.github/**`, `CODEOWNERS` and `scripts/governance/**` are owned by the owner, who is auto-requested as reviewer when a PR touches them. All expected values that are not inline in a test step live there. **Advisory:** branch protection does not require a code-owner review (owner decision, see below). |
+| Tripwire | `.github/workflows/governance.yml` (required check `Governance`) | Diffs `tests/**` and `lib/**` against the base. Fails, pending an APPROVED review from the owner (read from the reviews API: the owner's login, `type: User` not an App, on the **head SHA**), when a PR deletes a line with `expect(` or `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or changes the constants in `lib/bench.ts`. `governance-rerun.yml` re-runs it for the head SHA when a review is submitted or dismissed. The checker runs from the **base** revision, and the owner login is read from the base's `CODEOWNERS`, so a PR cannot weaken the check that judges it. It is a **tripwire, not proof**: a re-indented or moved line is not a deletion, and a determined refactor can evade it. Together with the Claude review it is the enforced gate. Fixture tests: `tests/harness/governance.test.ts`. |
+| Incubating / blocking | `targets.toml`, `scripts/governance/gate-result.ts`, `gate.yml` | Each leg's result is computed from `targets.toml`, not from Playwright's exit code: a red `blocking` test (on a target and OTP role it declares), an unlisted test or a report error fails the leg; a red `incubating` test is a warning plus a Bug to file. |
+| Graduation bot | `.github/workflows/graduate.yml`, `scripts/governance/graduate.ts` | Daily. Reads the last 10 completed nightly gate runs (the `gate-result-*` artifacts) and opens one PR (`bot/graduation`) flipping a test to `blocking` on each target where it was green in all 10. It never demotes. |
+
+**Who opens PRs.** The policy (ADR 0154 § 2) is that agents open PRs as the **Claude
+GitHub App**, never under the owner's user account, because an author cannot approve
+their own PR. *Today* the agent sessions authenticate as the owner's account, so an
+agent PR that fires the tripwire cannot get the owner's approval from GitHub.
+Resolving that is an owner action (give agents the App identity, or have the owner
+decide how such a PR merges).
+
+### Enforcement: checks only (owner decision)
+
+The owner decided **not** to require a code-owner review on `main`. The enforced gate is
+the required status checks: the `Governance` tripwire plus the Claude review.
+`CODEOWNERS` stays so the owner is auto-requested on the owner-gated paths, but that is
+**advisory**: nothing blocks a merge on it. (ADR 0154 § 2 describes a required code-owner
+review; this repo deliberately enforces less, and this section is the record of that.)
+
+### Settings only the owner can apply
+
+Branch protection is a repository setting. Agents do not change it (and cannot). The
+owner applies the following under **Settings → Rules → Rulesets → New branch ruleset**
+(or classic branch protection) for target `main`:
+
+1. **Require a pull request before merging.** Required approvals: **0**. Do **not**
+   enable *Require review from Code Owners*.
+2. **Require status checks to pass.** Do **not** require the branch to be up to date.
+   Add these, with exactly these names:
+   - `Governance`
+   - `Claude BeamTalk Review`
+   - `Harness (typecheck, self-tests) · ubuntu-24.04`
+   - `Harness (typecheck, self-tests) · windows-2022`
+   - `Smoke vs edge (selector path)`
+3. **No bypass list** (no admin bypass).
+4. **Block force pushes** and **restrict deletions**.
+5. **Settings → Actions → General:** enable *Allow GitHub Actions to create and
+   approve pull requests* (the `Claude Review` bot posts an APPROVE).
+6. **Graduation token:** add the repository secret `GRADUATION_BOT_TOKEN` (a
+   fine-grained token or GitHub App token with `contents: write` and
+   `pull-requests: write`). A PR opened with the default `GITHUB_TOKEN` does not start
+   other workflows, so its required checks would never run. The graduation PR changes
+   only `targets.toml`, so with these settings it merges once its checks pass.
+
+Consequences to know: (a) a PR that fires the tripwire needs the owner's APPROVED review
+as a user, which GitHub does not allow when the owner is also the author; with no bypass
+such a PR can only merge if it is authored under another identity (the Claude App).
+(b) `claude-review.yml` only reviews PRs authored by `jamesc`; a PR authored by the App
+is skipped by it (a skipped required job counts as passing).
+Composed, (a) and (b) leave a gap once agents use the App identity: an App-authored PR
+that touches an owner-gated path outside `tests/**`/`lib/**` (`schemas/**`,
+`targets.toml`, `bench/thresholds.toml`, `playwright.config.ts`, `scripts/governance/**`)
+gets no review from any mechanism. It is moot today (agents authenticate as the owner,
+so the Claude review runs). Widen `claude-review.yml`'s author condition before that
+changes.
+
 ## Workflow triggers
 
 `gate.yml` runs on `repository_dispatch` `beamtalk-artifact` (the ADR § 3 payload),
 `repository_dispatch` `beamtalk-release` (legacy `{version, tag}`, accepted until the
 release after Phase 0) and `workflow_dispatch` with a selector. `ci.yml` runs the
 harness self-tests (Linux and Windows) and a smoke against `edge` on every PR.
+`governance.yml` runs on every PR and review; `graduate.yml` runs daily.
 
 ---
 
