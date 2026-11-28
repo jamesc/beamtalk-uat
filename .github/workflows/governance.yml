@@ -20,9 +20,10 @@
 # `pull_request_review` run is not reliably attached to the PR head).
 #
 # The checker runs from the BASE revision, so a PR cannot edit scripts/governance to
-# pass itself. (This workflow file and scripts/governance/** are owner-gated in
-# CODEOWNERS for the same reason.) Do NOT add a `paths:` filter: a required check that
-# is skipped never reports.
+# pass itself. Editing scripts/governance/** to weaken a FUTURE check is NOT blocked by
+# CODEOWNERS (advisory only, see README): the tripwire watches only tests/** and lib/**,
+# so the Claude review is the only gate on that path. Do NOT add a `paths:` filter: a
+# required check that is skipped never reports.
 
 name: Governance
 

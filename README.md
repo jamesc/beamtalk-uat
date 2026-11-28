@@ -154,6 +154,12 @@ as a user, which GitHub does not allow when the owner is also the author; with n
 such a PR can only merge if it is authored under another identity (the Claude App).
 (b) `claude-review.yml` only reviews PRs authored by `jamesc`; a PR authored by the App
 is skipped by it (a skipped required job counts as passing).
+Composed, (a) and (b) leave a gap once agents use the App identity: an App-authored PR
+that touches an owner-gated path outside `tests/**`/`lib/**` (`schemas/**`,
+`targets.toml`, `bench/thresholds.toml`, `playwright.config.ts`, `scripts/governance/**`)
+gets no review from any mechanism. It is moot today (agents authenticate as the owner,
+so the Claude review runs). Widen `claude-review.yml`'s author condition before that
+changes.
 
 ## Workflow triggers
 

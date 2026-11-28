@@ -93,7 +93,7 @@ test('a line that only moved or was re-indented is not a deletion', () => {
   expect(fixture({ 'tests/x.test.ts': SPEC }, { 'tests/x.test.ts': head })).toEqual([]);
 });
 
-test('changes outside tests/** and lib/** are not watched here (CODEOWNERS covers them)', () => {
+test('changes outside tests/** and lib/** are not watched by the tripwire', () => {
   expect(fixture({ 'scripts/a.ts': 'expect(1);\n' }, { 'scripts/a.ts': '\n' })).toEqual([]);
 });
 
