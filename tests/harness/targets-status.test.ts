@@ -99,6 +99,19 @@ test('flaky (green only on a retry) is red, not green', () => {
   expect(evaluateLeg(r, parseTargets(T(ENTRIES)), { target: 'linux-x86_64', otp: 'min' }).verdict).toBe('fail');
 });
 
+test('a skipped blocking test fails the leg; an absent one fails a complete leg only', () => {
+  const targets = parseTargets(T(ENTRIES));
+  const leg = { target: 'linux-x86_64', otp: 'min' } as const;
+  const skipped = evaluateLeg(report({ alpha: 'expected', beta: 'skipped' }), targets, leg);
+  expect(skipped.verdict).toBe('fail');
+  expect(skipped.blocking_not_run).toEqual(['smoke/a.test.ts::beta']);
+  // beta never ran at all (renamed, removed, or stopped by the globalTimeout)
+  expect(evaluateLeg(report({ alpha: 'expected' }), targets, leg).verdict).toBe('pass'); // grep/shard leg: unknowable
+  expect(evaluateLeg(report({ alpha: 'expected' }), targets, leg, { complete: true }).verdict).toBe('fail');
+  // an incubating test that is skipped or absent never fails the leg
+  expect(evaluateLeg(report({ alpha: 'skipped', beta: 'expected' }), targets, leg, { complete: true }).verdict).toBe('pass');
+});
+
 test('an unlisted test or a report error fails the leg', () => {
   const targets = parseTargets(T(ENTRIES));
   const leg = { target: 'linux-x86_64', otp: 'min' } as const;
@@ -130,7 +143,7 @@ function nightly(n: number, mut: (i: number) => { alphaLinux?: 'passed' | 'faile
     const m = mut(i);
     const id = 'smoke/a.test.ts::alpha';
     const leg = (target: 'linux-x86_64' | 'macos-arm64', otp: 'min' | 'max', o: 'passed' | 'failed') => ({
-      target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], unlisted: [], errors: [], results: { [id]: o },
+      target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], unlisted: [], blocking_not_run: [], errors: [], results: { [id]: o },
     });
     return { runId: 1000 - i, legs: [leg('linux-x86_64', 'min', m.alphaLinux ?? 'passed'), leg('macos-arm64', 'max', m.alphaMac ?? 'passed')] };
   });

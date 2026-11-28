@@ -105,6 +105,18 @@ export function percentile(xs: number[]): number {
 }
 `;
 
+test('a // inside a string, and block comments, do not hide or fake a bench change', () => {
+  const src = "export const BASELINE_URL = 'https://x/y?mult=1.5'; // c\n/* note */\nexport const N = 1;\n";
+  const t = (head: string) => fixture({ 'lib/bench.ts': src }, { 'lib/bench.ts': head });
+  expect(t(src.replace('mult=1.5', 'mult=9'))).toEqual(['changed-bench-constant']);
+  expect(t(src.replace('/* note */', '/* other note */'))).toEqual([]);
+});
+
+test('paths with spaces or non-ASCII characters are still diffed', () => {
+  const head = SPEC.replace('    expect(1).toBe(1);\n', '');
+  expect(fixture({ 'tests/caf\u00e9 x.test.ts': SPEC }, { 'tests/caf\u00e9 x.test.ts': head })).toEqual(['deleted-assertion']);
+});
+
 test('changing a lib/bench.ts constant fires; comments and functions do not', () => {
   const t = (head: string) => fixture({ 'lib/bench.ts': BENCH }, { 'lib/bench.ts': head });
   expect(t(BENCH.replace('1.5', '3'))).toEqual(['changed-bench-constant']);
@@ -152,9 +164,13 @@ test('CODEOWNERS owns every owner-gated path, and the default owner parses', () 
   }
 });
 
-test('governance.yml: re-runs on reviews, no paths filter, checker runs from the base', () => {
+test('governance.yml: no paths filter, checker runs from the base; reviews re-run it from a separately named job', () => {
   const yml = readFileSync(join(ROOT, '.github', 'workflows', 'governance.yml'), 'utf8');
-  expect(yml).toMatch(/pull_request_review:/);
+  expect(yml).not.toMatch(/^\s*pull_request_review:/m);
+  const rerun = readFileSync(join(ROOT, '.github', 'workflows', 'governance-rerun.yml'), 'utf8');
+  expect(rerun).toMatch(/pull_request_review:/);
+  expect(rerun).toContain('gh run rerun');
+  expect(rerun).not.toMatch(/^\s+name:\s*Governance\s*$/m); // must never shadow the required check
   expect(yml).not.toMatch(/^\s*paths(-ignore)?:/m);
   expect(yml).toContain('github.event.pull_request.base.sha');
   expect(yml).toMatch(/name:\s*Governance\n\s*runs-on/);

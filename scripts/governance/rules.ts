@@ -32,14 +32,19 @@ export function parseDiff(diff: string): FileChange[] {
   let cur: FileChange | undefined;
   let inHunk = false;
   for (const line of diff.split('\n')) {
-    const head = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+    // Git quotes a path with a tab, quote, backslash or control character.
+    const head = /^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/.exec(line);
     if (head) {
       cur = { file: head[2]!, removed: [], added: [] };
       files.push(cur);
       inHunk = false;
       continue;
     }
-    if (!cur) continue;
+    if (!cur) {
+      // A changed line before any file header would be silently dropped: fail closed.
+      if (/^@@ /.test(line)) throw new Error('unparseable diff: hunk before a file header');
+      continue;
+    }
     if (line.startsWith('@@')) {
       inHunk = true;
       continue;
@@ -76,6 +81,29 @@ function netOnly(from: string[], to: string[], pick: RegExp): string[] {
   return out;
 }
 
+/** Remove `//` and block comments, leaving string and template literals untouched. */
+export function stripComments(src: string): string {
+  let out = '';
+  for (let i = 0; i < src.length; ) {
+    const c = src[i]!;
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1;
+      out += src.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i++;
+    } else if (c === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end < 0 ? src.length : end + 2;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
 /** Top-level UPPER_SNAKE consts of a module: name -> whitespace/comment-insensitive text. */
 export function benchConstants(source: string | undefined): Map<string, string> {
   const out = new Map<string, string>();
@@ -88,11 +116,7 @@ export function benchConstants(source: string | undefined): Map<string, string> 
     // The statement continues until the next line that starts in column 0 with something
     // other than a closing bracket.
     while (j < lines.length && (lines[j]!.length === 0 || /^[\s)\]}]/.test(lines[j]!))) j++;
-    const text = lines
-      .slice(i, j)
-      .map((l) => l.replace(/\/\/.*$/, ''))
-      .join('')
-      .replace(/\s+/g, '');
+    const text = stripComments(lines.slice(i, j).join('\n')).replace(/\s+/g, '');
     out.set(m[1]!, text);
   }
   return out;

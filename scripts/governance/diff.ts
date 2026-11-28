@@ -18,7 +18,7 @@ export function show(repo: string, rev: string, path: string): string | undefine
 
 /** The violations a head introduces over a base, computed from a real git repo. */
 export function violationsBetween(repo: string, base: string, head: string): Violation[] {
-  const diff = git(repo, ['diff', '--no-color', '--unified=0', '--find-renames', `${base}...${head}`, '--', ...WATCHED]);
+  const diff = git(repo, ['-c', 'core.quotepath=false', 'diff', '--no-color', '--unified=0', '--find-renames', `${base}...${head}`, '--', ...WATCHED]);
   return analyze({
     changes: parseDiff(diff),
     benchBase: show(repo, base, BENCH_FILE),

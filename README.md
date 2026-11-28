@@ -105,7 +105,7 @@ what the **owner** has to switch on.
 | Mechanism | Where | What it does |
 | --- | --- | --- |
 | Code owners | `CODEOWNERS` | `schemas/**`, `bench/thresholds.toml`, `targets.toml`, `playwright.config.ts`, `.github/**`, `CODEOWNERS` and `scripts/governance/**` are owned by the owner. All expected values that are not inline in a test step live there. |
-| Tripwire | `.github/workflows/governance.yml` (required check `Governance`) | Diffs `tests/**` and `lib/**` against the base. Fails, pending an APPROVED review from the owner (read from the reviews API: the owner's login, `type: User` not an App, on the **head SHA**), when a PR deletes a line with `expect(` or `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or changes the constants in `lib/bench.ts`. It re-runs when a review is submitted or dismissed. The checker runs from the **base** revision, and the owner login is read from the base's `CODEOWNERS`, so a PR cannot weaken the check that judges it. It is a **tripwire, not proof**: a re-indented or moved line is not a deletion, and a determined refactor can evade it. The owner-gated paths are the real gate. Fixture tests: `tests/harness/governance.test.ts`. |
+| Tripwire | `.github/workflows/governance.yml` (required check `Governance`) | Diffs `tests/**` and `lib/**` against the base. Fails, pending an APPROVED review from the owner (read from the reviews API: the owner's login, `type: User` not an App, on the **head SHA**), when a PR deletes a line with `expect(` or `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or changes the constants in `lib/bench.ts`. `governance-rerun.yml` re-runs it for the head SHA when a review is submitted or dismissed. The checker runs from the **base** revision, and the owner login is read from the base's `CODEOWNERS`, so a PR cannot weaken the check that judges it. It is a **tripwire, not proof**: a re-indented or moved line is not a deletion, and a determined refactor can evade it. The owner-gated paths are the real gate. Fixture tests: `tests/harness/governance.test.ts`. |
 | Incubating / blocking | `targets.toml`, `scripts/governance/gate-result.ts`, `gate.yml` | Each leg's result is computed from `targets.toml`, not from Playwright's exit code: a red `blocking` test (on a target and OTP role it declares), an unlisted test or a report error fails the leg; a red `incubating` test is a warning plus a Bug to file. |
 | Graduation bot | `.github/workflows/graduate.yml`, `scripts/governance/graduate.ts` | Daily. Reads the last 10 completed nightly gate runs (the `gate-result-*` artifacts) and opens one PR (`bot/graduation`) flipping a test to `blocking` on each target where it was green in all 10. It never demotes. |
 
@@ -135,8 +135,7 @@ target `main`:
 3. **Block force pushes** and **restrict deletions**.
 4. **Bypass list:** the repository **owner/admin role, "pull requests only"**. This is
    how owner-authored PRs merge (the ADR's "owner authors and merges with admin
-   bypass") and how the graduation PR can land without waiting on a review of a change
-   that only makes the gate stricter. Do not add the Claude App to the bypass list.
+   bypass"). Do not add the Claude App to the bypass list.
 5. **Settings → Actions → General:** enable *Allow GitHub Actions to create and
    approve pull requests* (the `Claude Review` bot posts an APPROVE).
 6. **Graduation token:** add the repository secret `GRADUATION_BOT_TOKEN` (a
@@ -145,6 +144,12 @@ target `main`:
    does not start other workflows, so its required checks would never run.
 7. **Agent identity:** agents must authenticate as the Claude GitHub App (not the
    owner's account) when pushing and opening PRs in this repo.
+
+The graduation PR (`bot/graduation`) changes `targets.toml`, a code-owner path, so it
+**needs the owner's approval or the owner merging it through the bypass**: the change only
+makes the gate stricter, but GitHub cannot tell. If that becomes a chore, the owner can
+add the graduation bot's App to the bypass list (a deliberate choice: the bypass then
+covers anything that App pushes).
 
 What "code-owner review" means in practice with these settings: a PR touching an
 owner-gated path needs the owner's approval, and an agent-authored (App) PR gets it from

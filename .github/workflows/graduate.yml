@@ -12,8 +12,9 @@
 # its required checks would never run. Set the repository secret GRADUATION_BOT_TOKEN
 # (a fine-grained token or GitHub App token with contents: write and pull-requests:
 # write) to make the PR a normal one. Without it the PR is still opened and says so.
-# targets.toml is a code-owner path: see README "Governance" for how the owner lets
-# graduation PRs through.
+# targets.toml is a code-owner path, so the PR still needs the owner's approval (or the
+# owner merging it through the ruleset bypass): the bot's change is stricter-only, but
+# GitHub cannot tell. See README "Governance".
 
 name: Graduate
 
@@ -55,6 +56,8 @@ jobs:
       - name: Find tests with 10 consecutive green nightlies
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # `shell: bash` adds pipefail: a crash in graduate.ts must not hide behind tee.
+        shell: bash
         run: npx tsx scripts/governance/graduate.ts ${{ inputs.dry_run && '--dry-run' || '' }} | tee graduation.log
 
       - name: Open or update the graduation PR

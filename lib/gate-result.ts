@@ -31,6 +31,8 @@ export interface GateResult extends LegIdentity {
   incubating_failures: string[];
   /** Ran, but is not listed in targets.toml. */
   unlisted: string[];
+  /** A blocking test that gates on this leg was skipped, or (on a complete leg) never ran. */
+  blocking_not_run: string[];
   /** Global errors in the report (a crashed worker, a setup failure). */
   errors: string[];
   /** id -> outcome for every test that gates on this leg (the graduation bot reads this). */
@@ -73,7 +75,12 @@ export function collectResults(report: PlaywrightReport): TestResult[] {
   return out;
 }
 
-export function evaluateLeg(report: PlaywrightReport, targets: TargetsFile, leg: LegIdentity): GateResult {
+/**
+ * `complete` says the leg ran the whole project (no `--grep`, one shard), so a blocking
+ * test that is absent from the report really did not run (a rename, a removal, a
+ * globalTimeout that stopped it starting). Without it only an explicit `skipped` counts.
+ */
+export function evaluateLeg(report: PlaywrightReport, targets: TargetsFile, leg: LegIdentity, opts: { complete?: boolean } = {}): GateResult {
   const listed = new Map(targets.test.map((t) => [t.id, t]));
   const res: GateResult = {
     ...leg,
@@ -81,6 +88,7 @@ export function evaluateLeg(report: PlaywrightReport, targets: TargetsFile, leg:
     blocking_failures: [],
     incubating_failures: [],
     unlisted: [],
+    blocking_not_run: [],
     errors: (report.errors ?? []).map((e) => e.message ?? 'unknown error'),
     results: {},
   };
@@ -97,6 +105,11 @@ export function evaluateLeg(report: PlaywrightReport, targets: TargetsFile, leg:
     if (r.outcome !== 'failed') continue;
     (statusOn(entry, leg.target) === 'blocking' ? res.blocking_failures : res.incubating_failures).push(r.id);
   }
-  if (res.blocking_failures.length || res.unlisted.length || res.errors.length) res.verdict = 'fail';
+  for (const entry of targets.test) {
+    if (!gatesOn(entry, leg.target, leg.otp) || statusOn(entry, leg.target) !== 'blocking') continue;
+    const outcome = res.results[entry.id];
+    if (outcome === 'skipped' || (outcome === undefined && opts.complete)) res.blocking_not_run.push(entry.id);
+  }
+  if (res.blocking_failures.length || res.blocking_not_run.length || res.unlisted.length || res.errors.length) res.verdict = 'fail';
   return res;
 }

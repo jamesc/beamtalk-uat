@@ -69,8 +69,9 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
   everywhere and a red files a Bug, but a red incubating test **never fails the gate
   result**. This is how a test that is red on purpose can land without freezing a release.
 - It graduates to `blocking` after **10 consecutive green nightlies on that
-  target**. `graduate.yml` opens that PR; graduation only makes the gate stricter
-  and needs no owner review of its substance.
+  target**. `graduate.yml` opens that PR; graduation only makes the gate stricter,
+  so it needs no review of its substance (GitHub still wants the owner's approval or
+  bypass, because `targets.toml` is a code-owner path).
 - **Demotion back to `incubating` is weakening (rule 2) and needs the owner.**
 - A test that runs but is **not listed** in `targets.toml` fails its leg: add it
   (as `incubating`) in the same PR.

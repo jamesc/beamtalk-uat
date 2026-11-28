@@ -23,6 +23,7 @@ interface RunRow {
   databaseId: number;
   displayTitle: string;
   conclusion: string;
+  event: string;
 }
 
 function* walk(dir: string): Generator<string> {
@@ -33,12 +34,16 @@ function* walk(dir: string): Generator<string> {
   }
 }
 
-/** Completed nightly runs, newest first. Cancelled (superseded) runs are not nightlies. */
+/**
+ * Completed nightly runs, newest first. Only runs the nightly dispatch started count (a
+ * manual re-run is not another night), and cancelled (superseded) runs are not nightlies.
+ * A failed nightly that produced no result at all is a RED night: it breaks the streak.
+ */
 function nightlyHistory(limit: number): NightlyRun[] {
   const rows = JSON.parse(
-    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '100', '--json', 'databaseId,displayTitle,conclusion']),
+    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '100', '--json', 'databaseId,displayTitle,conclusion,event']),
   ) as RunRow[];
-  const nightlies = rows.filter((r) => /^Gate · nightly\b/.test(r.displayTitle) && ['success', 'failure'].includes(r.conclusion));
+  const nightlies = rows.filter((r) => /^Gate · nightly\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion));
   const history: NightlyRun[] = [];
   for (const row of nightlies) {
     if (history.length >= limit) break;
@@ -46,11 +51,17 @@ function nightlyHistory(limit: number): NightlyRun[] {
     try {
       gh(['run', 'download', String(row.databaseId), '--pattern', 'gate-result-*', '--dir', dir]);
     } catch {
-      continue; // no artifacts: the run tested nothing (skipped, or died in resolve)
+      // No artifacts. `success` is a skipped night (rolling release not published): not a
+      // night. `failure` died before any leg reported: a red night that breaks the streak.
+      if (row.conclusion === 'failure') history.push({ runId: row.databaseId, legs: [] });
+      continue;
     }
     const parts: GateResult[] = [];
     for (const f of walk(dir)) if (f.endsWith('.json')) parts.push(JSON.parse(readFileSync(f, 'utf8')) as GateResult);
-    if (parts.length === 0) continue;
+    if (parts.length === 0) {
+      if (row.conclusion === 'failure') history.push({ runId: row.databaseId, legs: [] });
+      continue;
+    }
     history.push({ runId: row.databaseId, legs: mergeLegs(parts) });
   }
   return history;

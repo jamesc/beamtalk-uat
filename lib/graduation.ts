@@ -111,13 +111,22 @@ export function mergeLegs(parts: GateResult[]): GateResult[] {
     const key = `${p.target}/${p.otp}`;
     const cur = merged.get(key);
     if (!cur) {
-      merged.set(key, { ...p, results: { ...p.results } });
+      merged.set(key, {
+        ...p,
+        results: { ...p.results },
+        blocking_failures: [...p.blocking_failures],
+        incubating_failures: [...p.incubating_failures],
+        unlisted: [...p.unlisted],
+        blocking_not_run: [...(p.blocking_not_run ?? [])],
+        errors: [...p.errors],
+      });
       continue;
     }
     for (const [id, o] of Object.entries(p.results)) cur.results[id] = cur.results[id] === 'failed' ? 'failed' : o;
     cur.blocking_failures.push(...p.blocking_failures);
     cur.incubating_failures.push(...p.incubating_failures);
     cur.unlisted.push(...p.unlisted);
+    cur.blocking_not_run.push(...(p.blocking_not_run ?? []));
     cur.errors.push(...p.errors);
     if (p.verdict === 'fail') cur.verdict = 'fail';
   }

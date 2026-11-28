@@ -14,8 +14,10 @@
 # the code-owner review of the owner-gated paths in CODEOWNERS. A PR that touches none
 # of the above passes with no review, so the suite can compound.
 #
-# Why it also runs on `pull_request_review`: the approval arrives after the PR was
-# opened, and the check must turn green when the owner approves the head SHA.
+# The approval arrives after the PR was opened. governance-rerun.yml re-runs THIS
+# workflow's run for the head SHA when a review is submitted or dismissed, so the
+# result lands on the same check the branch protection reads (a check created by a
+# `pull_request_review` run is not reliably attached to the PR head).
 #
 # The checker runs from the BASE revision, so a PR cannot edit scripts/governance to
 # pass itself. (This workflow file and scripts/governance/** are owner-gated in
@@ -27,8 +29,6 @@ name: Governance
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed, edited]
 
 concurrency:
   group: governance-${{ github.event.pull_request.number }}
