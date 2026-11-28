@@ -104,62 +104,56 @@ what the **owner** has to switch on.
 
 | Mechanism | Where | What it does |
 | --- | --- | --- |
-| Code owners | `CODEOWNERS` | `schemas/**`, `bench/thresholds.toml`, `targets.toml`, `playwright.config.ts`, `.github/**`, `CODEOWNERS` and `scripts/governance/**` are owned by the owner. All expected values that are not inline in a test step live there. |
-| Tripwire | `.github/workflows/governance.yml` (required check `Governance`) | Diffs `tests/**` and `lib/**` against the base. Fails, pending an APPROVED review from the owner (read from the reviews API: the owner's login, `type: User` not an App, on the **head SHA**), when a PR deletes a line with `expect(` or `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or changes the constants in `lib/bench.ts`. `governance-rerun.yml` re-runs it for the head SHA when a review is submitted or dismissed. The checker runs from the **base** revision, and the owner login is read from the base's `CODEOWNERS`, so a PR cannot weaken the check that judges it. It is a **tripwire, not proof**: a re-indented or moved line is not a deletion, and a determined refactor can evade it. The owner-gated paths are the real gate. Fixture tests: `tests/harness/governance.test.ts`. |
+| Code owners (advisory) | `CODEOWNERS` | `schemas/**`, `bench/thresholds.toml`, `targets.toml`, `playwright.config.ts`, `.github/**`, `CODEOWNERS` and `scripts/governance/**` are owned by the owner, who is auto-requested as reviewer when a PR touches them. All expected values that are not inline in a test step live there. **Advisory:** branch protection does not require a code-owner review (owner decision, see below). |
+| Tripwire | `.github/workflows/governance.yml` (required check `Governance`) | Diffs `tests/**` and `lib/**` against the base. Fails, pending an APPROVED review from the owner (read from the reviews API: the owner's login, `type: User` not an App, on the **head SHA**), when a PR deletes a line with `expect(` or `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or changes the constants in `lib/bench.ts`. `governance-rerun.yml` re-runs it for the head SHA when a review is submitted or dismissed. The checker runs from the **base** revision, and the owner login is read from the base's `CODEOWNERS`, so a PR cannot weaken the check that judges it. It is a **tripwire, not proof**: a re-indented or moved line is not a deletion, and a determined refactor can evade it. Together with the Claude review it is the enforced gate. Fixture tests: `tests/harness/governance.test.ts`. |
 | Incubating / blocking | `targets.toml`, `scripts/governance/gate-result.ts`, `gate.yml` | Each leg's result is computed from `targets.toml`, not from Playwright's exit code: a red `blocking` test (on a target and OTP role it declares), an unlisted test or a report error fails the leg; a red `incubating` test is a warning plus a Bug to file. |
 | Graduation bot | `.github/workflows/graduate.yml`, `scripts/governance/graduate.ts` | Daily. Reads the last 10 completed nightly gate runs (the `gate-result-*` artifacts) and opens one PR (`bot/graduation`) flipping a test to `blocking` on each target where it was green in all 10. It never demotes. |
 
-**Who opens PRs.** Agents open PRs as the **Claude GitHub App**, never under the
-owner's user account. GitHub does not let an author approve their own PR, so a PR the
-agent opens as the owner could never receive the owner's review. A change the owner
-authors and merges with admin bypass is, by definition, the owner's explicit request
-to change the UAT (rule 2).
+**Who opens PRs.** The policy (ADR 0154 § 2) is that agents open PRs as the **Claude
+GitHub App**, never under the owner's user account, because an author cannot approve
+their own PR. *Today* the agent sessions authenticate as the owner's account, so an
+agent PR that fires the tripwire cannot get the owner's approval from GitHub.
+Resolving that is an owner action (give agents the App identity, or have the owner
+decide how such a PR merges).
+
+### Enforcement: checks only (owner decision)
+
+The owner decided **not** to require a code-owner review on `main`. The enforced gate is
+the required status checks: the `Governance` tripwire plus the Claude review.
+`CODEOWNERS` stays so the owner is auto-requested on the owner-gated paths, but that is
+**advisory**: nothing blocks a merge on it. (ADR 0154 § 2 describes a required code-owner
+review; this repo deliberately enforces less, and this section is the record of that.)
 
 ### Settings only the owner can apply
 
-Branch protection is a repository setting. Agents do not change it (and have no
-permission to). The owner applies the following, once, under **Settings → Rules →
-Rulesets → New branch ruleset** (or the equivalent classic branch protection) for
-target `main`:
+Branch protection is a repository setting. Agents do not change it (and cannot). The
+owner applies the following under **Settings → Rules → Rulesets → New branch ruleset**
+(or classic branch protection) for target `main`:
 
-1. **Require a pull request before merging**
-   - Required approvals: **1**
-   - **Require review from Code Owners: on** (this is what makes `CODEOWNERS` bite)
-   - Dismiss stale pull request approvals when new commits are pushed: **on**
-   - Require approval of the most recent reviewable push: **on**
-2. **Require status checks to pass**, with the branch up to date. Add:
-   - `Governance` (the tripwire)
-   - `Claude BeamTalk Review` (`claude-review.yml`)
-   - `Harness (typecheck, self-tests) · ubuntu-24.04` and `· windows-2022`
+1. **Require a pull request before merging.** Required approvals: **0**. Do **not**
+   enable *Require review from Code Owners*.
+2. **Require status checks to pass.** Do **not** require the branch to be up to date.
+   Add these, with exactly these names:
+   - `Governance`
+   - `Claude BeamTalk Review`
+   - `Harness (typecheck, self-tests) · ubuntu-24.04`
+   - `Harness (typecheck, self-tests) · windows-2022`
    - `Smoke vs edge (selector path)`
-3. **Block force pushes** and **restrict deletions**.
-4. **Bypass list:** the repository **owner/admin role, "pull requests only"**. This is
-   how owner-authored PRs merge (the ADR's "owner authors and merges with admin
-   bypass"). Do not add the Claude App to the bypass list.
+3. **No bypass list** (no admin bypass).
+4. **Block force pushes** and **restrict deletions**.
 5. **Settings → Actions → General:** enable *Allow GitHub Actions to create and
    approve pull requests* (the `Claude Review` bot posts an APPROVE).
 6. **Graduation token:** add the repository secret `GRADUATION_BOT_TOKEN` (a
    fine-grained token or GitHub App token with `contents: write` and
-   `pull-requests: write` on this repo). A PR opened with the default `GITHUB_TOKEN`
-   does not start other workflows, so its required checks would never run.
-7. **Agent identity:** agents must authenticate as the Claude GitHub App (not the
-   owner's account) when pushing and opening PRs in this repo.
+   `pull-requests: write`). A PR opened with the default `GITHUB_TOKEN` does not start
+   other workflows, so its required checks would never run. The graduation PR changes
+   only `targets.toml`, so with these settings it merges once its checks pass.
 
-The graduation PR (`bot/graduation`) changes `targets.toml`, a code-owner path, so it
-**needs the owner's approval or the owner merging it through the bypass**: the change only
-makes the gate stricter, but GitHub cannot tell. If that becomes a chore, the owner can
-add the graduation bot's App to the bypass list (a deliberate choice: the bypass then
-covers anything that App pushes).
-
-What "code-owner review" means in practice with these settings: a PR touching an
-owner-gated path needs the owner's approval, and an agent-authored (App) PR gets it from
-the owner as an ordinary review. An owner-authored PR cannot be approved by its author,
-so the owner merges it via the bypass in step 4. That bypass is the owner's explicit
-request, not a hole.
-
-Known gap: `claude-review.yml` only reviews PRs authored by `jamesc`, so a PR authored
-by the Claude App is skipped by that check (a skipped required job counts as passing).
-Widening that condition to the App's login is an owner decision.
+Consequences to know: (a) a PR that fires the tripwire needs the owner's APPROVED review
+as a user, which GitHub does not allow when the owner is also the author; with no bypass
+such a PR can only merge if it is authored under another identity (the Claude App).
+(b) `claude-review.yml` only reviews PRs authored by `jamesc`; a PR authored by the App
+is skipped by it (a skipped required job counts as passing).
 
 ## Workflow triggers
 

@@ -12,9 +12,8 @@
 # its required checks would never run. Set the repository secret GRADUATION_BOT_TOKEN
 # (a fine-grained token or GitHub App token with contents: write and pull-requests:
 # write) to make the PR a normal one. Without it the PR is still opened and says so.
-# targets.toml is a code-owner path, so the PR still needs the owner's approval (or the
-# owner merging it through the ruleset bypass): the bot's change is stricter-only, but
-# GitHub cannot tell. See README "Governance".
+# targets.toml is owner-gated by CODEOWNERS, which is advisory here, so the PR merges once
+# its required checks pass.
 
 name: Graduate
 

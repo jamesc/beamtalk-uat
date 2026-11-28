@@ -38,26 +38,29 @@ meant to compound. Making it weaker does, and it is enforced (next section).
 
 ## What enforces rule 2
 
-`CLAUDE.md` alone is not a gate, so two things back it up. Neither is optional:
+`CLAUDE.md` alone is not a gate. Two things back it up, and the owner has decided that
+**these checks are the enforced gate; a required code-owner review is not**:
 
-- **A code-owner review (the real gate).** Every expected value that is not written
-  inline in a test step lives in an owner-gated path, listed in `CODEOWNERS`:
-  `schemas/**`, `bench/thresholds.toml`, `targets.toml`, `playwright.config.ts`,
-  `.github/**`, `CODEOWNERS` (and `scripts/governance/**`, the tripwire's own code).
-  Branch protection on `main` requires that review; the owner applies that setting
-  (see [README § Governance](./README.md#governance)). Do **not** try to change it.
-- **`governance.yml` (a tripwire, not proof).** A required check that diffs
+- **`governance.yml` (a tripwire, not proof; required check `Governance`).** It diffs
   `tests/**` and `lib/**` and fails, pending an APPROVED review from the owner (a
   user, not an App) on the head SHA, if a PR deletes a line with `expect(` or
   `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or
-  changes the constants in `lib/bench.ts`. A determined refactor can evade it;
-  the owner-gated paths are what keep the expected values honest. Do not
+  changes the constants in `lib/bench.ts`. A determined refactor can evade it. Do not
   restructure code to dodge it. If it fires on a legitimate change, say so in the PR
   and let the owner decide.
+- **The Claude review (`Claude BeamTalk Review`, required).**
+- **`CODEOWNERS` is advisory.** Every expected value that is not written inline in a
+  test step lives in an owner-gated path: `schemas/**`, `bench/thresholds.toml`,
+  `targets.toml`, `playwright.config.ts`, `.github/**`, `CODEOWNERS`, and
+  `scripts/governance/**` (the tripwire's own code). The owner is auto-requested as
+  reviewer on them, but branch protection does not require that review. Treat these
+  paths as owner-gated anyway (rule 2). Branch protection is a repo setting only the
+  owner changes (see [README § Governance](./README.md#governance)); do **not** try.
 
 **Agents open PRs as the Claude GitHub App, never under the owner's user account.**
 GitHub does not let an author approve their own PR, so a PR opened as the owner can
-never get the owner's review. If the only identity you have is the owner's, say so in
+never get the owner's review (the tripwire needs one). If the only identity you have is
+the owner's, say so in
 the PR and do not present a self-authored PR as reviewed.
 
 ## Incubating and blocking (`targets.toml`)
@@ -70,8 +73,7 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
   result**. This is how a test that is red on purpose can land without freezing a release.
 - It graduates to `blocking` after **10 consecutive green nightlies on that
   target**. `graduate.yml` opens that PR; graduation only makes the gate stricter,
-  so it needs no review of its substance (GitHub still wants the owner's approval or
-  bypass, because `targets.toml` is a code-owner path).
+  so it needs no review of its substance.
 - **Demotion back to `incubating` is weakening (rule 2) and needs the owner.**
 - A test that runs but is **not listed** in `targets.toml` fails its leg: add it
   (as `incubating`) in the same PR.

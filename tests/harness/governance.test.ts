@@ -81,7 +81,7 @@ test('deleting a test( block, or the whole test file, fires', () => {
   );
 });
 
-test('adding .skip, .fixme or .only fires', () => {
+test('adding a skip, fixme or only modifier fires', () => {
   for (const mod of ['skip', 'fixme', 'only']) {
     const head = SPEC.replace("test('a'", `test.${mod}('a'`);
     expect(fixture({ 'tests/x.test.ts': SPEC }, { 'tests/x.test.ts': head }), mod).toContain('added-skip-fixme-only');

@@ -1,8 +1,9 @@
 # Code owners (ADR 0154 § 2, BT-5304).
 #
-# The REAL gate against weakening the suite: every expected value that is not written
-# inline in a test step lives in a path below, and branch protection on `main` requires
-# a code-owner review (see "Governance" in README.md for the exact settings).
+# Every expected value that is not written inline in a test step lives in a path below.
+# The owner is auto-requested as reviewer on them. ADVISORY: by owner decision branch
+# protection does not require a code-owner review; the enforced gate is the Governance
+# tripwire plus the Claude review (see "Governance" in README.md).
 # Last matching pattern wins, so the default rule comes first.
 #
 # scripts/governance/check-diff.ts reads the owner from the `*` rule: keep it first.

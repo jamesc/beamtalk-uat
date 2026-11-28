@@ -10,8 +10,8 @@
 #   * adds `.skip`, `.fixme` or `.only`;
 #   * changes the constants in lib/bench.ts.
 #
-# This is a TRIPWIRE, not proof: a determined refactor can evade it. The real gate is
-# the code-owner review of the owner-gated paths in CODEOWNERS. A PR that touches none
+# This is a TRIPWIRE, not proof: a determined refactor can evade it. With the Claude
+# review it is the enforced gate (CODEOWNERS is advisory). A PR that touches none
 # of the above passes with no review, so the suite can compound.
 #
 # The approval arrives after the PR was opened. governance-rerun.yml re-runs THIS

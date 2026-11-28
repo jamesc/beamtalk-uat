@@ -3,8 +3,8 @@
 //
 // OWNER-GATED (ADR 0154 § 2). The governance tripwire's rules, as pure functions.
 //
-// This is a TRIPWIRE, not proof: a determined refactor can evade it. The real gate is
-// the code-owner review of the owner-gated paths (CODEOWNERS). The rules below are
+// This is a TRIPWIRE, not proof: a determined refactor can evade it. It and the Claude
+// review are the enforced gate (CODEOWNERS is advisory). The rules below are
 // deliberately line-based and cheap so that a plain weakening shows up.
 
 /** Directories the tripwire watches. */
