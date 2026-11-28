@@ -1,0 +1,155 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// OWNER-GATED (ADR 0154 § 2). The governance tripwire's rules, as pure functions.
+//
+// This is a TRIPWIRE, not proof: a determined refactor can evade it. The real gate is
+// the code-owner review of the owner-gated paths (CODEOWNERS). The rules below are
+// deliberately line-based and cheap so that a plain weakening shows up.
+
+/** Directories the tripwire watches. */
+export const WATCHED = ['tests', 'lib'] as const;
+export const BENCH_FILE = 'lib/bench.ts';
+
+export type Rule = 'deleted-assertion' | 'deleted-test-or-step' | 'added-skip-fixme-only' | 'changed-bench-constant';
+
+export interface Violation {
+  rule: Rule;
+  file: string;
+  /** The offending line (or the constant's name for `changed-bench-constant`). */
+  text: string;
+}
+
+export interface FileChange {
+  file: string;
+  removed: string[];
+  added: string[];
+}
+
+/** Parse `git diff --unified=0` output into per-file removed/added lines. */
+export function parseDiff(diff: string): FileChange[] {
+  const files: FileChange[] = [];
+  let cur: FileChange | undefined;
+  let inHunk = false;
+  for (const line of diff.split('\n')) {
+    const head = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+    if (head) {
+      cur = { file: head[2]!, removed: [], added: [] };
+      files.push(cur);
+      inHunk = false;
+      continue;
+    }
+    if (!cur) continue;
+    if (line.startsWith('@@')) {
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) continue; // ---/+++/index/rename headers
+    if (line.startsWith('-')) cur.removed.push(line.slice(1));
+    else if (line.startsWith('+')) cur.added.push(line.slice(1));
+  }
+  return files;
+}
+
+const ASSERTION = /\bexpect\s*\(|\.parse\s*\(/;
+// `test(`, `test.describe(` is not a test, `uat.step(`, `step(`.
+const TEST_OR_STEP = /(?:^|[^\w.])test\s*\(|\bstep\s*\(/;
+const SKIP_FIXME_ONLY = /\.(?:skip|fixme|only)\b/;
+const BENCH_CONST = /^(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\b/;
+
+const norm = (l: string) => l.trim().replace(/\s+/g, ' ');
+
+/**
+ * Lines present in `from` and not matched by an identical (trimmed) line in `to`.
+ * A line that was only moved or re-indented is not a deletion.
+ */
+function netOnly(from: string[], to: string[], pick: RegExp): string[] {
+  const budget = new Map<string, number>();
+  for (const l of to) budget.set(norm(l), (budget.get(norm(l)) ?? 0) + 1);
+  const out: string[] = [];
+  for (const l of from) {
+    if (!pick.test(l) || /^\s*(?:\/\/|\*|\/\*)/.test(l)) continue;
+    const n = budget.get(norm(l)) ?? 0;
+    if (n > 0) budget.set(norm(l), n - 1);
+    else out.push(l);
+  }
+  return out;
+}
+
+/** Top-level UPPER_SNAKE consts of a module: name -> whitespace/comment-insensitive text. */
+export function benchConstants(source: string | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  if (source === undefined) return out;
+  const lines = source.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = BENCH_CONST.exec(lines[i]!);
+    if (!m) continue;
+    let j = i + 1;
+    // The statement continues until the next line that starts in column 0 with something
+    // other than a closing bracket.
+    while (j < lines.length && (lines[j]!.length === 0 || /^[\s)\]}]/.test(lines[j]!))) j++;
+    const text = lines
+      .slice(i, j)
+      .map((l) => l.replace(/\/\/.*$/, ''))
+      .join('')
+      .replace(/\s+/g, '');
+    out.set(m[1]!, text);
+  }
+  return out;
+}
+
+export interface AnalyzeInput {
+  changes: FileChange[];
+  /** Contents of lib/bench.ts at the base and at the head (undefined = absent). */
+  benchBase?: string;
+  benchHead?: string;
+}
+
+export function analyze({ changes, benchBase, benchHead }: AnalyzeInput): Violation[] {
+  const out: Violation[] = [];
+  for (const c of changes) {
+    if (!WATCHED.some((d) => c.file.startsWith(`${d}/`))) continue;
+    for (const text of netOnly(c.removed, c.added, ASSERTION)) out.push({ rule: 'deleted-assertion', file: c.file, text });
+    for (const text of netOnly(c.removed, c.added, TEST_OR_STEP)) out.push({ rule: 'deleted-test-or-step', file: c.file, text });
+    for (const text of netOnly(c.added, c.removed, SKIP_FIXME_ONLY)) out.push({ rule: 'added-skip-fixme-only', file: c.file, text });
+  }
+  const before = benchConstants(benchBase);
+  const after = benchConstants(benchHead);
+  for (const name of new Set([...before.keys(), ...after.keys()])) {
+    if (before.get(name) !== after.get(name)) out.push({ rule: 'changed-bench-constant', file: BENCH_FILE, text: name });
+  }
+  return out;
+}
+
+// ── Owner approval ───────────────────────────────────────────────────────
+
+export interface Review {
+  user: { login: string; type: string } | null;
+  state: string;
+  commit_id: string | null;
+  submitted_at?: string | null;
+}
+
+/**
+ * The owner has APPROVED the head SHA: the owner's latest decisive review is APPROVED,
+ * was made on `headSha`, and was made by a User (a GitHub App or bot that shares the
+ * login's text does not count). COMMENTED reviews do not change a decision; a later
+ * CHANGES_REQUESTED or DISMISSED supersedes an earlier approval.
+ */
+export function ownerApproved(reviews: Review[], owner: string, headSha: string): boolean {
+  const mine = reviews
+    .filter((r) => r.user && r.user.type === 'User' && r.user.login.toLowerCase() === owner.toLowerCase())
+    .filter((r) => ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state));
+  const latest = mine.at(-1); // the reviews API lists in chronological order
+  return latest?.state === 'APPROVED' && latest.commit_id === headSha;
+}
+
+/** The owner login: the first owner of the `*` rule in CODEOWNERS. */
+export function ownerFromCodeowners(text: string): string {
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/#.*$/, '').trim();
+    const [pattern, ...owners] = line.split(/\s+/);
+    if (pattern === '*' && owners[0]?.startsWith('@')) return owners[0].slice(1);
+  }
+  throw new Error('CODEOWNERS has no `* @owner` default rule');
+}

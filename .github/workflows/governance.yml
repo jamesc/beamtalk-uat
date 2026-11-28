@@ -1,0 +1,89 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Governance tripwire (ADR 0154 § 2, BT-5304)
+# ===========================================
+# A REQUIRED check. It diffs tests/** and lib/** against the base and fails, pending an
+# owner APPROVED review on the head SHA, when a PR:
+#   * deletes a line with `expect(` or `.parse(`;
+#   * deletes a `test(` or `step(` block;
+#   * adds `.skip`, `.fixme` or `.only`;
+#   * changes the constants in lib/bench.ts.
+#
+# This is a TRIPWIRE, not proof: a determined refactor can evade it. The real gate is
+# the code-owner review of the owner-gated paths in CODEOWNERS. A PR that touches none
+# of the above passes with no review, so the suite can compound.
+#
+# Why it also runs on `pull_request_review`: the approval arrives after the PR was
+# opened, and the check must turn green when the owner approves the head SHA.
+#
+# The checker runs from the BASE revision, so a PR cannot edit scripts/governance to
+# pass itself. (This workflow file and scripts/governance/** are owner-gated in
+# CODEOWNERS for the same reason.) Do NOT add a `paths:` filter: a required check that
+# is skipped never reports.
+
+name: Governance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed, edited]
+
+concurrency:
+  group: governance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  governance:
+    name: Governance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the PR head (the diff under test)
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: pr
+          persist-credentials: false
+
+      - name: Checkout the base (the trusted checker)
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: trusted/package-lock.json
+
+      # Bootstrap: the PR that introduces this check has no trusted copy, so it checks
+      # itself once. After it merges the base always has the checker.
+      - name: Pick the checker
+        id: checker
+        shell: bash
+        run: |
+          if [ -f trusted/scripts/governance/check-diff.ts ]; then
+            echo "dir=trusted" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=governance bootstrap::base has no checker; using the PR's own"
+            echo "dir=pr" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the checker's dependencies
+        working-directory: ${{ steps.checker.outputs.dir }}
+        run: npm ci
+
+      - name: Tripwire
+        working-directory: ${{ steps.checker.outputs.dir }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx tsx scripts/governance/check-diff.ts --repo "${GITHUB_WORKSPACE}/pr"

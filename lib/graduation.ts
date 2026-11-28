@@ -1,0 +1,125 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Graduation (ADR 0154 § 10): an incubating test becomes blocking on a target after
+ * GRADUATION_STREAK consecutive green nightlies on that target. Graduation makes the
+ * gate stricter, so the bot needs no owner review for it. Demotion is weakening
+ * (CLAUDE.md rule 2) and is never done here.
+ */
+import type { TargetName } from '../schemas/index.ts';
+import { TargetName as TargetNameSchema } from '../schemas/index.ts';
+import type { GateResult, Outcome } from './gate-result.ts';
+import { gatesOn, parseTargets, statusOn } from './targets.ts';
+
+export const GRADUATION_STREAK = 10;
+
+/** One completed nightly gate run: every leg's result. Newest first in a history. */
+export interface NightlyRun {
+  runId: number;
+  legs: GateResult[];
+}
+
+export interface Graduation {
+  id: string;
+  target: TargetName;
+}
+
+/**
+ * Per (test, target) outcome of one run. A leg narrowed by `grep` legitimately does not
+ * run every test, so green means: at least one leg for the target reported the test,
+ * none failed it, and none skipped it. No report at all is `missing`, never green.
+ */
+function targetOutcome(run: NightlyRun, id: string, target: TargetName): Outcome | 'missing' {
+  const legs = run.legs.filter((l) => l.target === target && id in l.results);
+  if (legs.length === 0) return 'missing';
+  if (legs.some((l) => l.results[id] === 'failed')) return 'failed';
+  return legs.every((l) => l.results[id] === 'passed') ? 'passed' : 'skipped';
+}
+
+/**
+ * Tests that earned `blocking` on a target. `history` is the completed nightly runs,
+ * newest first; superseded/cancelled runs are not nightlies and must be left out by
+ * the caller. Fewer than GRADUATION_STREAK runs graduates nothing.
+ */
+export function findGraduations(targetsText: string, history: NightlyRun[], streak = GRADUATION_STREAK): Graduation[] {
+  const targets = parseTargets(targetsText);
+  const recent = history.slice(0, streak);
+  if (recent.length < streak) return [];
+  const out: Graduation[] = [];
+  for (const entry of targets.test) {
+    for (const target of entry.targets) {
+      if (statusOn(entry, target) === 'blocking') continue;
+      if (!(['min', 'max'] as const).some((o) => gatesOn(entry, target, o))) continue;
+      if (recent.every((run) => targetOutcome(run, entry.id, target) === 'passed')) {
+        out.push({ id: entry.id, target });
+      }
+    }
+  }
+  return out;
+}
+
+/** The `[[test]]` block (start/end line indexes) whose `id` is `id`. */
+function blockOf(lines: string[], id: string): [number, number] {
+  const want = `id = ${JSON.stringify(id)}`;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i]!.trim() !== '[[test]]') continue;
+    let end = i + 1;
+    while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end++;
+    if (lines.slice(i, end).some((l) => l.trim() === want)) return [i, end];
+  }
+  throw new Error(`targets.toml: no [[test]] block with ${want}`);
+}
+
+/**
+ * Rewrite targets.toml text so each graduation takes effect, keeping every comment.
+ * When every declared target is (or becomes) blocking the test's own `status` flips
+ * and the per-target overrides go; otherwise only that target's override is set.
+ */
+export function applyGraduations(targetsText: string, grads: Graduation[]): string {
+  let text = targetsText;
+  const byId = new Map<string, Set<TargetName>>();
+  for (const g of grads) byId.set(g.id, (byId.get(g.id) ?? new Set()).add(g.target));
+  for (const [id, newly] of byId) {
+    const entry = parseTargets(text).test.find((t) => t.id === id);
+    if (!entry) throw new Error(`graduation for unknown test ${id}`);
+    const blocking = new Set<TargetName>(entry.targets.filter((t) => statusOn(entry, t) === 'blocking'));
+    for (const t of newly) blocking.add(t);
+    const lines = text.split('\n');
+    const [start, end] = blockOf(lines, id);
+    const block = lines.slice(start, end).filter((l) => !/^\s*(status|status_by_target)\s*=/.test(l));
+    const idAt = block.findIndex((l) => l.trim().startsWith('id ='));
+    const all = entry.targets.every((t) => blocking.has(t));
+    const insert = all
+      ? [`status = "blocking"`]
+      : [
+          `status = "incubating"`,
+          `status_by_target = { ${[...blocking].sort().map((t) => `${TargetNameSchema.parse(t)} = "blocking"`).join(', ')} }`,
+        ];
+    block.splice(idAt + 1, 0, ...insert);
+    lines.splice(start, end - start, ...block);
+    text = lines.join('\n');
+  }
+  parseTargets(text); // never emit a file the runner cannot read
+  return text;
+}
+
+/** Merge the shards of one leg (same target and OTP role) into a single result. */
+export function mergeLegs(parts: GateResult[]): GateResult[] {
+  const merged = new Map<string, GateResult>();
+  for (const p of parts) {
+    const key = `${p.target}/${p.otp}`;
+    const cur = merged.get(key);
+    if (!cur) {
+      merged.set(key, { ...p, results: { ...p.results } });
+      continue;
+    }
+    for (const [id, o] of Object.entries(p.results)) cur.results[id] = cur.results[id] === 'failed' ? 'failed' : o;
+    cur.blocking_failures.push(...p.blocking_failures);
+    cur.incubating_failures.push(...p.incubating_failures);
+    cur.unlisted.push(...p.unlisted);
+    cur.errors.push(...p.errors);
+    if (p.verdict === 'fail') cur.verdict = 'fail';
+  }
+  return [...merged.values()];
+}
