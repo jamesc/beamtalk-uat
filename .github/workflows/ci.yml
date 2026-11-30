@@ -99,8 +99,6 @@ jobs:
         if: steps.prep.outputs.skipped != 'true'
         env:
           CI: 'true'
-          # The whole suite (J9 aside), unsharded: a blocking test absent from the report did not run.
-          BEAMTALK_UAT_COMPLETE: 'true'
         run: npx playwright test --project=smoke --trace off
       # The fast-set journeys (J4 today) against edge too, so a harness change to the
       # journey libs meets a real toolchain before merge. Only `@fast`: the slow,
@@ -153,6 +151,8 @@ jobs:
         if: steps.prep.outputs.skipped != 'true'
         env:
           CI: 'true'
+          # The whole suite (J9 aside), unsharded: a blocking test absent from the report did not run.
+          BEAMTALK_UAT_COMPLETE: 'true'
         run: npx playwright test --project=smoke --project=cli --project=journeys --grep-invert @j9 --trace off || echo "playwright exited $? -- the gate result step decides"
       - name: Gate result (blocking reds fail; incubating reds do not)
         if: steps.prep.outputs.skipped != 'true'
