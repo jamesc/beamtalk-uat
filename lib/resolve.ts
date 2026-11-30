@@ -24,7 +24,7 @@ import {
 } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
 import { parseSelector, type Selector } from './selector.ts';
-import { archiveExt, Cadence as CadenceSchema, loadTargets, type Cadence, type TargetsFile } from './targets.ts';
+import { archiveExt, Cadence as CadenceSchema, ISOLATED_SUITES, loadTargets, type Cadence, type IsolatedSuite, type TargetsFile } from './targets.ts';
 
 /** A release asset as the release API reports it. */
 export interface ReleaseAsset {
@@ -337,6 +337,8 @@ export interface MatrixLeg {
   shard: number;
   shards: number;
   name: string;
+  /** Isolated legs only (j9.yml): which third-party suite the job runs. */
+  suite?: IsolatedSuite;
 }
 
 /**
@@ -431,29 +433,33 @@ export function j9Cadence(ev: { eventName: string; channel: Channel; explicit?: 
 }
 
 /**
- * The J9 legs for `manifest` at `cadence`, per targets.toml's `[[j9.leg]]`. They run in
- * the isolated j9.yml jobs, never in a gate leg. A target with no archive is skipped,
- * as in {@link buildMatrix}.
+ * The isolated legs for `manifest` at `cadence`: targets.toml's `[[j9.leg]]` (J9, sharded)
+ * and `[[j3.leg]]` (J3, BT-5317). Both suites run third-party code, so they run in the
+ * isolated j9.yml jobs, never in a gate leg; each leg greps its suite's tag. A target with
+ * no archive is skipped, as in {@link buildMatrix}.
  */
 export function buildJ9Matrix(manifest: Manifest, cadence: Cadence | undefined, targets: TargetsFile = loadTargets()): MatrixLeg[] {
   if (!cadence) return [];
   const legs: MatrixLeg[] = [];
-  for (const leg of targets.j9.leg) {
-    if (!leg.cadences.includes(cadence) || !manifest.toolchains[leg.target]) continue;
-    const def = targets.targets[leg.target];
-    if (!def) throw new Error(`targets.toml: j9 leg for undeclared target ${leg.target}`);
-    const otp = leg.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
-    for (let shard = 1; shard <= leg.shards; shard++) {
-      legs.push({
-        target: leg.target,
-        runner: def.runner,
-        otp,
-        otp_role: leg.otp,
-        grep: '@j9',
-        shard,
-        shards: leg.shards,
-        name: `J9 · ${leg.target} · OTP ${otp}` + (leg.shards > 1 ? ` · ${shard}/${leg.shards}` : ''),
-      });
+  for (const suite of ['j9', 'j3'] as const) {
+    for (const leg of targets[suite].leg) {
+      if (!leg.cadences.includes(cadence) || !manifest.toolchains[leg.target]) continue;
+      const def = targets.targets[leg.target];
+      if (!def) throw new Error(`targets.toml: ${suite} leg for undeclared target ${leg.target}`);
+      const otp = leg.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
+      for (let shard = 1; shard <= leg.shards; shard++) {
+        legs.push({
+          target: leg.target,
+          runner: def.runner,
+          otp,
+          otp_role: leg.otp,
+          grep: ISOLATED_SUITES[suite].grep,
+          shard,
+          shards: leg.shards,
+          name: `${suite.toUpperCase()} · ${leg.target} · OTP ${otp}` + (leg.shards > 1 ? ` · ${shard}/${leg.shards}` : ''),
+          suite,
+        });
+      }
     }
   }
   return legs;

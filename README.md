@@ -49,8 +49,8 @@ on `PATH` is that major.
 | `tests/harness/` | Tests **of the harness** (project `harness`): resolver, matrix, selector, proc, env, and a nested run that proves the failure bundle and leak checks. |
 | `tests/cli/` | Layer 1 (project `cli`): one file per command, path mirroring it (`new`, `fmt`, `fmt-check`, `lint`, `type-coverage`, `build`, `--help`): global flags, exit codes, stream routing, file-system effects, Zod-validated `--format json`. |
 | `tests/smoke/` | A plumbing smoke against the real bundle (project `smoke`), and pinned regression fixtures (`regressions.test.ts`). |
-| `tests/journeys/` | User journeys (ADR § 6, project `journeys`): J1 install (the documented `install.sh`), J2 project lifecycle, `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade), the interim LSP/MCP tests (`j6-interim`, absorbed into J6 by BT-5322), and `j9-canaries.test.ts` (downstream canaries, run only in `j9.yml`). Adversarial tests arrive in later phases (ADR § 5). |
-| `playwright.config.ts` | Projects: `harness` (tests of the harness) and the gated `smoke`, `cli` and `journeys` (`GATED_PROJECTS` in `lib/targets.ts`: what `gate.yml` and `npm run uat` run, with `--grep-invert @j9`). |
+| `tests/journeys/` | User journeys (ADR § 6, project `journeys`): J1 install (the documented `install.sh`), J2 project lifecycle, `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade), the interim LSP/MCP tests (`j6-interim`, absorbed into J6 by BT-5322), `j3-packages.test.ts` (J3: a registry package serving HTTP, and offline builds; run only in `j9.yml`) and `j9-canaries.test.ts` (downstream canaries, run only in `j9.yml`). Adversarial tests arrive in later phases (ADR § 5). |
+| `playwright.config.ts` | Projects: `harness` (tests of the harness) and the gated `smoke`, `cli` and `journeys` (`GATED_PROJECTS` in `lib/targets.ts`: what `gate.yml` and `npm run uat` run, with `--grep-invert @thirdparty`). |
 | `fixtures/` | Real Beamtalk packages the journeys copy and drive (`hello_release`: J4). |
 | `lib/release.ts`, `lib/node.ts`, `lib/tls.ts`, `lib/erlterm.ts` | Build a release and drive its launcher (`bin/<n>`, `bin/<n>.cmd`); node readiness, bounded exit and the per-test private epmd; a test CA + `ssl_dist` option file via `openssl`; a reader for the Erlang terms `rpc` prints. |
 | `lib/registry.ts`, `lib/canary.ts` | J9: the registry index (latest tag, `min-beamtalk`, sharding), the consumer and `--warnings-as-errors` passes, and the per-package records. |
@@ -62,7 +62,7 @@ on `PATH` is that major.
 | `lib/handshake.ts`, `scripts/handshake.ts` | What a decided run sends back to beamtalk: the `uat/<channel>/<version>` status and the `uat-gate` dispatch. |
 | `.github/workflows/fast-set.yml` | Reusable: the `@fast` tests on one target and OTP role over N shards, with the gate's resolve/superseded/verdict rules. Called by `edge-fast.yml` and `edge-hourly-macos.yml`. |
 | `.github/workflows/j9.yml`, `report.yml` | J9's isolated jobs (`permissions: {}`, no secrets) and the report job that reads their artifacts as data (ADR § 7). |
-| `.github/workflows/edge-hourly.yml` | Hourly, if edge moved: J9 on the latest edge (4 shards) and a `uat/edge/<version>` status on the merged commit. |
+| `.github/workflows/edge-hourly.yml` | Hourly, if edge moved: J9 on the latest edge (4 shards), J3 (one isolated leg) and a `uat/edge/<version>` status on the merged commit. |
 
 ## How a run works
 
@@ -226,6 +226,22 @@ another index).
 fine-grained token on `jamesc/beamtalk` with *Commit statuses: write*. `edge-hourly`'s
 report job uses it to post `uat/edge/<version>`; without it the status is skipped with a
 notice. It is passed to the report job only, never to a J9 job.
+
+## J3: registry packages
+
+`tests/journeys/j3-packages.test.ts` (BT-5317, ADR 0154 § 5, § 6) is a newcomer's first
+service. It runs `new --app`, then `deps add buccaneer` from the real registry, and checks
+the lockfile (`schemas/lockfile.ts`) pins the closure. The `fixtures/hello_web` sources
+are overlaid on `src/`, and the project builds with `build --warnings-as-errors`. `run .`
+must print the `Started hello_web v` banner on stderr, and `GET /` on `$PORT` must answer
+`200 hello from beamtalk` (`lib/http.ts`, which never reads a proxy). Then `workspace stop`
+must leave nothing behind, followed by `deps update` and a warm rebuild. A second test
+cuts the network (every proxy variable at a dead port): the locked project still builds
+from its cache, and an uncached `deps add` fails, naming the package and the network.
+
+J3 runs registry code, so it is `@thirdparty` and runs only in `j9.yml`, on its own leg
+(`[[j3.leg]]`: linux, min-major; edge-hourly, nightly, weekly). The J9 report job reads
+its result like a J9 shard's. Local run: `npm run uat:j3`.
 
 ## The promotion handshake (ADR 0154 § 10 step 3, BT-5314)
 

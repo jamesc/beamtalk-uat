@@ -28,7 +28,7 @@ import {
   shardPackages,
 } from '../../lib/registry.ts';
 import { buildJ9Matrix, j9Cadence, type MatrixLeg } from '../../lib/resolve.ts';
-import { GATED_PROJECTS, loadTargets, parseTargets } from '../../lib/targets.ts';
+import { GATED_PROJECTS, ISOLATED_SUITES, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
 import type { CanaryRecord, IndexPackage, Manifest } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -286,12 +286,14 @@ const record = (over: Partial<CanaryRecord>): string =>
   JSON.stringify({ schemaVersion: 1, package: 'mint', ref: 'tag', git: 'https://github.com/x/mint', refName: 'v0.2.1', commit: 'b'.repeat(40), toolchain: 'beamtalk 0.6.0', ...over });
 
 test('edge-hourly runs J9 on linux in 4 shards; weekly adds every target; an edge publish has no J9', () => {
-  const m = legs();
+  const m = legs().filter((l) => l.suite === 'j9');
   expect(m.map((l) => `${l.target}/${l.otp_role} ${l.shard}/${l.shards}`)).toEqual([1, 2, 3, 4].map((i) => `linux-x86_64/min ${i}/4`));
+  for (const l of m) expect(l.grep).toBe('@j9');
   const all = { toolchains: { 'linux-x86_64': 'a', 'macos-arm64': 'b', 'macos-x86_64': 'c', 'windows-x86_64': 'd' }, otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
-  expect(new Set(buildJ9Matrix(all, 'weekly').map((l) => l.target)).size).toBe(4);
-  expect(new Set(buildJ9Matrix(all, 'nightly').map((l) => l.target))).toEqual(new Set(['linux-x86_64']));
-  expect(new Set(buildJ9Matrix(all, 'release').map((l) => l.target))).toEqual(new Set(['linux-x86_64']));
+  const j9 = (c: Parameters<typeof buildJ9Matrix>[1]) => buildJ9Matrix(all, c).filter((l) => l.suite === 'j9');
+  expect(new Set(j9('weekly').map((l) => l.target)).size).toBe(4);
+  expect(new Set(j9('nightly').map((l) => l.target))).toEqual(new Set(['linux-x86_64']));
+  expect(new Set(j9('release').map((l) => l.target))).toEqual(new Set(['linux-x86_64']));
   expect(j9Cadence({ eventName: 'schedule', channel: 'release' })).toBe('weekly');
   expect(j9Cadence({ eventName: 'repository_dispatch', channel: 'nightly' })).toBe('nightly');
   expect(j9Cadence({ eventName: 'repository_dispatch', channel: 'edge' })).toBeUndefined();
@@ -445,20 +447,21 @@ test('callers give J9 no permissions and no secrets; the report job never execut
   const runs = [...report.matchAll(/\n\s+run: (.*)/g)].map((m) => m[1]!);
   for (const r of runs) expect(r).not.toMatch(/j9-artifacts\/|playwright|npm (run|test)|bash j9|node j9|sh j9/);
   expect(report).toContain('npx tsx scripts/j9-report.ts');
-  // J9 never runs inside a job that has a token or a secret: any other workflow that runs
-  // the journeys project must exclude it (`--grep-invert @j9`), and none may select it.
+  // J9 and J3 never run inside a job that has a token or a secret: any other workflow that
+  // runs the journeys project must exclude them (`--grep-invert @thirdparty`), and none may
+  // select them.
   const args = /args=\((.*)\)/.exec(WF('gate.yml'))![1]!;
   for (const p of GATED_PROJECTS) expect(args).toContain(`--project=${p}`);
-  expect(args).toContain('--grep-invert @j9');
+  expect(args).toContain(`--grep-invert ${THIRDPARTY_TAG}`);
   // gate-result.ts reads BEAMTALK_UAT_TEST_DIRS (the complete-leg "did not run" scope): it
   // must name exactly the projects the leg runs.
   expect(/BEAMTALK_UAT_TEST_DIRS: (\S+)/.exec(WF('gate.yml'))?.[1]).toBe(GATED_PROJECTS.join(','));
   for (const f of readdirSync(join(ROOT, '.github', 'workflows')).filter((n) => n.endsWith('.yml') && n !== 'j9.yml')) {
     // code, not comments; a shell line continuation joins its command into one line
     const code = WF(f).replace(/^\s*#.*$/gm, '').replace(/\\\n\s*/g, ' ');
-    expect(code, f).not.toMatch(/--grep[= ]["']?@j9/);
+    expect(code, f).not.toMatch(/--grep[= ]["']?@(j9|j3|thirdparty)/);
     for (const line of code.split('\n').filter((l) => /--project[= ]journeys|--project=\S*journeys|playwright test(?!.*--project)/.test(l))) {
-      if (/--project/.test(line)) expect(line, `${f}: runs the journeys project without excluding J9`).toMatch(/--grep-invert[= ]["']?@j9/);
+      if (/--project/.test(line)) expect(line, `${f}: runs the journeys project without excluding the third-party tests`).toMatch(/--grep-invert[= ]["']?@thirdparty\b/);
     }
   }
 });

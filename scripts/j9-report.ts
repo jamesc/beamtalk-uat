@@ -7,13 +7,13 @@
 // reads, and sets outputs for the status / gate result.
 //
 //   J9_MATRIX      the j9 matrix the resolve job built ({"include": [...]}); trusted
-//   ARTIFACTS_DIR  where the j9-report-* artifacts were downloaded (one dir per artifact)
+//   ARTIFACTS_DIR  where the j9-report-* artifacts (J9 and J3 legs) were downloaded (one dir per artifact)
 //   OUT_DIR        where to write gate-result-j9-*.json, j9-report.json and triage/report-j9-*
 //   BEAMTALK_UAT_CHANNEL / _VERSION_LABEL / _TAG  what was tested (for the Bugs triage files)
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { buildJ9Report, legArtifact, statusFor, triageLegs, type LegInput } from '../lib/j9-report.ts';
+import { buildJ9Report, legArtifact, legSuite, statusFor, triageLegs, type LegInput } from '../lib/j9-report.ts';
 import { loadTargets } from '../lib/targets.ts';
 import { TargetName } from '../schemas/index.ts';
 
@@ -29,6 +29,7 @@ const Matrix = z.object({
       shard: z.number().int().min(1),
       shards: z.number().int().min(1),
       name: z.string(),
+      suite: z.enum(['j9', 'j3']).optional(),
     }),
   ),
 });
@@ -68,7 +69,7 @@ const inputs: LegInput[] = matrix.include.map((leg) => {
 const r = buildJ9Report(inputs, loadTargets());
 r.legs.forEach((leg, i) => {
   const m = matrix.include[i]!;
-  writeFileSync(join(out, `gate-result-j9-${m.target}-otp${m.otp_role}-${m.shard}.json`), JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, ...leg }, null, 2));
+  writeFileSync(join(out, `gate-result-j9-${legSuite(m) === 'j9' ? '' : `${legSuite(m)}-`}${m.target}-otp${m.otp_role}-${m.shard}.json`), JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, ...leg }, null, 2));
 });
 writeFileSync(
   join(out, 'j9-report.json'),
