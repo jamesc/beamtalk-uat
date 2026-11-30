@@ -10,9 +10,9 @@
     "typecheck": "tsc --noEmit",
     "test:harness": "playwright test --project=harness",
     "test:smoke": "playwright test --project=smoke",
-    "test:gate": "tsx scripts/run-gated.ts",
     "install-toolchain": "tsx scripts/prepare-toolchain.ts",
-    "uat": "npm run install-toolchain && tsx scripts/run-gated.ts",
+    "uat": "npm run install-toolchain && playwright test --project=smoke --project=cli --project=journeys --grep-invert @j9",
+    "test:journeys": "playwright test --project=journeys",
     "resolve": "tsx scripts/resolve.ts"
   },
   "devDependencies": {

@@ -478,3 +478,37 @@ id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a sup
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+# ── J4 Releases (BT-5311, ADR 0154 § 6) ──────────────────────────────────
+# J4 on linux and macOS starts blocking (it is in the Phase 2 blocking set, BT-5311);
+# Windows (the bin/<name>.cmd launcher) lands incubating like every new target.
+# The TLS test is BT-5264's permanent regression test (rule 4).
+
+[[test]]
+id = "journeys/j4-releases.test.ts::release, start, ping, rpc releaseInfo, stop"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+status_by_target = { windows-x86_64 = "incubating" }
+
+[[test]]
+id = "journeys/j4-releases.test.ts::TLS distribution: a loopback client verb on the same host still finds the node (BT-5264)"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+status_by_target = { windows-x86_64 = "incubating" }
+
+[[test]]
+id = "journeys/j4-releases.test.ts::--upgrade-from reports an unmigrated shape bump as an error"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+status_by_target = { windows-x86_64 = "incubating" }
+
+# Red on windows-x86_64 (incubating there) until BT-5381: the epmd the release started
+# runs from <deploy>\erts-*\bin and locks the directory, so the in-place 1.1 release fails.
+[[test]]
+id = "journeys/j4-releases.test.ts::restart upgrade: stop 1.0, start 1.1 in place, and the node answers"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+status_by_target = { windows-x86_64 = "incubating" }

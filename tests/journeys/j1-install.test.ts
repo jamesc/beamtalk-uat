@@ -153,7 +153,7 @@ test('J1: the Windows zip plus PATH is the documented install', { tag: ['@max-ot
 // The documented OTP install per target (ADR § 1). Red until each runner can perform it
 // (the Linux route needs asdf, which a stock runner does not have); incubating in
 // targets.toml. The apt route is not tested because it cannot give a supported OTP: BT-5374.
-test('J1: the documented OTP install provides a supported erl', { tag: ['@max-otp', '@install', '@fast'] }, async ({ uat }) => {
+test('J1: the documented OTP install provides a supported erl', { tag: ['@max-otp', '@install'] }, async ({ uat }) => {
   const target = hostTarget();
   const major = uat.toolchain.otpMajor ?? (await detectOtpMajor());
   for (const s of documentedInstall(target, major)) {

@@ -10,15 +10,18 @@ import {
   Proc,
   Transcript,
   descendantsOf,
+  findEpmdUnder,
+  findOnPath,
   isAlive,
   killTree,
   listProcesses,
+  mentions,
   parseEpmdNames,
   run,
   sleep,
   withHangGuard,
 } from '../../lib/proc.ts';
-import { mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -146,4 +149,35 @@ test.describe('env isolation', () => {
       await env.dispose();
     }
   });
+});
+
+// ── Windows path matching and locating epmd (BT-5311) ──────────────────────
+
+test('leak scans match a sandbox path case-insensitively on Windows only', () => {
+  const cmd = 'c:\\users\\runneradmin\\appdata\\local\\temp\\btuat-ab\\work\\deploy\\erts-16.4\\bin\\epmd.exe -daemon';
+  const root = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\btuat-ab';
+  expect(mentions(cmd, [root], 'win32')).toBe(true);
+  expect(mentions(cmd.replace(/\\/g, '/'), [root], 'win32')).toBe(true);
+  expect(mentions(cmd, ['C:\\Users\\runneradmin\\AppData\\Local\\Temp\\btuat-cd'], 'win32')).toBe(false);
+  expect(mentions('/tmp/BTUAT-x/bin/beam', ['/tmp/btuat-x'], 'linux')).toBe(false);
+  expect(mentions('/tmp/btuat-x/bin/beam', ['/tmp/btuat-x'], 'linux')).toBe(true);
+  expect(mentions('anything', [''], 'linux')).toBe(false);
+});
+
+test('epmd is found on PATH, or under an OTP root (Windows keeps it in erts-<vsn>/bin)', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'btuat-otp-'));
+  try {
+    const exe = process.platform === 'win32' ? 'epmd.exe' : 'epmd';
+    for (const d of ['erts-9.3/bin', 'erts-16.4.0.8/bin', 'erts-16.10/bin', 'bin']) await mkdir(join(root, d), { recursive: true });
+    for (const d of ['erts-9.3/bin', 'erts-16.4.0.8/bin', 'erts-16.10/bin']) await writeFile(join(root, d, exe), '');
+    // Not on PATH (only <root>/bin is, which has no epmd): the newest ERTS wins.
+    expect(findOnPath('epmd', join(root, 'bin'))).toBeUndefined();
+    expect(findEpmdUnder(root)).toBe(join(root, 'erts-16.10', 'bin', exe));
+    expect(findOnPath('epmd', ['', join(root, 'bin'), join(root, 'erts-9.3', 'bin')].join(process.platform === 'win32' ? ';' : ':'))).toBe(
+      join(root, 'erts-9.3', 'bin', exe),
+    );
+    expect(findEpmdUnder(join(root, 'nope'))).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

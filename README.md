@@ -41,17 +41,20 @@ on `PATH` is that major.
 | `lib/proc.ts` | `run`/`Proc.spawn`, readiness (`waitForOutput`/`waitForPort`), per-step transcripts, hang guards, process-tree kill, process/epmd scans. |
 | `lib/artifacts.ts` | The failure bundle. |
 | `lib/index.ts` | The test API: `test`, `expect`, and the per-test `uat` handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). |
-| `schemas/` | Zod: the dispatch payloads, the resolve manifest, the installed-toolchain record, `lint --format json`, `type-coverage --format json`. |
+| `schemas/` | Zod: the dispatch payloads, the resolve manifest, the installed-toolchain record, a release's `releaseInfo` and `shapes.json`, `lint --format json`, `type-coverage --format json`. |
 | `targets.toml` | Targets, runner images, the per-target OTP legs, and every gated test's status (`incubating`/`blocking`), declared targets and exclusions (owner-gated). |
 | `CODEOWNERS` | The owner-gated paths (see [Governance](#governance)). |
 | `scripts/governance/` | The `governance.yml` tripwire (`check-diff.ts`, `rules.ts`), the per-leg gate result (`gate-result.ts`) and the graduation bot (`graduate.ts`). Owner-gated. |
 | `scripts/resolve.ts` | Entry point of the `resolve` job. `scripts/prepare-toolchain.ts` installs the toolchain before `playwright test`. |
 | `tests/harness/` | Tests **of the harness** (project `harness`): resolver, matrix, selector, proc, env, and a nested run that proves the failure bundle and leak checks. |
 | `tests/cli/` | Layer 1: one file per command, path mirroring it (`new`, `fmt`, `fmt-check`, `lint`, `type-coverage`, `build`, `--help`): global flags, exit codes, stream routing, file-system effects, Zod-validated `--format json`. |
-| `tests/journeys/` | Layer 2: J1 install (the documented `install.sh`), J2 project lifecycle, and the interim LSP/MCP tests (`j6-interim`, absorbed into J6 by BT-5322). |
-| `tests/smoke/` | A plumbing smoke against the real bundle. |
+| `tests/journeys/` | Layer 2 (project `journeys`): J1 install (the documented `install.sh`), J2 project lifecycle, `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade), and the interim LSP/MCP tests (`j6-interim`, absorbed into J6 by BT-5322). |
+| `tests/smoke/` | A plumbing smoke against the real bundle (project `smoke`). |
 | `playwright.config.ts` | Projects: `harness` (tests of the harness) and the gated `smoke`, `cli` and `journeys` (`GATED_PROJECTS` in `lib/targets.ts`: what `gate.yml` and `npm run uat` run, with `--grep-invert @j9`). |
+| `fixtures/` | Real Beamtalk packages the journeys copy and drive (`hello_release`: J4). |
+| `lib/release.ts`, `lib/node.ts`, `lib/tls.ts`, `lib/erlterm.ts` | Build a release and drive its launcher (`bin/<n>`, `bin/<n>.cmd`); node readiness, bounded exit and the per-test private epmd; a test CA + `ssl_dist` option file via `openssl`; a reader for the Erlang terms `rpc` prints. |
 | `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) -> `result`. |
+| `.github/workflows/fast-set.yml` | Reusable: the `@fast` tests on one target and OTP role over N shards, with the gate's resolve/superseded/verdict rules. Called by `edge-fast.yml` and `edge-hourly-macos.yml`. |
 
 ## How a run works
 
@@ -89,7 +92,15 @@ test('the bundle reports a version', { tag: '@max-otp' }, async ({ uat }) => {
 ```
 
 Stop every long-lived process you `uat.spawn` before the test ends. Tag a test
-`@max-otp` to include it in linux's max-major leg.
+`@max-otp` to include it in linux's max-major leg, and `@fast` to include it in the
+fast set (contracts, J1, J2, J4: edge-fast and the hourly macOS run).
+
+A test that starts Erlang nodes (a release, a cluster) takes its own epmd port:
+`const port = await uat.privateEpmd()`, then pass `epmdPortEnv(port)` (`lib/node.ts`)
+to every launcher and `erl` it runs. Tests run in parallel, and epmd is one daemon
+per port that the first node starts, so a shared epmd would let one test's cleanup
+pull the registry from under another's node. Teardown reports anything still
+registered on that port as a leak, then kills that epmd.
 
 **Every gated test (everything under `tests/` except `tests/harness/`) needs a `[[test]]` entry in
 `targets.toml`**, id `<file under tests/>::<title>`, status `incubating`. A test that
@@ -110,6 +121,7 @@ what the **owner** has to switch on.
 | Tripwire | `.github/workflows/governance.yml` (required check `Governance`) | Diffs `tests/**` and `lib/**` against the base. Fails, pending an APPROVED review from the owner (read from the reviews API: the owner's login, `type: User` not an App, on the **head SHA**), when a PR deletes a line with `expect(` or `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or changes the constants in `lib/bench.ts`. `governance-rerun.yml` re-runs it for the head SHA when a review is submitted or dismissed. The checker runs from the **base** revision, and the owner login is read from the base's `CODEOWNERS`, so a PR cannot weaken the check that judges it. It is a **tripwire, not proof**: a re-indented or moved line is not a deletion, and a determined refactor can evade it. Together with the Claude review it is the enforced gate. Fixture tests: `tests/harness/governance.test.ts`. |
 | Incubating / blocking | `targets.toml`, `scripts/governance/gate-result.ts`, `gate.yml` | Each leg's result is computed from `targets.toml`, not from Playwright's exit code: a red `blocking` test (on a target and OTP role it declares), an unlisted test or a report error fails the leg; a red `incubating` test is a warning plus a Bug to file. |
 | Graduation bot | `.github/workflows/graduate.yml`, `scripts/governance/graduate.ts` | Daily. Reads the last 10 completed nightly gate runs (the `gate-result-*` artifacts) and opens one PR (`bot/graduation`) flipping a test to `blocking` on each target where it was green in all 10. It never demotes. |
+| Triage | `.github/workflows/triage.yml`, `lib/classify.ts`, `lib/triage.ts`, `scripts/triage/` | After every Gate run (and by `workflow_dispatch` with a run id). Files each red as a Linear Bug, deduplicated by fingerprint; failure classes, `infra` re-run, `flaky`, incubating links. Secrets `LINEAR_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (missing = dry run). |
 
 **Who opens PRs.** The policy (ADR 0154 § 2) is that agents open PRs as the **Claude
 GitHub App**, never under the owner's user account, because an author cannot approve
@@ -170,6 +182,13 @@ changes.
 release after Phase 0) and `workflow_dispatch` with a selector. `ci.yml` runs the
 harness self-tests (Linux and Windows) and a smoke against `edge` on every PR.
 `governance.yml` runs on every PR and review; `graduate.yml` runs daily.
+
+The fast set (ADR § 10, through `fast-set.yml`): `edge-fast.yml` runs on every
+`beamtalk-artifact` dispatch for the **edge** channel (linux-x86_64, OTP min-major,
+2 shards; a newer edge cancels the run in flight). `edge-hourly-macos.yml` runs hourly
+(macos-arm64, OTP max-major, 2 shards) and only when edge moved: it remembers the
+sha256 of the macOS archive it last ran (an Actions cache marker) and skips the same
+build. Both also take `workflow_dispatch` (against `edge`).
 
 ## Requirements
 

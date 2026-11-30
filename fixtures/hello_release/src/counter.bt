@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A counter actor. Its `state:` slots are the shape the upgrade preflight checks.
+Actor subclass: Counter
+  state: count = 0
+
+  increment => count := count + 1
+  count => count

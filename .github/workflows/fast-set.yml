@@ -1,0 +1,232 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The fast set (ADR 0154 § 10, BT-5311): contracts + J1 + J2 + J4, i.e. every gated
+# test tagged `@fast`, on ONE target and OTP role, over N shards. Reusable: called by
+#   edge-fast.yml          every edge publish: linux-x86_64, min-major, 2 shards
+#   edge-hourly-macos.yml  hourly, only if edge moved: macos-arm64, max-major, 2 shards
+# J9 canaries (`@j9`, third-party code, ADR 0154 § 7) never run here: only in j9.yml.
+# The caller owns concurrency (cancel superseded runs) and grants `actions: write`.
+#
+# Same rules as gate.yml: resolve downloads every asset ONCE and verifies it; a
+# rolling release replaced mid-flight ends the run `superseded`; every shard installs
+# from the run's artifact; the leg's verdict comes from targets.toml, so a red
+# incubating test never fails it. It differs from the gate only in the matrix.
+
+name: Fast set
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: 'targets.toml target, e.g. linux-x86_64'
+        type: string
+        required: true
+      otp_role:
+        description: 'min or max: the OTP major of the release window to run on'
+        type: string
+        required: true
+      shards:
+        type: number
+        required: true
+      selector:
+        description: 'Version selector (edge, ...). Empty: the caller''s repository_dispatch payload.'
+        type: string
+        default: ''
+      once_per_build:
+        description: 'Skip when this target''s archive (by sha256) already had a completed fast-set run.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve and download once
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write # `gh run cancel` for a superseded run
+    outputs:
+      superseded: ${{ steps.resolve.outputs.superseded }}
+      skipped: ${{ steps.resolve.outputs.skipped }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      toolchain_sha256: ${{ steps.resolve.outputs.toolchain_sha256 }}
+      already_tested: ${{ steps.seen.outputs.cache-hit == 'true' }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Resolve (download once, verify sha256)
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A selector means a selector run, whatever event called us (schedule, manual).
+          EVENT_NAME: ${{ inputs.selector != '' && 'workflow_dispatch' || github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
+          SELECTOR: ${{ inputs.selector }}
+          OUT_DIR: resolved
+          FAST_TARGET: ${{ inputs.target }}
+          FAST_OTP_ROLE: ${{ inputs.otp_role }}
+          FAST_SHARDS: ${{ inputs.shards }}
+        run: npx tsx scripts/resolve.ts
+
+      # Once per build: a marker cache entry keyed by the target archive's sha256 is
+      # saved when a run finishes; a later run of the same bytes finds it and stops.
+      - name: Was this build already run?
+        id: seen
+        if: inputs.once_per_build && steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .fast-set-ran
+          key: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ steps.resolve.outputs.toolchain_sha256 }}
+          lookup-only: true
+
+      - name: Upload the run's artifact
+        if: steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true' && steps.seen.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          path: resolved
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: End the run as superseded
+        if: steps.resolve.outputs.superseded == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "::notice title=superseded::the release was replaced while resolving; cancelling this run"
+          gh run cancel "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}"
+          sleep 120 # stay "in progress" until the cancellation lands, so the run can't finish green
+
+  gate:
+    name: ${{ matrix.name }}
+    needs: resolve
+    if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true' && needs.resolve.outputs.already_tested != 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    env:
+      BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      BEAMTALK_UAT_OTP: ${{ matrix.otp }}
+      BEAMTALK_UAT_LEG: fast-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
+      BEAMTALK_UAT_TARGET: ${{ matrix.target }}
+      BEAMTALK_UAT_OTP_ROLE: ${{ matrix.otp_role }}
+      BEAMTALK_UAT_CHANNEL: ${{ needs.resolve.outputs.channel }}
+      # A tagged subset on shards: an absent blocking test is not evidence of a red.
+      BEAMTALK_UAT_COMPLETE: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Download the run's artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          path: resolved
+
+      - name: Cache OTP (per target and major)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/otp*
+          key: otp-${{ matrix.target }}-${{ matrix.otp }}
+
+      - name: Install Erlang/OTP ${{ matrix.otp }}
+        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          version-type: loose
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install the toolchain from the artifact
+        shell: bash
+        run: npm run install-toolchain
+
+      # Playwright's exit code is NOT the leg's result (ADR 0154 § 10): the next step decides.
+      - name: Run the fast set
+        shell: bash
+        run: |
+          npx playwright test --project=smoke --project=cli --project=journeys --trace off \
+            --grep "${{ matrix.grep }}" --grep-invert @j9 --shard="${{ matrix.shard }}/${{ matrix.shards }}" \
+            || echo "playwright exited $? -- the gate result step decides"
+
+      - name: Gate result (blocking reds fail the leg; incubating reds do not)
+        shell: bash
+        run: npx tsx scripts/governance/gate-result.ts
+
+      - name: Upload report and failure bundles
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          # The gate's artifact name, so triage.yml files this run's reds the same way.
+          name: report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## ${{ matrix.name }}"
+            echo "- channel: \`${{ needs.resolve.outputs.channel }}\`, version: \`${{ needs.resolve.outputs.version }}\`, tag: \`${{ needs.resolve.outputs.tag }}\`"
+            echo "- OTP major: ${{ matrix.otp }} (${{ matrix.otp_role }}-major), tests tagged \`${{ matrix.grep }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  result:
+    name: Fast set result
+    needs: [resolve, gate]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Remember this build ran (pass or fail), so once_per_build callers don't re-run
+      # the same bytes every hour. A cancelled or errored run is not remembered.
+      - name: Mark this build as run
+        if: inputs.once_per_build && (needs.gate.result == 'success' || needs.gate.result == 'failure')
+        run: echo "${{ needs.resolve.outputs.tag }} ${{ needs.resolve.outputs.toolchain_sha256 }}" > .fast-set-ran
+      - name: Save the marker
+        if: inputs.once_per_build && (needs.gate.result == 'success' || needs.gate.result == 'failure')
+        uses: actions/cache/save@v4
+        with:
+          path: .fast-set-ran
+          key: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ needs.resolve.outputs.toolchain_sha256 }}
+
+      - name: Summarise
+        env:
+          SUPERSEDED: ${{ needs.resolve.outputs.superseded }}
+          SKIPPED: ${{ needs.resolve.outputs.skipped }}
+          ALREADY: ${{ needs.resolve.outputs.already_tested }}
+          RESOLVE: ${{ needs.resolve.result }}
+          GATE: ${{ needs.gate.result }}
+        run: |
+          if [ "$SUPERSEDED" = "true" ]; then echo "superseded: the release moved on; nothing filed"; exit 0; fi
+          if [ "$SKIPPED" = "true" ]; then echo "skipped: nothing published for this target yet"; exit 0; fi
+          if [ "$ALREADY" = "true" ]; then echo "skipped: this build already ran"; exit 0; fi
+          echo "resolve=$RESOLVE gate=$GATE"
+          [ "$RESOLVE" = "success" ] && [ "$GATE" = "success" ]

@@ -46,9 +46,17 @@ export default defineConfig({
       testMatch: '*.test.ts',
     },
     // Layer 1: command contracts (ADR 0154 § 5).
-    { name: 'cli', testDir: 'tests/cli', testMatch: '*.test.ts' },
+    {
+      name: 'cli',
+      testDir: 'tests/cli',
+      testMatch: '*.test.ts',
+    },
     // Layer 2: journeys. Any run of this project must carry `--grep-invert @j9`: J9 runs
     // only in j9.yml (ADR § 7). lib/targets.ts GATED_PROJECTS is the list gate.yml runs.
-    { name: 'journeys', testDir: 'tests/journeys', testMatch: '*.test.ts' },
+    {
+      name: 'journeys',
+      testDir: 'tests/journeys',
+      testMatch: '*.test.ts',
+    },
   ],
 });

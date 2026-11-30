@@ -362,14 +362,7 @@ export interface MatrixLeg {
  * and an error where it is required.
  */
 export function buildMatrix(manifest: Manifest, targets: TargetsFile = loadTargets()): MatrixLeg[] {
-  for (const [name, def] of Object.entries(targets.targets)) {
-    const t = TargetName.parse(name);
-    if (def && def.required.includes(manifest.channel) && !manifest.toolchains[t]) {
-      throw new Error(
-        `channel ${manifest.channel} requires a ${t} toolchain archive (beamtalk-*-${t}.${archiveExt(t)}) but ${manifest.tag} has none`,
-      );
-    }
-  }
+  assertRequiredToolchains(manifest, targets);
   const legs: MatrixLeg[] = [];
   for (const leg of targets.leg) {
     if (!leg.channels.includes(manifest.channel)) continue;
@@ -391,4 +384,52 @@ export function buildMatrix(manifest: Manifest, targets: TargetsFile = loadTarge
     }
   }
   return legs;
+}
+
+/** A target required for the manifest's channel (targets.toml `required`) must have its archive. */
+function assertRequiredToolchains(manifest: Manifest, targets: TargetsFile): void {
+  for (const [name, def] of Object.entries(targets.targets)) {
+    const t = TargetName.parse(name);
+    if (def && def.required.includes(manifest.channel) && !manifest.toolchains[t]) {
+      throw new Error(
+        `channel ${manifest.channel} requires a ${t} toolchain archive (beamtalk-*-${t}.${archiveExt(t)}) but ${manifest.tag} has none`,
+      );
+    }
+  }
+}
+
+/** The tag that selects the fast set: contracts, J1, J2 and J4 (ADR 0154 § 10). */
+export const FAST_GREP = '@fast';
+
+/** One fast-set run: a single target and OTP role, fanned out over `shards`. */
+export interface FastSet {
+  target: TargetName;
+  otp: 'min' | 'max';
+  shards: number;
+}
+
+/**
+ * The legs of a fast set (edge-fast.yml, edge-hourly-macos.yml via fast-set.yml): the
+ * `@fast`-tagged tests on one target and OTP role, on `shards` shards. Not per
+ * targets.toml's [[leg]] list (that is the full gate), but its runner and OTP window.
+ * Returns [] when the release has no archive for the target and the channel does
+ * not require one (e.g. no macOS edge build yet): there is nothing to run.
+ */
+export function buildFastMatrix(manifest: Manifest, set: FastSet, targets: TargetsFile = loadTargets()): MatrixLeg[] {
+  assertRequiredToolchains(manifest, targets);
+  if (!Number.isInteger(set.shards) || set.shards < 1) throw new Error(`fast set: shards must be a positive integer, got ${set.shards}`);
+  const def = targets.targets[set.target];
+  if (!def) throw new Error(`fast set: ${set.target} is not a target in targets.toml`);
+  if (!manifest.toolchains[set.target]) return [];
+  const otp = set.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
+  return Array.from({ length: set.shards }, (_, i) => ({
+    target: set.target,
+    runner: def.runner,
+    otp,
+    otp_role: set.otp,
+    grep: FAST_GREP,
+    shard: i + 1,
+    shards: set.shards,
+    name: `${set.target} · OTP ${otp} · ${i + 1}/${set.shards}`,
+  }));
 }

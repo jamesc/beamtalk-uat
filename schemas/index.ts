@@ -4,3 +4,4 @@ export * from './dispatch.ts';
 export * from './manifest.ts';
 export * from './lint.ts';
 export * from './type-coverage.ts';
+export * from './release.ts';
