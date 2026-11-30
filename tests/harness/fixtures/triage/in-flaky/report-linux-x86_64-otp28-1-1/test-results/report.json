@@ -1,0 +1,43 @@
+{
+  "suites": [
+    {
+      "title": "plumbing.test.ts",
+      "file": "smoke/plumbing.test.ts",
+      "specs": [
+        {
+          "title": "beamtalk new scaffolds a project that builds",
+          "file": "smoke/plumbing.test.ts",
+          "tests": [
+            {
+              "projectName": "smoke",
+              "annotations": [],
+              "status": "unexpected",
+              "results": [
+                {
+                  "status": "failed",
+                  "error": {
+                    "message": "\u001b[31mError: expect(received).toBe(expected)\u001b[39m\nExpected: 0\nReceived: 1"
+                  },
+                  "steps": [
+                    {
+                      "title": "beamtalk build",
+                      "steps": [
+                        {
+                          "title": "run build",
+                          "error": {
+                            "message": "Error: beamtalk build exited 101 after 4213ms in /tmp/uat-ab12cd34/proj\nstack..."
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": []
+}

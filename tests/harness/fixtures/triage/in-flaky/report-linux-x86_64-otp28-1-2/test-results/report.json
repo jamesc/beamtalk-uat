@@ -1,0 +1,28 @@
+{
+  "suites": [
+    {
+      "title": "plumbing.test.ts",
+      "file": "smoke/plumbing.test.ts",
+      "specs": [
+        {
+          "title": "beamtalk new scaffolds a project that builds",
+          "file": "smoke/plumbing.test.ts",
+          "tests": [
+            {
+              "projectName": "smoke",
+              "annotations": [],
+              "status": "expected",
+              "results": [
+                {
+                  "status": "passed",
+                  "steps": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": []
+}

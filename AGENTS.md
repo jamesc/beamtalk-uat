@@ -24,8 +24,9 @@ Read these before you touch anything. They are not suggestions.
    - changing the perf method;
    - `.skip`, `.fixme`, `.only`, or deleting an `expect(`, a `.parse(`, a `test(`
      or a `step(`.
-3. **Every red files a Linear Bug** against `BT`. (`triage.yml` will automate it,
-   BT-5309; until then you file it. See [Filing a Bug](#filing-a-bug).)
+3. **Every red files a Linear Bug** against `BT`. `triage.yml` files the reds of Gate
+   runs (BT-5309); you file the ones it cannot see (a crash while developing a test, a
+   contract drift by hand). See [Filing a Bug](#filing-a-bug).
 4. **Every regression gets a permanent test.** A bug found against a published
    artifact by hand, by a user or by a downstream package is not closed until uat
    has a test that fails on the broken release and passes on the fixed one.

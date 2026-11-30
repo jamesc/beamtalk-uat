@@ -1,0 +1,403 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Triage (ADR 0154 § 11, BT-5309): turn the reds of a gate run into Linear Bugs,
+ * once per defect.
+ *
+ * Pure logic lives here and talks to Linear only through {@link LinearClient}, so the
+ * self-tests drive it with a fake. scripts/triage/ wires it to the real API.
+ *
+ * Idempotency. A red's fingerprint is `(layer, test, step, target, otp, normalised
+ * first error line)`. The Bug carries `uat-fp-<fingerprint>` in its description; triage
+ * looks up the OPEN `BT` issue with that token and comments on it instead of creating a
+ * second one. Each comment carries `uat-run-<run>-<attempt>-<fingerprint>`, so
+ * triaging the same run again is a no-op.
+ */
+import { createHash } from 'node:crypto';
+import type { TargetName } from '../schemas/index.ts';
+import { PUBLIC_CLASSES, classify, normaliseError, type Annotation, type FailureClass } from './classify.ts';
+import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
+
+// ───────────────────────────── reds ─────────────────────────────
+
+/** The parts of Playwright's JSON report triage reads (a superset of gate-result's). */
+export interface DetailedReport {
+  suites?: DetailedSuite[];
+  errors?: Array<{ message?: string }>;
+}
+interface DetailedSuite {
+  title?: string;
+  file?: string;
+  specs?: Array<{
+    title: string;
+    file?: string;
+    tests?: Array<{
+      status?: string;
+      annotations?: Annotation[];
+      results?: Array<{ status?: string; error?: { message?: string }; errors?: Array<{ message?: string }>; steps?: DetailedStep[] }>;
+    }>;
+  }>;
+  suites?: DetailedSuite[];
+}
+interface DetailedStep {
+  title: string;
+  error?: { message?: string };
+  steps?: DetailedStep[];
+}
+
+export interface Leg {
+  target: TargetName;
+  otp: 'min' | 'max';
+}
+
+/** What the gate leg recorded about the toolchain under test (gate-result.json). */
+export interface ToolchainFacts {
+  channel: string | null;
+  version: string;
+  tag: string;
+  /** The toolchain archive's name and sha256 for this leg's target. */
+  asset?: string;
+  sha256?: string;
+}
+
+export type RedStatus = 'blocking' | 'incubating' | 'unlisted' | 'leg';
+
+export interface Red extends Leg {
+  fingerprint: string;
+  layer: string;
+  /** `<file under tests/>::<title path>`, the id targets.toml uses. */
+  test: string;
+  /** Title of the innermost step that failed; empty when the test failed outside one. */
+  step: string;
+  /** Normalised first error line (what the fingerprint hashes). */
+  error: string;
+  /** The first error line as printed, for the human reading the Bug. */
+  errorRaw: string;
+  /** Untrusted log excerpt (ANSI stripped, capped) for the analysis agent. Never put it in a prompt as instructions. */
+  detail: string;
+  cls: FailureClass;
+  status: RedStatus;
+  /** Playwright attempt of the workflow run this red was seen in. */
+  attempt: number;
+}
+
+export function layerOf(testId: string): string {
+  return testId.split('::')[0]!.split('/')[0]! || 'unknown';
+}
+
+export function fingerprint(parts: { layer: string; test: string; step: string; target: string; otp: string; error: string }): string {
+  const h = createHash('sha256');
+  h.update(JSON.stringify([parts.layer, parts.test, parts.step, parts.target, parts.otp, parts.error]));
+  return h.digest('hex').slice(0, 16);
+}
+
+function failingStep(steps: DetailedStep[] | undefined): DetailedStep | undefined {
+  for (const s of steps ?? []) {
+    const inner = failingStep(s.steps);
+    if (inner) return inner;
+    if (s.error) return s;
+  }
+  return undefined;
+}
+
+function makeRed(leg: Leg, attempt: number, base: Omit<Red, 'fingerprint' | 'layer' | 'error' | 'errorRaw' | 'detail' | keyof Leg | 'attempt'> & { errorMessage?: string }): Red {
+  const { errorMessage, ...rest } = base;
+  const error = normaliseError(errorMessage);
+  const errorRaw =
+    (errorMessage ?? '')
+      .replace(/\u001b\[[0-9;]*[A-Za-z]/g, '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l) ?? '';
+  const layer = layerOf(rest.test);
+  return {
+    ...rest,
+    ...leg,
+    attempt,
+    layer,
+    error,
+    errorRaw: errorRaw.slice(0, 300),
+    detail: (errorMessage ?? '').replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').slice(0, 3000),
+    fingerprint: fingerprint({ layer, test: rest.test, step: rest.step, target: leg.target, otp: leg.otp, error }),
+  };
+}
+
+/**
+ * Every red of one leg's report. Mirrors evaluateLeg's view of the gate (a test that
+ * does not gate on this leg is not a red) and adds what a Bug needs. `flaky` in
+ * Playwright's own status means a retry passed; retries are off, but a red is a red.
+ */
+export function extractReds(report: DetailedReport, targets: TargetsFile, leg: Leg, attempt: number): Red[] {
+  const listed = new Map(targets.test.map((t) => [t.id, t]));
+  const reds: Red[] = [];
+  const walk = (s: DetailedSuite, file: string, path: string[]) => {
+    for (const spec of s.specs ?? []) {
+      const id = `${(spec.file ?? file).replaceAll('\\', '/')}::${[...path, spec.title].join(' › ')}`;
+      const entry = listed.get(id);
+      if (entry && !gatesOn(entry, leg.target, leg.otp)) continue;
+      for (const t of spec.tests ?? []) {
+        if (t.status === 'expected' || t.status === 'skipped') continue;
+        const result = t.results?.at(-1);
+        const stepFail = failingStep(result?.steps);
+        const message = stepFail?.error?.message ?? result?.error?.message ?? result?.errors?.[0]?.message;
+        reds.push(
+          makeRed(leg, attempt, {
+            test: id,
+            step: stepFail?.title ?? '',
+            errorMessage: message,
+            cls: entry ? classify(t.annotations) : 'harness',
+            status: entry ? statusOn(entry, leg.target) : 'unlisted',
+          }),
+        );
+      }
+    }
+    for (const c of s.suites ?? []) walk(c, file, [...path, ...(c.title ? [c.title] : [])]);
+  };
+  for (const top of report.suites ?? []) walk(top, top.file ?? top.title ?? '', []);
+  // Leg-level problems that are not a test: a crashed worker or setup failure is the
+  // runner's fault until shown otherwise (`infra`: one re-run, then the owner is told).
+  for (const e of report.errors ?? []) {
+    reds.push(makeRed(leg, attempt, { test: 'gate::report error', step: '', errorMessage: e.message ?? 'unknown error', cls: 'infra', status: 'leg' }));
+  }
+  return reds;
+}
+
+/**
+ * A red that passed on a later attempt of the same run is `flaky`. `later` holds, per
+ * leg, the ids that PASSED in attempts after the one the red came from.
+ */
+export function markFlaky(reds: Red[], passedLater: (red: Red) => boolean): Array<Red & { flaky: boolean }> {
+  return reds.map((r) => ({ ...r, flaky: r.status !== 'leg' && passedLater(r) }));
+}
+
+/** Dedupe reds that share a fingerprint, keeping the first. */
+export function uniqueByFingerprint<T extends { fingerprint: string }>(reds: T[]): T[] {
+  const seen = new Set<string>();
+  return reds.filter((r) => (seen.has(r.fingerprint) ? false : (seen.add(r.fingerprint), true)));
+}
+
+// ───────────────────────────── plan ─────────────────────────────
+
+export interface RunContext {
+  repo: string; // owner/name of beamtalk-uat
+  runId: number;
+  attempt: number;
+  runUrl: string;
+  /** Where the released artifacts live, for the public artifact link. */
+  releaseRepo: string;
+  /** What the leg for `target` installed (null when no leg reported it). */
+  toolchain: (target: TargetName) => ToolchainFacts | null;
+}
+
+export type Action =
+  | { kind: 'file'; red: Red & { flaky: boolean } }
+  /** `infra` on the first attempt: re-run the failed jobs once instead of filing. */
+  | { kind: 'rerun'; reds: Red[] }
+  /** `infra` that survived its re-run: tell the owner (a Linear issue assigned to them). */
+  | { kind: 'notify'; red: Red & { flaky: boolean } }
+  | { kind: 'skip'; red: Red; reason: string };
+
+/**
+ * Decide what each red needs. `superseded` files nothing; the first `infra` red of a
+ * run is re-run once and only a repeat notifies; everything else files (or comments).
+ */
+export function planTriage(reds: Array<Red & { flaky: boolean }>, ctx: Pick<RunContext, 'attempt'>): Action[] {
+  const out: Action[] = [];
+  const infra: Red[] = [];
+  for (const r of uniqueByFingerprint(reds)) {
+    if (r.cls === 'superseded') out.push({ kind: 'skip', red: r, reason: 'superseded: the release moved on, nothing is filed' });
+    else if (r.cls === 'infra') {
+      if (r.flaky) out.push({ kind: 'skip', red: r, reason: 'infra: passed on the re-run, nothing to file' });
+      else if (ctx.attempt <= 1) infra.push(r);
+      else out.push({ kind: 'notify', red: r });
+    } else out.push({ kind: 'file', red: r });
+  }
+  if (infra.length) out.unshift({ kind: 'rerun', reds: infra });
+  return out;
+}
+
+// ───────────────────────────── Linear ─────────────────────────────
+
+export interface LinearIssue {
+  id: string;
+  identifier: string;
+  url?: string;
+  /** Present when the client has it; the creating run's token lives here, not in a comment. */
+  description?: string;
+}
+export interface NewIssue {
+  title: string;
+  description: string;
+  labels: string[];
+  priority: number;
+}
+export interface LinearClient {
+  /** The OPEN `BT` issue whose description carries `token`, if any. */
+  findOpenByToken(token: string): Promise<LinearIssue | null>;
+  createIssue(issue: NewIssue): Promise<LinearIssue>;
+  hasComment(issueId: string, token: string): Promise<boolean>;
+  addComment(issueId: string, body: string): Promise<void>;
+}
+
+export const fpToken = (fp: string): string => `uat-fp-${fp}`;
+export const runToken = (ctx: Pick<RunContext, 'runId' | 'attempt'>, fp: string): string => `uat-run-${ctx.runId}-${ctx.attempt}-${fp}`;
+
+const AREAS = ['lsp', 'repl', 'runtime', 'codegen', 'parser', 'stdlib', 'class-system', 'cli'] as const;
+/** The Item Area label: a keyword in the test id, else `cli` (the smoke surface). */
+export function areaOf(testId: string): string {
+  const id = testId.toLowerCase();
+  return AREAS.find((a) => id.includes(a)) ?? 'cli';
+}
+
+export const SIZE_DEFAULT = 'M';
+
+export function labelsFor(red: Red & { flaky: boolean }, kind: 'file' | 'notify'): string[] {
+  const base = kind === 'notify' ? ['Infra'] : ['Bug', areaOf(red.test)];
+  return [...base, SIZE_DEFAULT, 'agent-ready', ...(red.flaky ? ['flaky'] : [])];
+}
+
+export function titleFor(red: Red & { flaky: boolean }, kind: 'file' | 'notify'): string {
+  const head = `[uat][${red.cls}]${red.flaky ? '[flaky]' : ''}${kind === 'notify' ? '[owner]' : ''}`;
+  const where = `${red.target} OTP ${red.otp}`;
+  return `${head} ${red.test.split('::')[1] ?? red.test} (${where}): ${red.errorRaw || red.error || 'failed'}`.slice(0, 240);
+}
+
+function reproFor(red: Red, ctx: RunContext): string {
+  const tc = ctx.toolchain(red.target);
+  const sel = tc?.tag ?? tc?.version ?? 'latest';
+  const title = red.test.split('::')[1] ?? red.test;
+  return `BEAMTALK_UAT_VERSION=${sel} npm run uat -- --grep ${JSON.stringify(title)}`;
+}
+
+function assetUrl(t: ToolchainFacts | null, ctx: RunContext): string | null {
+  return t?.asset && t.tag ? `https://github.com/${ctx.releaseRepo}/releases/download/${encodeURIComponent(t.tag)}/${encodeURIComponent(t.asset)}` : null;
+}
+
+export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify'): string {
+  const t = ctx.toolchain(red.target);
+  const lines = [
+    `Surfaced by beamtalk-uat (ADR 0154 § 11). Filed by triage.yml; do not weaken the test (CLAUDE.md rule 2).`,
+    ``,
+    `- Fingerprint: \`${fpToken(red.fingerprint)}\``,
+    `- Failure class: \`${red.cls}\`${red.flaky ? ' (flaky: red, then green on a rerun of the same run)' : ''}`,
+    `- Test: \`${red.test}\`${red.step ? `, step \`${red.step}\`` : ''}`,
+    `- Layer: \`${red.layer}\`, status \`${red.status}\``,
+    `- Leg: \`${red.target}\`, OTP \`${red.otp}\` major`,
+    `- Channel: \`${t?.channel ?? 'unknown'}\`, version \`${t?.version ?? 'unknown'}\`, tag \`${t?.tag ?? 'unknown'}\``,
+    `- sha256${t?.asset ? ` of \`${t.asset}\`` : ''}: \`${t?.sha256 ?? 'unknown'}\``,
+    `- Run: ${ctx.runUrl} (attempt ${ctx.attempt})`,
+  ];
+  // The artifact link is for public classes only: a security finding must not point at it.
+  const url = PUBLIC_CLASSES.has(red.cls) ? assetUrl(t, ctx) : null;
+  if (url) lines.push(`- Artifact: ${url}`);
+  if (red.cls !== 'security') {
+    lines.push(``, `First error line:`, ``, '```', red.errorRaw || '(none)', '```', ``, `Repro:`, ``, '```', reproFor(red, ctx), '```');
+  } else {
+    lines.push(``, `Details withheld: this is a security-class red. Report privately; see the run for the log.`);
+  }
+  if (kind === 'notify') lines.push(``, `An \`infra\` red survived its one re-run, so the owner is notified here.`);
+  if (red.status === 'incubating') lines.push(``, `This test is \`incubating\`, so it does not fail the gate; the Bug is linked from targets.toml.`);
+  return lines.join('\n');
+}
+
+export type Outcome =
+  | { kind: 'created'; red: Red; issue: LinearIssue }
+  | { kind: 'commented'; red: Red; issue: LinearIssue }
+  | { kind: 'noop'; red: Red; issue: LinearIssue }
+  | { kind: 'skipped'; red: Red; reason: string }
+  | { kind: 'rerun'; reds: Red[] };
+
+/** Create the Bug, or comment on the open one; never twice for the same run. */
+export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify'): Promise<Outcome> {
+  const open = await linear.findOpenByToken(fpToken(red.fingerprint));
+  if (!open) {
+    const issue = await linear.createIssue({
+      title: titleFor(red, kind),
+      description: `${bodyFor(red, ctx, kind)}\n\n${runToken(ctx, red.fingerprint)}`,
+      labels: labelsFor(red, kind),
+      priority: red.cls === 'security' ? 2 : 3,
+    });
+    return { kind: 'created', red, issue };
+  }
+  const rt = runToken(ctx, red.fingerprint);
+  if (open.description?.includes(rt) || (await linear.hasComment(open.id, rt))) return { kind: 'noop', red, issue: open };
+  const tc = ctx.toolchain(red.target);
+  const note = [
+    `Still red${red.flaky ? ' (flaky: it passed on a later attempt of this run)' : ''}: ${ctx.runUrl} (attempt ${ctx.attempt}).`,
+    `- Leg: \`${red.target}\`, OTP \`${red.otp}\`; channel \`${tc?.channel ?? 'unknown'}\`, version \`${tc?.version ?? 'unknown'}\`, sha256 \`${tc?.sha256 ?? 'unknown'}\``,
+    ``,
+    runToken(ctx, red.fingerprint),
+  ].join('\n');
+  await linear.addComment(open.id, note);
+  return { kind: 'commented', red, issue: open };
+}
+
+/** Run the plan. `linear` is null in dry-run: nothing is looked up or written. */
+export async function executeTriage(actions: Action[], ctx: RunContext, linear: LinearClient | null): Promise<Outcome[]> {
+  const out: Outcome[] = [];
+  for (const a of actions) {
+    if (a.kind === 'skip') out.push({ kind: 'skipped', red: a.red, reason: a.reason });
+    else if (a.kind === 'rerun') out.push({ kind: 'rerun', reds: a.reds });
+    else if (linear) out.push(await fileRed(linear, a.red, ctx, a.kind));
+    else out.push({ kind: 'skipped', red: a.red, reason: `dry-run: would ${a.kind === 'file' ? 'file a Bug' : 'notify the owner'}` });
+  }
+  return out;
+}
+
+// ───────────────────────────── targets.toml link ─────────────────────────────
+
+/**
+ * Link a Bug from an incubating test's `[[test]]` block (`issues = ["BT-1"]`),
+ * keeping every comment and ignoring a link that is already there.
+ */
+export function linkIssues(targetsText: string, links: Array<{ id: string; issue: string }>): string {
+  const lines = targetsText.split('\n');
+  for (const { id, issue } of links) {
+    const want = `id = ${JSON.stringify(id)}`;
+    const start = lines.findIndex((l, i) => l.trim() === '[[test]]' && lines.slice(i + 1).find((x) => x.trim().startsWith('id ='))?.trim() === want);
+    if (start < 0) throw new Error(`targets.toml: no [[test]] block with ${want}`);
+    let end = start + 1;
+    while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end++;
+    while (end > start + 1 && lines[end - 1]!.trim() === '') end--;
+    const at = lines.slice(start, end).findIndex((l) => /^\s*issues\s*=/.test(l));
+    if (at >= 0) {
+      const existing = [...lines[start + at]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+      if (existing.includes(issue)) continue;
+      lines[start + at] = `issues = [${[...existing, issue].map((s) => JSON.stringify(s)).join(', ')}]`;
+    } else {
+      lines.splice(end, 0, `issues = [${JSON.stringify(issue)}]`);
+    }
+  }
+  return lines.join('\n');
+}
+
+/** A run that failed without any leg reporting (a job died before its report was uploaded). */
+export function runFailureRed(attempt: number): Red {
+  return makeRed({ target: 'linux-x86_64', otp: 'min' }, attempt, {
+    test: 'gate::no leg reported',
+    step: '',
+    errorMessage: 'the gate run failed before any leg uploaded a report',
+    cls: 'infra',
+    status: 'leg',
+  });
+}
+
+/**
+ * Post the analysis agent's note on the open Bug of each fingerprint, once per run.
+ * The note is derived from untrusted logs, so it is labelled and capped.
+ */
+export async function postAnalyses(linear: LinearClient, notes: Array<{ fingerprint: string; text: string }>, runId: number): Promise<Array<{ fingerprint: string; posted: boolean }>> {
+  const out: Array<{ fingerprint: string; posted: boolean }> = [];
+  for (const n of notes) {
+    const issue = await linear.findOpenByToken(fpToken(n.fingerprint));
+    const token = `uat-analysis-${runId}-${n.fingerprint}`;
+    if (!issue || (await linear.hasComment(issue.id, token))) {
+      out.push({ fingerprint: n.fingerprint, posted: false });
+      continue;
+    }
+    await linear.addComment(issue.id, `Automated analysis (written by an agent from untrusted logs; verify before acting):\n\n${n.text.trim().slice(0, 6000)}\n\n${token}`);
+    out.push({ fingerprint: n.fingerprint, posted: true });
+  }
+  return out;
+}

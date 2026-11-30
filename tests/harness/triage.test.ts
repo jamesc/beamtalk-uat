@@ -1,0 +1,269 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// Triage (ADR 0154 § 11, BT-5309): failure classes, fingerprints, idempotent Bug
+// filing against a FAKE Linear client, dry-run on fixtures, and the workflow's wiring.
+
+import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DEFAULT_CLASS, FAILURE_CLASSES, annotateFailureClass, classify, normaliseError } from '../../lib/classify.ts';
+import { loadTargets } from '../../lib/targets.ts';
+import {
+  bodyFor,
+  executeTriage,
+  extractReds,
+  linkIssues,
+  markFlaky,
+  planTriage,
+  postAnalyses,
+  runFailureRed,
+  type DetailedReport,
+  type LinearClient,
+  type LinearIssue,
+  type NewIssue,
+  type Red,
+  type RunContext,
+} from '../../lib/triage.ts';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const FIX = join(import.meta.dirname, 'fixtures', 'triage');
+const TEST_ID = 'smoke/plumbing.test.ts::beamtalk new scaffolds a project that builds';
+const targets = loadTargets();
+const fixture = (dir: string, leg: string): DetailedReport => JSON.parse(readFileSync(join(FIX, dir, leg, 'test-results', 'report.json'), 'utf8'));
+const LEG = { target: 'linux-x86_64', otp: 'min' } as const;
+
+/** In-memory Linear: issues keyed by id, with open/closed state and comments. */
+class FakeLinear implements LinearClient {
+  issues: Array<LinearIssue & { title: string; description: string; labels: string[]; open: boolean; comments: string[] }> = [];
+  calls = { create: 0, comment: 0 };
+  async findOpenByToken(token: string) {
+    return this.issues.find((i) => i.open && i.description.includes(token)) ?? null;
+  }
+  async createIssue(n: NewIssue) {
+    this.calls.create++;
+    const issue = { title: n.title, id: `id-${this.issues.length + 1}`, identifier: `BT-${9000 + this.issues.length}`, description: n.description, labels: n.labels, open: true, comments: [] as string[] };
+    this.issues.push(issue);
+    return issue;
+  }
+  async hasComment(id: string, token: string) {
+    return this.issues.find((i) => i.id === id)!.comments.some((c) => c.includes(token));
+  }
+  async addComment(id: string, body: string) {
+    this.calls.comment++;
+    this.issues.find((i) => i.id === id)!.comments.push(body);
+  }
+}
+
+const facts = { channel: 'edge', version: '0.9.1-edge.7', tag: 'edge', asset: 'beamtalk-linux-x86_64.tar.gz', sha256: 'a'.repeat(64) };
+const ctx = (over: Partial<RunContext> = {}): RunContext => ({
+  repo: 'jamesc/beamtalk-uat',
+  runId: 100,
+  attempt: 1,
+  runUrl: 'https://github.com/jamesc/beamtalk-uat/actions/runs/100',
+  releaseRepo: 'jamesc/beamtalk',
+  toolchain: () => facts,
+  ...over,
+});
+const redsOf = (dir: string, leg: string, attempt: number) => extractReds(fixture(dir, leg), targets, LEG, attempt);
+const flagged = (reds: Red[]) => markFlaky(reds, () => false);
+const attemptOne = () => redsOf('in', 'report-linux-x86_64-otp28-1-1', 1);
+
+test('every red has one class: toolchain by default, a step can set it', () => {
+  expect(DEFAULT_CLASS).toBe('toolchain');
+  expect(FAILURE_CLASSES).toEqual(['toolchain', 'performance', 'security', 'downstream', 'docs', 'infra', 'superseded', 'harness']);
+  expect(classify(undefined)).toBe('toolchain');
+  expect(classify([{ type: 'issue', description: 'x' }])).toBe('toolchain');
+  const info = { annotations: [] as Array<{ type: string; description?: string }> };
+  annotateFailureClass(info, 'performance');
+  expect(classify(info.annotations)).toBe('performance');
+  annotateFailureClass(info, 'docs'); // the last mark wins
+  expect(classify(info.annotations)).toBe('docs');
+  // a typo is a harness bug, never silently `toolchain`
+  expect(classify([{ type: 'failure-class', description: 'toolchian' }])).toBe('harness');
+});
+
+test('the first error line is normalised so one defect keeps one fingerprint', () => {
+  const a = normaliseError('\u001b[31mError: build exited 101 after 4213ms in /tmp/uat-ab12cd34/proj\u001b[39m\nmore');
+  const b = normaliseError('Error: build exited 7 after 9ms in /tmp/uat-ffee0011/other');
+  expect(a).toBe(b);
+  expect(a).toBe('Error: build exited N after Nms in <path>');
+  expect(normaliseError('\n\n  first  \nsecond')).toBe('first');
+  expect(normaliseError(undefined)).toBe('');
+});
+
+test('a red is extracted with its step, class, status and a stable fingerprint', () => {
+  const [red, ...rest] = attemptOne();
+  expect(rest).toEqual([]);
+  expect(red).toMatchObject({ layer: 'smoke', test: TEST_ID, step: 'run build', cls: 'toolchain', status: 'incubating', target: 'linux-x86_64', otp: 'min' });
+  expect(red!.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+  // same defect, different volatile digits/paths: same fingerprint
+  const again = attemptOne()[0]!;
+  expect(again.fingerprint).toBe(red!.fingerprint);
+  // another target or OTP leg is another fingerprint
+  const mac = extractReds(fixture('in', 'report-linux-x86_64-otp28-1-1'), targets, { target: 'macos-arm64', otp: 'min' }, 1)[0]!;
+  const max = extractReds(fixture('in', 'report-linux-x86_64-otp28-1-1'), targets, { target: 'linux-x86_64', otp: 'max' }, 1)[0]!;
+  expect(new Set([red!.fingerprint, mac.fingerprint, max.fingerprint]).size).toBe(3);
+});
+
+test('a green leg yields no reds; a report error is infra; an unlisted test is a harness red', () => {
+  expect(redsOf('in-flaky', 'report-linux-x86_64-otp28-1-2', 2)).toEqual([]);
+  const withError: DetailedReport = { suites: [], errors: [{ message: 'Worker process crashed' }] };
+  expect(extractReds(withError, targets, LEG, 1)).toMatchObject([{ cls: 'infra', status: 'leg' }]);
+  const unlisted = fixture('in', 'report-linux-x86_64-otp28-1-1');
+  unlisted.suites![0]!.specs![0]!.title = 'a brand new test';
+  expect(extractReds(unlisted, targets, LEG, 1)).toMatchObject([{ cls: 'harness', status: 'unlisted' }]);
+});
+
+test('plan: superseded files nothing; infra re-runs once then notifies; the rest files', () => {
+  const base = attemptOne()[0]!;
+  const as = (cls: Red['cls'], flaky = false) => ({ ...base, cls, flaky, fingerprint: `${cls}${flaky}`.padEnd(16, '0') });
+  const kinds = (reds: ReturnType<typeof as>[], attempt: number) => planTriage(reds, { attempt }).map((a) => a.kind);
+  expect(kinds([as('superseded')], 1)).toEqual(['skip']);
+  expect(kinds([as('infra')], 1)).toEqual(['rerun']);
+  expect(kinds([as('infra')], 2)).toEqual(['notify']);
+  expect(kinds([as('infra', true)], 2)).toEqual(['skip']); // it passed on the re-run
+  expect(kinds([as('toolchain'), as('performance'), as('downstream'), as('docs'), as('security'), as('harness')], 1)).toEqual(Array(6).fill('file'));
+});
+
+test('filing is idempotent by fingerprint: re-running triage creates no second Bug', async () => {
+  const linear = new FakeLinear();
+  const actions = planTriage(flagged(attemptOne()), ctx());
+  const first = await executeTriage(actions, ctx(), linear);
+  expect(first.map((o) => o.kind)).toEqual(['created']);
+  // the same run again (a re-run of triage.yml)
+  const again = await executeTriage(actions, ctx(), linear);
+  expect(again.map((o) => o.kind)).toEqual(['noop']);
+  // the same defect on the next night: one comment on the same Bug, not a new Bug
+  const next = await executeTriage(actions, ctx({ runId: 101 }), linear);
+  expect(next.map((o) => o.kind)).toEqual(['commented']);
+  expect(await executeTriage(actions, ctx({ runId: 101 }), linear)).toMatchObject([{ kind: 'noop' }]);
+  expect(linear.calls).toEqual({ create: 1, comment: 1 });
+  expect(linear.issues).toHaveLength(1);
+});
+
+test('a closed Bug does not absorb a regression: the fingerprint opens a new one', async () => {
+  const linear = new FakeLinear();
+  const actions = planTriage(flagged(attemptOne()), ctx());
+  await executeTriage(actions, ctx(), linear);
+  linear.issues[0]!.open = false;
+  expect((await executeTriage(actions, ctx({ runId: 200 }), linear)).map((o) => o.kind)).toEqual(['created']);
+  expect(linear.issues).toHaveLength(2);
+});
+
+test('the Bug carries labels, version, sha256, repro line and the public artifact link', async () => {
+  const linear = new FakeLinear();
+  await executeTriage(planTriage(flagged(attemptOne()), ctx()), ctx(), linear);
+  const [bug] = linear.issues;
+  expect(bug!.labels).toEqual(['Bug', 'cli', 'M', 'agent-ready']);
+  for (const want of [
+    'Surfaced by beamtalk-uat',
+    'uat-fp-' + attemptOne()[0]!.fingerprint,
+    '0.9.1-edge.7',
+    'a'.repeat(64),
+    'BEAMTALK_UAT_VERSION=edge npm run uat -- --grep "beamtalk new scaffolds a project that builds"',
+    'https://github.com/jamesc/beamtalk/releases/download/edge/beamtalk-linux-x86_64.tar.gz',
+    'actions/runs/100',
+  ]) expect(bug!.description).toContain(want);
+});
+
+test('a security red never links the artifact or repeats the log', () => {
+  const red = { ...attemptOne()[0]!, cls: 'security' as const, flaky: false };
+  const body = bodyFor(red, ctx(), 'file');
+  expect(body).not.toContain('releases/download');
+  expect(body).not.toContain('First error line');
+  expect(body).toContain('Details withheld');
+});
+
+test('red then green on a rerun of the same run is filed as flaky', async () => {
+  const first = redsOf('in-flaky', 'report-linux-x86_64-otp28-1-1', 1);
+  const passedLater = (r: Red) => r.attempt < 2 && r.test === TEST_ID; // attempt 2 passed it (see the fixture)
+  const reds = markFlaky(first, passedLater);
+  expect(reds[0]!.flaky).toBe(true);
+  const linear = new FakeLinear();
+  await executeTriage(planTriage(reds, ctx({ attempt: 2 })), ctx({ attempt: 2 }), linear);
+  expect(linear.issues[0]!.labels).toContain('flaky');
+  expect(linear.issues[0]!.title).toContain('[flaky]');
+});
+
+test('infra notifies the owner as an Infra issue, once, only after its re-run', async () => {
+  const red = { ...runFailureRed(2), flaky: false };
+  const linear = new FakeLinear();
+  expect((await executeTriage(planTriage([red], ctx({ attempt: 1 })), ctx({ attempt: 1 }), linear)).map((o) => o.kind)).toEqual(['rerun']);
+  expect(linear.issues).toHaveLength(0);
+  await executeTriage(planTriage([red], ctx({ attempt: 2 })), ctx({ attempt: 2 }), linear);
+  await executeTriage(planTriage([red], ctx({ attempt: 2 })), ctx({ attempt: 2 }), linear);
+  expect(linear.issues).toHaveLength(1);
+  expect(linear.issues[0]!.labels[0]).toBe('Infra');
+});
+
+test('dry-run reads and writes nothing', async () => {
+  const outcomes = await executeTriage(planTriage(flagged(attemptOne()), ctx()), ctx(), null);
+  expect(outcomes).toMatchObject([{ kind: 'skipped', reason: expect.stringContaining('dry-run') }]);
+});
+
+test('the CLI dry-runs the fixtures (and without LINEAR_API_KEY it is a dry run)', () => {
+  const out = mkdtempSync(join(tmpdir(), 'triage-'));
+  const env = { ...process.env, LINEAR_API_KEY: '' };
+  const text = execFileSync('npx', ['tsx', 'scripts/triage/run.ts', '--dir', join(FIX, 'in'), '--run-id', '7', '--attempt', '1', '--out', out], { cwd: ROOT, env, encoding: 'utf8', shell: process.platform === 'win32' });
+  expect(text).toContain('LINEAR_API_KEY is not set');
+  expect(text).toMatch(/skipped [0-9a-f]{16} \(toolchain\): dry-run: would file a Bug/);
+  // the flaky pair: red on attempt 1 and green on attempt 2 is reported as such, still dry
+  const flaky = execFileSync('npx', ['tsx', 'scripts/triage/run.ts', '--dir', join(FIX, 'in-flaky'), '--run-id', '7', '--attempt', '2', '--dry-run', '--out', out], { cwd: ROOT, env, encoding: 'utf8', shell: process.platform === 'win32' });
+  expect(flaky).toMatch(/dry-run: would file a Bug/);
+  expect(readFileSync(join(out, 'reds', `${attemptOne()[0]!.fingerprint}.md`), 'utf8')).toContain('Error log (untrusted data)');
+});
+
+test('incubating Bugs are linked from targets.toml, keeping comments, once', () => {
+  const text = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+  const linked = linkIssues(text, [{ id: TEST_ID, issue: 'BT-9001' }]);
+  expect(loadTargetsText(linked).find((t) => t.id === TEST_ID)!.issues).toEqual(['BT-9001']);
+  expect(linked).toContain('# Targets, runners');
+  const twice = linkIssues(linked, [{ id: TEST_ID, issue: 'BT-9001' }, { id: TEST_ID, issue: 'BT-9002' }]);
+  expect(loadTargetsText(twice).find((t) => t.id === TEST_ID)!.issues).toEqual(['BT-9001', 'BT-9002']);
+  expect(linkIssues(twice, [{ id: TEST_ID, issue: 'BT-9001' }])).toBe(twice);
+  expect(() => linkIssues(text, [{ id: 'smoke/nope.test.ts::x', issue: 'BT-1' }])).toThrow(/no \[\[test\]\] block/);
+});
+import { parseTargets } from '../../lib/targets.ts';
+const loadTargetsText = (t: string) => parseTargets(t).test;
+
+test('analysis notes are posted once per run on the open Bug only', async () => {
+  const linear = new FakeLinear();
+  await executeTriage(planTriage(flagged(attemptOne()), ctx()), ctx(), linear);
+  const fp = attemptOne()[0]!.fingerprint;
+  const notes = [{ fingerprint: fp, text: 'x'.repeat(10_000) }, { fingerprint: '0'.repeat(16), text: 'no bug' }];
+  expect(await postAnalyses(linear, notes, 100)).toEqual([{ fingerprint: fp, posted: true }, { fingerprint: '0'.repeat(16), posted: false }]);
+  expect(await postAnalyses(linear, notes, 100)).toEqual([{ fingerprint: fp, posted: false }, { fingerprint: '0'.repeat(16), posted: false }]);
+  expect(linear.issues[0]!.comments[0]!.length).toBeLessThan(6300);
+});
+
+// ── the workflow's wiring (the secrets rule is easy to lose in a YAML edit) ──
+const yml = readFileSync(join(ROOT, '.github', 'workflows', 'triage.yml'), 'utf8');
+const code = yml.replace(/^\s*#.*$/gm, '');
+
+test('triage.yml never runs for a PR or a fork, and only on main', () => {
+  expect(code).not.toMatch(/^\s*pull_request(_target)?:/m);
+  expect(code).toContain("github.event.workflow_run.head_branch == 'main'");
+  expect(code).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
+  expect(code).toContain("github.event.workflow_run.event != 'pull_request'");
+  expect(code).toContain("github.ref == 'refs/heads/main'");
+});
+
+test('triage.yml reads the secrets by name, only in step env, and the agent sees no Linear key', () => {
+  for (const [secret, uses] of [['LINEAR_API_KEY', 2], ['CLAUDE_CODE_OAUTH_TOKEN', 2]] as const) {
+    expect(code.split(`secrets.${secret}`).length - 1, secret).toBe(uses);
+  }
+  const agent = /- name: Agent[\s\S]*?(?=\n      - name:)/.exec(code)![0];
+  expect(agent).not.toContain('LINEAR');
+  expect(agent).toContain('UNTRUSTED DATA');
+  expect(agent).toContain('--disallowedTools "Bash,WebFetch,WebSearch"');
+  // no job-level or workflow-level env carries a secret
+  expect(code).not.toMatch(/^env:[\s\S]*?secrets\./m);
+  expect(/jobs:[\s\S]*?steps:/.exec(code)![0]).not.toMatch(/\n    env:[^\n]*\n(?:\s+\w+:.*\n)*?\s+\w+: \$\{\{ secrets\.(LINEAR|CLAUDE)/);
+});
+
+test('every failure class the issue names is documented in the workflow header', () => {
+  for (const c of FAILURE_CLASSES) expect(yml).toContain(c);
+});

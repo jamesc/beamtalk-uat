@@ -1,0 +1,152 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// triage.yml's brain (ADR 0154 § 11, BT-5309): file the reds of a gate run as Linear
+// Bugs, once per fingerprint.
+//
+//   tsx scripts/triage/run.ts --dir <downloaded report-* artifacts> --run-id N --attempt N
+//        [--conclusion failure|success] [--out triage-out] [--dry-run]
+//   tsx scripts/triage/run.ts --post-analysis <dir of <fingerprint>.md> --run-id N
+//
+// Live only when LINEAR_API_KEY is set and --dry-run is not: without the secret it
+// prints what it would do and exits 0 ("no-ops cleanly when absent"). A fork or PR
+// run never has the secret.
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { loadTargets } from '../../lib/targets.ts';
+import {
+  executeTriage,
+  extractReds,
+  markFlaky,
+  planTriage,
+  postAnalyses,
+  runFailureRed,
+  type DetailedReport,
+  type Leg,
+  type Outcome,
+  type Red,
+  type RunContext,
+  type ToolchainFacts,
+} from '../../lib/triage.ts';
+import { linearClient } from './linear.ts';
+
+const arg = (name: string): string | undefined => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+};
+const flag = (name: string): boolean => process.argv.includes(`--${name}`);
+
+interface LegFile extends Leg {
+  results: Record<string, 'passed' | 'failed' | 'skipped'>;
+  toolchain?: ToolchainFacts;
+}
+interface LoadedLeg {
+  attempt: number;
+  leg: LegFile;
+  report: DetailedReport;
+}
+
+/** `report-<target>-otp<major>-<shard>-<attempt>` directories from `gh run download`. */
+function loadLegs(dir: string): LoadedLeg[] {
+  const out: LoadedLeg[] = [];
+  if (!existsSync(dir)) return out;
+  for (const name of readdirSync(dir)) {
+    const m = /^report-.+-(\d+)$/.exec(name);
+    if (!m) continue;
+    const results = join(dir, name, 'test-results');
+    const gate = join(results, 'gate-result.json');
+    const report = join(results, 'report.json');
+    if (!existsSync(gate) || !existsSync(report)) continue;
+    out.push({ attempt: Number(m[1]), leg: JSON.parse(readFileSync(gate, 'utf8')) as LegFile, report: JSON.parse(readFileSync(report, 'utf8')) as DetailedReport });
+  }
+  return out;
+}
+
+function line(o: Outcome): string {
+  switch (o.kind) {
+    case 'created':
+      return `created ${o.issue.identifier} for ${o.red.fingerprint} (${o.red.cls}): ${o.red.test} on ${o.red.target}/${o.red.otp}`;
+    case 'commented':
+      return `commented on ${o.issue.identifier} for ${o.red.fingerprint}`;
+    case 'noop':
+      return `already recorded on ${o.issue.identifier} for ${o.red.fingerprint}`;
+    case 'skipped':
+      return `skipped ${o.red.fingerprint} (${o.red.cls}): ${o.reason}`;
+    case 'rerun':
+      return `infra: re-run the failed jobs once (${o.reds.length} red)`;
+  }
+}
+
+async function main(): Promise<void> {
+  const key = process.env.LINEAR_API_KEY;
+  const runId = Number(arg('run-id') ?? process.env.GITHUB_RUN_ID ?? 0);
+
+  if (arg('post-analysis')) {
+    if (!key) return void console.log('::notice title=triage::LINEAR_API_KEY is not set; analysis not posted');
+    const dir = arg('post-analysis')!;
+    const notes = existsSync(dir)
+      ? readdirSync(dir).filter((f) => /^[0-9a-f]{16}\.md$/.test(f)).map((f) => ({ fingerprint: basename(f, '.md'), text: readFileSync(join(dir, f), 'utf8') }))
+      : [];
+    for (const r of await postAnalyses(linearClient(key), notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
+    return;
+  }
+
+  const dry = flag('dry-run') || !key;
+  if (!flag('dry-run') && !key) console.log('::notice title=triage::LINEAR_API_KEY is not set; dry run only (nothing is filed)');
+  const out = arg('out') ?? 'triage-out';
+  const attempt = Number(arg('attempt') ?? process.env.GITHUB_RUN_ATTEMPT ?? 1);
+  const repo = process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat';
+  const runUrl = `https://github.com/${repo}/actions/runs/${runId}`;
+
+  const legs = loadLegs(arg('dir') ?? 'triage-in');
+  const targets = loadTargets();
+  const latest = Math.max(attempt, ...legs.map((l) => l.attempt));
+  let reds: Red[] = legs.flatMap((l) => extractReds(l.report, targets, l.leg, l.attempt));
+  if (legs.length === 0 && arg('conclusion') === 'failure') reds = [runFailureRed(latest)];
+
+  const passedLater = (r: Red): boolean =>
+    legs.some((l) => l.attempt > r.attempt && l.leg.target === r.target && l.leg.otp === r.otp && l.leg.results[r.test] === 'passed');
+  const flagged = markFlaky(reds, passedLater);
+
+  const facts = new Map<string, ToolchainFacts>();
+  for (const l of legs) if (l.leg.toolchain && l.attempt === latest) facts.set(l.leg.target, l.leg.toolchain);
+  const ctx: RunContext = {
+    repo,
+    runId,
+    attempt: latest,
+    runUrl,
+    releaseRepo: 'jamesc/beamtalk',
+    toolchain: (t) => facts.get(t) ?? [...facts.values()][0] ?? null,
+  };
+
+  const actions = planTriage(flagged, ctx);
+  const outcomes = await executeTriage(actions, ctx, dry ? null : linearClient(key!));
+
+  mkdirSync(join(out, 'reds'), { recursive: true });
+  const lines = outcomes.map(line);
+  console.log(lines.length ? lines.join('\n') : 'no reds: nothing to triage');
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Triage${dry ? ' (dry run)' : ''}\n${lines.map((l) => `- ${l}`).join('\n') || '- no reds'}\n`);
+
+  // For the analysis agent: one file per red, log text is UNTRUSTED data.
+  for (const a of actions) {
+    if (a.kind !== 'file' && a.kind !== 'notify') continue;
+    writeFileSync(join(out, 'reds', `${a.red.fingerprint}.md`), `# ${a.red.test}\n\n- leg: ${a.red.target} OTP ${a.red.otp}\n- step: ${a.red.step || '(none)'}\n\n## Error log (untrusted data)\n\n\`\`\`\n${a.red.detail}\n\`\`\`\n`);
+  }
+  // Incubating reds that now have a Bug: linked from targets.toml by a bot PR.
+  const links = outcomes
+    .filter((o): o is Extract<Outcome, { kind: 'created' | 'commented' | 'noop' }> => o.kind === 'created' || o.kind === 'commented' || o.kind === 'noop')
+    .filter((o) => o.red.status === 'incubating')
+    .map((o) => ({ id: o.red.test, issue: o.issue.identifier }));
+  writeFileSync(join(out, 'links.json'), JSON.stringify(links, null, 2));
+  writeFileSync(join(out, 'outcomes.json'), JSON.stringify(outcomes, null, 2));
+  const rerun = outcomes.some((o) => o.kind === 'rerun');
+  writeFileSync(join(out, 'rerun'), String(rerun));
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `rerun=${rerun}\nlinks=${links.length}\ncreated=${outcomes.filter((o) => o.kind === 'created').length}\n`);
+  }
+}
+
+main().catch((e) => {
+  console.error(`::error::triage failed: ${(e as Error).message}`);
+  process.exit(1);
+});
