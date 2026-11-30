@@ -490,7 +490,7 @@ export function buildPerfMatrix(manifest: Manifest, cadence: Cadence | undefined
     const def = targets.targets[leg.target];
     if (!def) throw new Error(`targets.toml: perf leg for undeclared target ${leg.target}`);
     const otp = leg.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
-    legs.push({ target: leg.target, runner: def.runner, otp, otp_role: leg.otp, grep: ISOLATED_SUITES.perf.grep, shard: 1, shards: 1, name: `Perf · ${leg.target} · OTP ${otp}`, suite: 'perf' });
+    legs.push({ target: leg.target, runner: def.runner, otp, otp_role: leg.otp, grep: isolatedGrep('perf'), shard: 1, shards: 1, name: `Perf · ${leg.target} · OTP ${otp}`, suite: 'perf' });
   }
   return legs;
 }
