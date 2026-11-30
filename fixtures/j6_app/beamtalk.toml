@@ -1,0 +1,12 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# J6's LSP project (BT-5322): a package with a dependency (fixtures/j6_shapes, by path;
+# the test copies both side by side). The LSP runs in workspace mode on it.
+
+[package]
+name = "j6_app"
+version = "0.1.0"
+
+[dependencies]
+j6_shapes = { path = "../j6_shapes" }

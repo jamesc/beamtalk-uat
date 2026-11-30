@@ -57,16 +57,50 @@ export function plain(s: string): string {
   return s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
 }
 
+/** The epmd name of a workspace node: `beamtalk_workspace_<workspace id>`. */
+export const workspaceNodeName = (id: string): string => `beamtalk_workspace_${id}`;
+
 /**
- * Workspace epmd registrations visible in `env`. When no epmd can be found, or `epmd -names`
- * fails, it cannot say "nothing registered", so it returns one `cannot check epmd` entry that fails any
- * "left nothing behind" assertion (as the teardown sweep treats a missing epmd), instead of
- * a false clean.
+ * Of the epmd `names`, the workspace registrations; with `own` (workspace ids a test created),
+ * only those (an empty list counts as none given). Workspace nodes register with the shared default epmd (BT-5396), so another
+ * test's workspace must not fail this test's "nothing left behind" check.
  */
-export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv): Promise<string[]> {
+export function scopeWorkspaceNames(names: string[], own?: string[]): string[] {
+  // An empty `own` is "none recorded", not "restrict to nothing": it stays unscoped, so it can never hide a leak.
+  const mine = own && own.length > 0 ? own.map(workspaceNodeName) : undefined;
+  return names.filter((n) => n.includes('beamtalk_workspace') && (!mine || mine.includes(n)));
+}
+
+/** Workspace ids in the JSON of `beamtalk workspace list --format json`; none when it is not that. */
+export function parseWorkspaceIds(json: string): string[] {
+  try {
+    const rows = JSON.parse(json) as unknown;
+    return Array.isArray(rows) ? rows.flatMap((r) => (typeof (r as { workspace_id?: unknown })?.workspace_id === 'string' ? [(r as { workspace_id: string }).workspace_id] : [])) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The ids of the workspaces of the project at `cwd` (what this test created and is about to
+ * stop), for scoping the "nothing left behind" check to them (BT-5396). Call it while they
+ * still exist. Empty when the listing fails: the check then stays unscoped.
+ */
+export async function ownWorkspaceIds(uat: Uat, cwd: string): Promise<string[]> {
+  const r = await uat.bt(['workspace', 'list', '--format', 'json', '--project', cwd], { cwd });
+  return r.code === 0 ? parseWorkspaceIds(r.stdout) : [];
+}
+
+/**
+ * Workspace epmd registrations visible in `env` (only those of `own` workspace ids, when given).
+ * When no epmd can be found, or `epmd -names` fails, it cannot say "nothing registered", so it
+ * returns one `cannot check epmd` entry that fails any "left nothing behind" assertion (as the
+ * teardown sweep treats a missing epmd), instead of a false clean.
+ */
+export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv, own?: string[]): Promise<string[]> {
   const found = await epmdNames(env);
   if (found.missing) return [`cannot check epmd: ${found.raw}`];
-  return found.names.filter((n) => n.includes('beamtalk_workspace'));
+  return scopeWorkspaceNames(found.names, own);
 }
 
 /**
@@ -74,12 +108,12 @@ export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv): Promise<string
  * sandbox and every workspace epmd registration to be gone. Returns what is still there
  * (empty when clean), so a leak is a named red step, not a flaky teardown.
  */
-export async function remainingWorkspaceProcs(uat: Uat, seconds = 15): Promise<{ procs: string[]; names: string[] }> {
+export async function remainingWorkspaceProcs(uat: Uat, seconds = 15, own?: string[]): Promise<{ procs: string[]; names: string[] }> {
   let procs: string[] = [];
   let names: string[] = [];
   for (let i = 0; i < seconds * 2; i++) {
     procs = (await findProcessesMentioning([uat.env.root])).map((p) => p.cmd.slice(0, 160));
-    names = await workspaceEpmdLeaks(uat.env.childEnv());
+    names = await workspaceEpmdLeaks(uat.env.childEnv(), own);
     if (procs.length === 0 && names.length === 0) break;
     await sleep(500);
   }

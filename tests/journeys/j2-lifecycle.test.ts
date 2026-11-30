@@ -5,7 +5,8 @@
 // lint finds it -> fmt fixes it -> run -> new --app -> run . -> a REPL exits cleanly.
 // Absorbs the legacy `smoke` (BUnit) scenario in the `test` step.
 //
-// Not here (Phase 3, per BT-5305): `build --escript` and running the escript.
+// The escript step (BT-5318, ADR 0099) is its own test below: `build --escript --entry`, then
+// the escript runs with no `beamtalk` on PATH.
 //
 // The ADR's last step reads "run . -> Ctrl+C exits cleanly". That is not the documented
 // contract: `beamtalk run .` starts a background workspace and RETURNS (see
@@ -14,7 +15,11 @@
 // stop` leaves no BEAM process and no epmd registration; and a REPL in a pty exits 0 on
 // Ctrl+D. See BT-5305.
 
-import { expect, remainingWorkspaceProcs, runInPty, scaffold, test, writeSource, type RunResult } from '../../lib/index.ts';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, ownWorkspaceIds, remainingWorkspaceProcs, runInPty, scaffold, test, writeSource, type RunResult } from '../../lib/index.ts';
+import { pathKey, pathWithout } from '../../lib/otp.ts';
+import { findOnPath } from '../../lib/proc.ts';
 
 const BUILD = { timeoutMs: 200_000 };
 const SLOW = { timeoutMs: 180_000 };
@@ -117,6 +122,9 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
   }, BUILD);
 
   let stop: RunResult | undefined;
+  // This test's workspace ids: the epmd check below is scoped to them, because workspace nodes
+  // share the default epmd with every other test (BT-5396). Empty (listing failed): unscoped.
+  let own: string[] = [];
   try {
     await uat.step('run . starts the application and returns exit 0 (documented service mode)', async () => {
       const r = await uat.bt(['run', '.'], { cwd: dir, ...SLOW });
@@ -147,6 +155,7 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
     }, { timeoutMs: 240_000 });
   } finally {
     // Best effort: a failed `run .` must stay the reported failure, so nothing is asserted here.
+    own = await ownWorkspaceIds(uat, dir).catch(() => []);
     stop = await uat.step('workspace stop', async () => uat.bt(['workspace', 'stop'], { cwd: dir, ...SLOW }), { timeoutMs: 200_000 });
   }
 
@@ -155,7 +164,7 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
   });
 
   await uat.step('stop left no BEAM process and no epmd registration', async () => {
-    const { procs, names } = await remainingWorkspaceProcs(uat);
+    const { procs, names } = await remainingWorkspaceProcs(uat, 15, own);
     expect(procs, 'processes still running').toEqual([]);
     expect(names, 'epmd registrations still present').toEqual([]);
   });
@@ -165,4 +174,53 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
     expect(r.stdout).toMatch(/stopped/);
     expect(r.stdout).toContain('(0 running, 1 stopped)');
   });
+});
+
+// ADR 0099: `build --escript --entry "<Class> <selector>"` packages the project as one file
+// that runs on any machine with Erlang: the runtime and stdlib are inside it.
+const ESCRIPT_CLASS = `/// Entry point of the escript step: prints, and echoes how many arguments it got.
+Object subclass: Greeter
+
+  class main: args =>
+    Console printLine: "escript says hi"
+    Console printLine: "args: " ++ args size printString
+`;
+
+test('J2: build --escript packages a file that runs with no beamtalk on PATH', { tag: ['@max-otp'] }, async ({ uat }) => {
+  const dir = await scaffold(uat, 'esc');
+  const out = join(dir, 'greeter');
+
+  await uat.step('add the entry class', async () => {
+    await writeSource(dir, 'src/greeter.bt', ESCRIPT_CLASS);
+  });
+
+  await uat.step('build --escript --entry "Greeter main:" creates the file', async () => {
+    const r = await uat.bt(['build', '--escript', '--entry', 'Greeter main:', '-o', 'greeter'], { cwd: dir, ...SLOW });
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout + r.stderr).toContain("Created escript 'greeter' (entry: Greeter main:)");
+    expect(existsSync(out), `${out} must exist`).toBe(true);
+  }, BUILD);
+
+  // Everything a user has except the toolchain: erl stays, beamtalk goes.
+  const base = uat.env.childEnv();
+  const key = pathKey(base);
+  const noBeamtalk = { [key]: pathWithout('beamtalk', base[key] ?? '') };
+
+  await uat.step('beamtalk is not reachable from the run environment', async () => {
+    expect(findOnPath('beamtalk', noBeamtalk[key]!), 'the escript must run without beamtalk on PATH').toBeUndefined();
+    expect(findOnPath('escript', noBeamtalk[key]!), 'escript (part of Erlang) must stay on PATH').toBeDefined();
+  });
+
+  await uat.step('the escript exits 0 with the expected output and its arguments', async () => {
+    const r = await uat.run('escript', [out, 'a', 'b'], { cwd: uat.env.tmp, env: noBeamtalk, timeoutMs: 120_000 });
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toContain('escript says hi');
+    expect(r.stdout).toContain('args: 2');
+  }, SLOW);
+
+  await uat.step('without arguments it runs too', async () => {
+    const r = await uat.run('escript', [out], { cwd: uat.env.tmp, env: noBeamtalk, timeoutMs: 120_000 });
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toContain('args: 0');
+  }, SLOW);
 });

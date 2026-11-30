@@ -58,6 +58,13 @@ export default defineConfig({
       testDir: 'tests/journeys',
       testMatch: '*.test.ts',
     },
+    // Editors (ADR 0154 § 6, BT-5323): the candidate .vsix in a real VS Code. First-party code, so it
+    // runs in the normal gate legs; linux gets a virtual display from the test itself.
+    {
+      name: 'editors',
+      testDir: 'tests/editors',
+      testMatch: '*.test.ts',
+    },
     // The adversarial layer (BT-5319, ADR 0154 § 7): hostile input to the toolchain, one file
     // per category. Gated like the journeys; its fast subset (`fast = true` in targets.toml,
     // tag `@fast`) runs in edge-fast. The tests that point the toolchain at a malicious
