@@ -1,0 +1,114 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// Layer 1: `beamtalk workspace logs` (ADR 0154 § 5, BT-5316): the workspace's log file
+// (JSON lines) on stdout. Read-only.
+
+import { existsSync } from 'node:fs';
+import { expect, sleep, test } from '../../../lib/index.ts';
+import { nodeEnv, withRunningWorkspace, names } from '../support.ts';
+
+const levels = (stdout: string) => stdout.split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { level: string }).level);
+
+test('workspace logs --path prints the log file path, and the file exists', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  const { hot } = names(uat);
+  await withRunningWorkspace(uat, hot, async ({ dir, env }) => {
+    await uat.step('beamtalk workspace logs hot --path', async () => {
+      const r = await uat.bt(['workspace', 'logs', hot, '--path'], { cwd: dir, env });
+      expect(r.code, r.stderr).toBe(0);
+      const path = r.stdout.trim();
+      expect(path).toMatch(/workspace\.log$/);
+      expect(existsSync(path), path).toBe(true);
+      expect(r.stderr).toBe('');
+    });
+  });
+});
+
+test('workspace logs prints the workspace log on stdout, nothing on stderr, and changes nothing', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  const { hot } = names(uat);
+  await withRunningWorkspace(uat, hot, async ({ dir, env }) => {
+    await uat.step('beamtalk workspace logs hot', async () => {
+      const r = await uat.bt(['workspace', 'logs', hot], { cwd: dir, env });
+      expect(r.code, r.stderr).toBe(0);
+      const lines = r.stdout.split('\n').filter(Boolean);
+      expect(lines.length).toBeGreaterThan(0);
+      expect(lines.length).toBeLessThanOrEqual(50);
+      for (const l of lines) expect(JSON.parse(l)).toHaveProperty('level');
+      expect(r.stderr).toBe('');
+    });
+  });
+});
+
+test('workspace logs with a --log-format json --level filter drops lower-severity lines', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  const { hot } = names(uat);
+  await withRunningWorkspace(uat, hot, async ({ dir, env }) => {
+    await uat.step('beamtalk workspace logs hot --level error --log-format json', async () => {
+      const all = await uat.bt(['workspace', 'logs', hot], { cwd: dir, env });
+      expect(levels(all.stdout)).toContain('info');
+      const r = await uat.bt(['workspace', 'logs', hot, '--level', 'error', '--log-format', 'json'], { cwd: dir, env });
+      expect(r.code, r.stderr).toBe(0);
+      expect(levels(r.stdout).filter((l) => l === 'info' || l === 'debug' || l === 'notice')).toEqual([]);
+    });
+  });
+});
+
+// Red until BT-5392 ships: without --log-format json the level filter lets everything through.
+test('workspace logs --level error drops lower-severity lines without --log-format (BT-5392)', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  const { hot } = names(uat);
+  await withRunningWorkspace(uat, hot, async ({ dir, env }) => {
+    await uat.step('beamtalk workspace logs hot --level error', async () => {
+      const r = await uat.bt(['workspace', 'logs', hot, '--level', 'error'], { cwd: dir, env });
+      expect(r.code, r.stderr).toBe(0);
+      expect(levels(r.stdout).filter((l) => l === 'info' || l === 'debug' || l === 'notice')).toEqual([]);
+    });
+  });
+});
+
+test('workspace logs --follow streams until it is stopped, and --level rejects an unknown level', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  const { hot } = names(uat);
+  await withRunningWorkspace(uat, hot, async ({ dir, env }) => {
+    await uat.step('--level bogus', async () => {
+      const r = await uat.bt(['workspace', 'logs', hot, '--level', 'bogus'], { cwd: dir, env });
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain("Unknown log level 'bogus'");
+      expect(r.stdout).toBe('');
+    });
+    const proc = await uat.spawn(uat.toolchain.bin, ['workspace', 'logs', hot, '--follow'], { cwd: dir, env, label: 'workspace logs --follow' });
+    try {
+      await uat.step('the follower prints the log and stays open', async () => {
+        await proc.waitForOutput(/"level"/, 30_000);
+        await sleep(1_000);
+        expect(proc.exited, `exited early (code ${proc.exitCode})`).toBe(false);
+      });
+    } finally {
+      await uat.step('stop the follower', async () => proc.stop());
+    }
+  });
+});
+
+test('workspace logs with no workspace for the directory, or an unknown name, exits 1 with the reason on stderr', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  const env = await nodeEnv(uat);
+  for (const args of [['workspace', 'logs'], ['workspace', 'logs', '--path'], ['workspace', 'logs', 'nope']]) {
+    await uat.step(`beamtalk ${args.join(' ')}`, async () => {
+      const r = await uat.bt(args, { env });
+      expect(r.code).toBe(1);
+      expect(r.stderr).toMatch(/No workspace found|does not exist/);
+      expect(r.stdout).toBe('');
+    });
+  }
+});
+
+test('workspace logs accepts -v and -vv, and --help prints usage on stdout', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  for (const flag of ['-v', '-vv']) {
+    await uat.step(`beamtalk workspace logs nope ${flag}`, async () => {
+      const r = await uat.bt(['workspace', 'logs', 'nope', flag]);
+      expect(r.code).toBe(1);
+    });
+  }
+  await uat.step('beamtalk workspace logs --help', async () => {
+    const r = await uat.bt(['workspace', 'logs', '--help']);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toMatch(/Usage: beamtalk(\.exe)? workspace logs/);
+    expect(r.stderr).toBe('');
+  });
+});
