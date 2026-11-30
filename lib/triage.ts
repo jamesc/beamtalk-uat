@@ -353,6 +353,8 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
   const note = [
     `Still red${red.flaky ? ' (flaky: it passed on a later attempt of this run)' : ''}: ${ctx.runUrl} (attempt ${ctx.attempt}).`,
     `- Leg: \`${red.target}\`, OTP \`${red.otp}\`; channel \`${tc?.channel ?? 'unknown'}\`, version \`${tc?.version ?? 'unknown'}\`, sha256 \`${tc?.sha256 ?? 'unknown'}\``,
+    // A package issue filed since the Bug was created corrects its stale "NOT filed" note.
+    ...related.filter((r) => !open.description?.includes(r)).map((r) => `- Related: ${r}`),
     ``,
     runToken(ctx, red),
   ].join('\n');
@@ -449,12 +451,21 @@ export function runFailureRed(attempt: number): Red {
  * Post the analysis agent's note on the open Bug of each fingerprint, once per run.
  * The note is derived from untrusted logs, so it is labelled and capped.
  */
-export async function postAnalyses(linear: LinearClient, notes: Array<{ fingerprint: string; text: string }>, runId: number): Promise<Array<{ fingerprint: string; posted: boolean }>> {
+export async function postAnalyses(trackers: LinearClient | LinearClient[], notes: Array<{ fingerprint: string; text: string }>, runId: number): Promise<Array<{ fingerprint: string; posted: boolean }>> {
   const out: Array<{ fingerprint: string; posted: boolean }> = [];
   for (const n of notes) {
-    const issue = await linear.findOpenByToken(fpToken(n.fingerprint));
+    // The Bug lives in Linear, or (harness and owner notifications) in a GitHub repo: try each.
+    let linear: LinearClient | undefined;
+    let issue: LinearIssue | null = null;
+    for (const t of Array.isArray(trackers) ? trackers : [trackers]) {
+      issue = await t.findOpenByToken(fpToken(n.fingerprint));
+      if (issue) {
+        linear = t;
+        break;
+      }
+    }
     const token = `uat-analysis-${runId}-${n.fingerprint}`;
-    if (!issue || (await linear.hasComment(issue.id, token))) {
+    if (!linear || !issue || (await linear.hasComment(issue.id, token))) {
       out.push({ fingerprint: n.fingerprint, posted: false });
       continue;
     }

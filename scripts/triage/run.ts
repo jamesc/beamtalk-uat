@@ -97,7 +97,7 @@ async function main(): Promise<void> {
     const notes = existsSync(dir)
       ? readdirSync(dir).filter((f) => /^[0-9a-f]{16}\.md$/.test(f)).map((f) => ({ fingerprint: basename(f, '.md'), text: readFileSync(join(dir, f), 'utf8') }))
       : [];
-    for (const r of await postAnalyses(linearClient(key), notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
+    for (const r of await postAnalyses([linearClient(key), ...(process.env.GH_TOKEN ? [githubTracker(process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat', process.env.GH_TOKEN)] : [])], notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
     return;
   }
 
