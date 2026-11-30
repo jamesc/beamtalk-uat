@@ -12,7 +12,7 @@ import { CanaryRecord } from '../schemas/index.ts';
 import { classify, describeFinding } from './canary.ts';
 import { evaluateLeg, renderLeg, type GateResult, type PlaywrightReport } from './gate-result.ts';
 import { mergeLegs } from './graduation.ts';
-import { gatesOn, ISOLATED_SUITES, statusOn, type IsolatedSuite, type TargetsFile } from './targets.ts';
+import { gatesOn, inIsolatedSuite, ISOLATED_SUITES, statusOn, type IsolatedSuite, type TargetsFile } from './targets.ts';
 
 export const J9_FILE = ISOLATED_SUITES.j9.file;
 export const J3_FILE = ISOLATED_SUITES.j3.file;
@@ -87,9 +87,10 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
   const incomplete = new Set<string>();
   for (const input of inputs) {
     const identity = { target: input.leg.target, otp: input.leg.otp_role };
-    // A leg runs one suite (J9 or J3): its tests are the ones that must have run here.
-    const file = ISOLATED_SUITES[legSuite(input.leg)].file;
-    const here = targets.test.filter((t) => t.id.startsWith(`${file}::`) && gatesOn(t, identity.target, identity.otp));
+    // A leg runs one suite (J9, J3 or the isolated adversarial tests): its tests are the ones
+    // that must have run here.
+    const suite = legSuite(input.leg);
+    const here = targets.test.filter((t) => inIsolatedSuite(t, suite) && gatesOn(t, identity.target, identity.otp));
     const blockingHere = here.filter((t) => statusOn(t, identity.target) === 'blocking');
     let report: PlaywrightReport = { suites: [], errors: [] };
     const errors: string[] = [];

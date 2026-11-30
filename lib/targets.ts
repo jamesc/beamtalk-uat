@@ -44,6 +44,17 @@ export const TestEntry = z.object({
   blocking_set: z.literal('phase2').optional(),
   /** The targets the membership covers (default: all of `targets`). */
   blocking_set_targets: z.array(TargetName).min(1).optional(),
+  /**
+   * In the fast set (edge-fast, the macOS hourly fast set) by choice of this file. Only the
+   * adversarial layer (BT-5319, ADR 0154 § 7) chooses its fast subset here: such a test is
+   * tagged `@fast` exactly when it has `fast = true` (tests/harness/adversarial.test.ts).
+   */
+  fast: z.boolean().optional(),
+  /**
+   * A member of a per-test isolated suite ({@link ISOLATED_TEST_SUITES}): it runs only in
+   * j9.yml's isolated jobs (`permissions: {}`, no secrets; ADR 0154 § 7), never in a gate leg.
+   */
+  isolated: z.enum(['adv']).optional(),
   /** Free-form notes: the regression a test guards, context for triage. */
   notes: z.array(z.string()).default([]),
   // Linear Bugs filed by triage.yml for this test while it is incubating (BT-5309).
@@ -103,6 +114,9 @@ const TargetsFile = z.object({
   // J3 (registry packages, BT-5317) legs: J3 builds and runs registry packages, so it runs
   // in the same isolated jobs as J9 (ADR § 7), one job per leg.
   j3: IsolatedLegs,
+  // Adversarial (BT-5319) legs: the adversarial tests that point the toolchain at a malicious
+  // registry or index entry (`isolated = "adv"`) run in the same isolated jobs (ADR § 7).
+  adv: IsolatedLegs,
 }).superRefine((f, ctx) => {
   const seen = new Set<string>();
   for (const t of f.test) {
@@ -116,6 +130,9 @@ const TargetsFile = z.object({
     }
     for (const x of t.blocking_set_targets ?? []) {
       if (!t.targets.includes(x)) ctx.addIssue({ code: 'custom', message: `${t.id}: blocking_set_targets names undeclared target ${x}` });
+    }
+    if (t.isolated && !t.id.startsWith(`${ISOLATED_TEST_SUITES[t.isolated].dir}/`)) {
+      ctx.addIssue({ code: 'custom', message: `${t.id}: isolated = "${t.isolated}" outside ${ISOLATED_TEST_SUITES[t.isolated].dir}/` });
     }
     if (t.status === 'advisory' && Object.keys(t.status_by_target).length) {
       ctx.addIssue({ code: 'custom', message: `${t.id}: an advisory test has no per-target status` });
@@ -135,7 +152,7 @@ export type TargetsFile = z.infer<typeof TargetsFile>;
  * the harness self-tests check that they agree. They run them with
  * `--grep-invert @thirdparty`: J9 and J3 (third-party code) run only in j9.yml (ADR 0154 § 7).
  */
-export const GATED_PROJECTS = ['smoke', 'cli', 'journeys', 'editors'] as const;
+export const GATED_PROJECTS = ['smoke', 'cli', 'journeys', 'editors', 'adversarial'] as const;
 
 /**
  * The tag on every test that builds or runs THIRD-PARTY code (registry packages). Every
@@ -153,7 +170,56 @@ export const ISOLATED_SUITES = {
   j9: { file: 'journeys/j9-canaries.test.ts', grep: '@j9' },
   j3: { file: 'journeys/j3-packages.test.ts', grep: '@j3' },
 } as const;
-export type IsolatedSuite = keyof typeof ISOLATED_SUITES;
+
+/**
+ * Isolated suites whose members are single TESTS inside a gated project's files, not a whole
+ * file: the adversarial layer (BT-5319) keeps one file per category, and only the tests that
+ * point the toolchain at a malicious registry or index entry are isolated (ADR 0154 § 7).
+ * A member has `isolated = "<suite>"` in targets.toml and carries {@link THIRDPARTY_TAG} and
+ * the suite's `grep` tag; tests/harness/adversarial.test.ts checks both ways. j9.yml runs a
+ * leg of it with `--project=<project> --grep <grep>`; every gate leg excludes it with
+ * `--grep-invert @thirdparty` and never counts it absent ({@link isolatedExclusions}).
+ */
+export const ISOLATED_TEST_SUITES = {
+  adv: { dir: 'adversarial', grep: '@adv', project: 'adversarial' },
+} as const;
+export type IsolatedTestSuite = keyof typeof ISOLATED_TEST_SUITES;
+
+/** Every isolated suite: the whole-file ones (J9, J3) and the per-test ones (adversarial). */
+export type IsolatedSuite = keyof typeof ISOLATED_SUITES | IsolatedTestSuite;
+
+/** The suites' tags, as j9.yml's allow-list must name them. */
+export const isolatedGreps = (): string[] => [...Object.values(ISOLATED_SUITES), ...Object.values(ISOLATED_TEST_SUITES)].map((s) => s.grep);
+
+/** The tag an isolated suite's legs grep. */
+export function isolatedGrep(suite: IsolatedSuite): string {
+  return suite in ISOLATED_TEST_SUITES ? ISOLATED_TEST_SUITES[suite as IsolatedTestSuite].grep : ISOLATED_SUITES[suite as keyof typeof ISOLATED_SUITES].grep;
+}
+
+/** The Playwright project an isolated suite runs in. */
+export function isolatedProject(suite: IsolatedSuite): string {
+  return suite in ISOLATED_TEST_SUITES ? ISOLATED_TEST_SUITES[suite as IsolatedTestSuite].project : 'journeys';
+}
+
+/** Is `entry` a test of isolated `suite`? A whole-file suite by its file, a per-test one by `isolated`. */
+export function inIsolatedSuite(entry: Pick<TestEntry, 'id' | 'isolated'>, suite: IsolatedSuite): boolean {
+  if (suite in ISOLATED_TEST_SUITES) return entry.isolated === suite;
+  return entry.id.startsWith(`${ISOLATED_SUITES[suite as keyof typeof ISOLATED_SUITES].file}::`);
+}
+
+/**
+ * The exact ids of the per-test isolated members: a gate leg never runs them, so it never
+ * counts them absent. `evaluateLeg` matches exclusions as id prefixes, so each id must not be
+ * the prefix of another listed id (checked here).
+ */
+export function isolatedExclusions(targets: TargetsFile): string[] {
+  const ids = targets.test.filter((t) => t.isolated).map((t) => t.id);
+  for (const id of ids) {
+    const clash = targets.test.find((t) => t.id !== id && t.id.startsWith(id));
+    if (clash) throw new Error(`targets.toml: isolated test id ${JSON.stringify(id)} is a prefix of ${JSON.stringify(clash.id)}`);
+  }
+  return ids;
+}
 
 /**
  * J1 unflagged after a promotion (BT-5314). post-promotion.yml runs it, never a gate leg:

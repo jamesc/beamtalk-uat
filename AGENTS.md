@@ -59,7 +59,12 @@ meant to compound. Making it weaker does, and it is enforced (next section).
   (`permissions: {}`, no secrets, no cache, only JUnit/report uploads); `report.yml`
   reads those artifacts as data and never executes them. Never run it anywhere else.
   Such a test carries `@thirdparty` (its file listed in `ISOLATED_SUITES`,
-  `lib/targets.ts`), and every other workflow runs `--grep-invert @thirdparty`.
+  `lib/targets.ts`), and every other workflow runs `--grep-invert @thirdparty`. An
+  adversarial test that points the toolchain at a malicious registry (BT-5319) is isolated
+  per test: `isolated = "adv"` in `targets.toml`, tagged `@thirdparty @adv`, local fixtures only.
+- **Adversarial layer (BT-5319, ADR § 7)**: `tests/adversarial/`, one file per category,
+  every test `incubating`. Its fast subset is chosen in `targets.toml` (`fast = true`, and
+  the test is tagged `@fast` exactly then).
 - Branch protection is a repo setting only the owner changes. Do not try it.
 
 ## Filing a Bug
@@ -129,5 +134,6 @@ marked `blocking_set = "phase2"` in `targets.toml`. Since BT-5314 every new test
 ## Everything else
 
 See [`CLAUDE.md`](./CLAUDE.md) for the harness workflow (`just install`, `just test`,
-`just uat`), where each layer of test lives (`tests/cli/`, `tests/journeys/`), and how to
+`just uat`), where each layer of test lives (`tests/cli/`, `tests/journeys/`,
+`tests/adversarial/`), and how to
 add a gated test.

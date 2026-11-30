@@ -127,7 +127,11 @@ THE GATE — the rules (CLAUDE.md, ADR § 2) you enforce
 J9/J3 ISOLATION (ADR § 7) — `tests/journeys/j9-canaries.test.ts` builds and tests every registry
 package, and `tests/journeys/j3-packages.test.ts` builds and runs an app on one (BT-5317):
 third-party code. Every such test carries `@thirdparty` (plus `@j9` / `@j3`), and its file
-is in `ISOLATED_SUITES` (`lib/targets.ts`).
+is in `ISOLATED_SUITES` (`lib/targets.ts`). The adversarial tests that point the toolchain at
+a malicious registry or index entry (BT-5319, `tests/adversarial/`) are isolated per TEST:
+`isolated = "adv"` in targets.toml, tagged `@thirdparty @adv` (`ISOLATED_TEST_SUITES`), run
+on `[[adv.leg]]` in j9.yml with `--project=adversarial`; their fixtures must be local (no
+real service ever receives an injection payload).
 - They run ONLY in `.github/workflows/j9.yml`: jobs with `permissions: {}`, no secrets, no
   cache, uploading only JUnit and report data. Each leg greps its suite's tag (`@j9` or
   `@j3`), taken from the resolve job's matrix through the environment, never inline.

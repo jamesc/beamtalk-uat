@@ -110,9 +110,32 @@ target = "linux-x86_64"
 otp = "min"
 cadences = ["edge-hourly", "nightly", "weekly"]
 
+# ── Adversarial, isolated (BT-5319, ADR 0154 § 7) ─────────────────────────────
+# The adversarial tests that point the toolchain at a malicious registry or index entry
+# (`isolated = "adv"` below, tagged @thirdparty @adv) run in j9.yml's isolated jobs like J9
+# and J3, never in a gate leg. Their fixtures are local (a local-directory index, a bare-git
+# remote); nothing is sent to a real service. Linux on every cadence (edge-hourly runs every
+# isolated test: none is in the fast set, which excludes @thirdparty); macOS and Windows on
+# nightly, release and weekly.
+
+[[adv.leg]]
+target = "linux-x86_64"
+otp = "min"
+cadences = ["edge-hourly", "nightly", "release", "weekly"]
+
+[[adv.leg]]
+target = "macos-arm64"
+otp = "max"
+cadences = ["nightly", "release", "weekly"]
+
+[[adv.leg]]
+target = "windows-x86_64"
+otp = "max"
+cadences = ["nightly", "release", "weekly"]
+
 # ── Gated tests (ADR 0154 § 10) ──────────────────────────────────────────
 # One [[test]] per test in the gated projects (lib/targets.ts GATED_PROJECTS: `smoke`,
-# `cli`, `journeys`, `editors`) and nothing else: the
+# `cli`, `journeys`, `editors`, `adversarial`) and `promotion`, and nothing else: the
 # `harness` project tests the harness itself and is not gated here. The runner
 # (scripts/governance/gate-result.ts) reads this file, and a test that runs but is not
 # listed fails its leg, so a new test cannot slip in un-classified.
@@ -651,6 +674,20 @@ otp = ["min", "max"]
 blocking_set = "phase2"
 blocking_set_targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 status_by_target = { windows-x86_64 = "incubating" }
+
+# BT-5406's permanent regression test (rule 4), found while developing BT-5319: `ping`
+# answers before the release's own classes are loaded. Red until BT-5406 ships. A J4 test, so
+# a phase-2 member on linux and macOS (tests/harness/blocking-set.test.ts): incubating with its
+# Bug linked, as the rule allows.
+[[test]]
+id = "journeys/j4-releases.test.ts::once ping answers, rpc reaches the release's own classes (BT-5406)"
+status = "incubating"
+blocking_set = "phase2"
+blocking_set_targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-5406 regression: an operator's start; until ping; rpc must not see Unknown class"]
+issues = ["BT-5406"]
 
 # Permanent regression test for BT-5283 / BT-5290 with a fixture uat owns (J9 also
 # covers it on mint, but mint can move on).
@@ -1782,3 +1819,95 @@ status = "incubating"
 # The candidate image runs on a Linux host only (--network host): the Linux variant of J7.
 targets = ["linux-x86_64"]
 otp = ["min", "max"]
+
+# ── Adversarial (BT-5319, ADR 0154 § 7) ──────────────────────────────────────
+# One file per category under tests/adversarial/. Every test lands incubating (BT-5314).
+# `fast = true` puts a test in the fast set (edge-fast; tag `@fast`, which must agree:
+# tests/harness/adversarial.test.ts). `isolated = "adv"`: the test points the toolchain at a
+# malicious registry or index entry (local fixtures only), so it runs only in the isolated
+# [[adv.leg]] jobs above, never in a gate leg (tag `@thirdparty @adv`).
+
+[[test]]
+id = "adversarial/path-traversal.test.ts::new ../escape: a path as a project name is refused, and nothing is created anywhere"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/path-traversal.test.ts::an index entry whose name or tag is a path (.. or absolute) is refused, and nothing lands outside the project"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/path-traversal.test.ts::a fetched package cannot pull in a path dependency from outside its own checkout (.. or absolute)"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.6.0-edge+4ca00b3: the consumer builds the outside package (BT-5402).
+issues = ["BT-5402"]
+
+[[test]]
+id = "adversarial/path-traversal.test.ts::deps add --path refuses a directory whose package has another name (BT-5403)"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-5403 regression: deps add must apply build's package-name check"]
+# Red on 0.6.0-edge+4ca00b3: deps add accepts it, build then fails (BT-5403).
+issues = ["BT-5403"]
+
+[[test]]
+id = "adversarial/path-traversal.test.ts::deps add --path refuses what is not a package (/, ~, an ancestor, itself), and building never writes outside the project"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/path-traversal.test.ts::--upgrade-from a release tarball with ../, absolute or symlinked members is refused, and nothing lands outside"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/path-traversal.test.ts::release --output refuses ~, /, the project root and src/, and leaves them untouched"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/injection.test.ts::launcher rpc and eval pass shell and cmd.exe metacharacters through verbatim and run nothing"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["bin/<name> on POSIX, bin/<name>.cmd on Windows: the toolchain's launcher, the harness passes the argument through unchanged (lib/release.ts launcherCommand)"]
+
+[[test]]
+id = "adversarial/injection.test.ts::project names with ;, spaces or quotes are refused by new, build and release, and run nothing"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/injection.test.ts::registry git URLs with ext:: or --upload-pack are refused, from the index, the registry setting and the CLI, and run nothing"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/injection.test.ts::a tag or branch that looks like a git option is refused before git sees it, from the index and the CLI"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.6.0-edge+4ca00b3: only --rev is checked; tags and branches reach git (BT-5405).
+issues = ["BT-5405"]
