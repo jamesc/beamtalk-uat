@@ -31,10 +31,13 @@ test('every member is blocking on every target in scope, or incubating with its 
 
 test('the set is exactly what BT-5314 lists: contracts (7 commands), J1, J2, J4 on linux and macOS, J9 latest tag', () => {
   const got = members.map((t) => t.id).sort();
-  const contracts = ids((t) => t.id.startsWith('cli/'));
-  expect(new Set(contracts.map((id) => id.split('::')[0]))).toEqual(
-    new Set(['build', 'fmt', 'fmt-check', 'help', 'lint', 'new', 'type-coverage'].map((c) => `cli/${c}.test.ts`)),
-  );
+  // The seven BT-5305 contract files. The Layer 1 files that came later (BT-5316) land
+  // incubating and are outside the set, so the set is these files, not every `cli/` test.
+  const SEVEN = ['build', 'fmt', 'fmt-check', 'help', 'lint', 'new', 'type-coverage'].map((c) => `cli/${c}.test.ts`);
+  const contracts = ids((t) => SEVEN.includes(t.id.split('::')[0]!));
+  expect(new Set(contracts.map((id) => id.split('::')[0]))).toEqual(new Set(SEVEN));
+  // ...and nothing else under cli/ is a member: a later contract file never enters the set unnoticed.
+  expect(members.filter((t) => t.id.startsWith('cli/') && !SEVEN.includes(t.id.split('::')[0]!)).map((t) => t.id)).toEqual([]);
   const want = [
     ...contracts,
     'journeys/j1-install.test.ts::J1: install.sh installs the candidate, doctor is healthy, --uninstall removes it',
