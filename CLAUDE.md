@@ -107,15 +107,22 @@ uat decides whether a release candidate reaches users. beamtalk only acts on uat
    - **`failure`**: a blocking test is red (any class except `infra`/`superseded`), a
      blocking test was skipped or did not run, a test is unlisted, or resolve failed.
    - **`inconclusive`**: nothing failed, but every red blocking observation is `infra`:
-     a blocking red classed `infra` or `superseded`, a leg with no result, or a report
-     with global errors (triage classes those `infra` too). triage.yml re-runs the failed
-     jobs once, and the re-run completes the same run and sends a fresh dispatch.
+     a blocking red classed `infra` (or `superseded`), a leg with no result, or a report
+     with global errors (triage classes those `infra` too). For an `infra` red triage.yml
+     re-runs the failed jobs once. The re-run installs from resolve's artifact, completes
+     the same run, and sends a fresh dispatch. A `superseded` red is not re-run, because
+     the release moved on; the next candidate's run decides.
    - `incubating` and `advisory` reds never enter the result. The run (and its `result`
      job) is green only on `success`. promote.yml checks the run concluded successfully.
-4. **uat → beamtalk (`handshake` job, `lib/handshake.ts`).**
+4. **uat → beamtalk (`handshake.yml`, `lib/handshake.ts`).** This runs on `workflow_run`
+   once the Gate run has **completed**, so promote.yml can verify the run's conclusion
+   when the dispatch arrives. It reads the run's `handshake-input-<attempt>` artifact,
+   written by the `result` job, as data. `success` is sent only for a run that concluded
+   `success`. A cancelled run sends nothing.
    - A `uat/<channel>/<version>` commit status on the payload's `sha`:
      `success`/`failure`/`error`. It goes out for release and nightly runs and is
-     **display only**. `uat/edge/<version>` belongs to edge-hourly.
+     **display only**: a failure to post it is a warning. `uat/edge/<version>` belongs to
+     edge-hourly.
    - For `channel: release`, `repository_dispatch` **`uat-gate`** back to jamesc/beamtalk
      with exactly `{tag, sha, version, assets, ide_image, result, run_id}`
      (`schemas/dispatch.ts` `UatGatePayload`, strict). `assets` is echoed unchanged;

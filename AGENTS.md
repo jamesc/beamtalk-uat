@@ -112,8 +112,8 @@ Only `blocking` tests decide a gate run, and the result is one of three values:
 
 Incubating and advisory reds never enter it.
 
-For a `beamtalk-artifact` dispatch, the `handshake` job posts `uat/<channel>/<version>` on
-beamtalk (release and nightly; display only). For `channel: release` it also sends
+Once a `beamtalk-artifact` Gate run has completed, `handshake.yml` (on `workflow_run`)
+posts `uat/<channel>/<version>` on beamtalk (release and nightly; display only). For `channel: release` it also sends
 `repository_dispatch` `uat-gate` back to jamesc/beamtalk with
 `{tag, sha, version, assets, ide_image, result, run_id}`. Both use one token,
 `BEAMTALK_STATUS_TOKEN`, which needs Commit statuses: write and Contents: write.

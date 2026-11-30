@@ -34,8 +34,9 @@ const payload = (channel: string, extra: object = {}) => ({
   assets: { 'beamtalk-0.7.0-linux-x86_64.tar.gz': 'a'.repeat(64), 'install.sh': 'b'.repeat(64) },
   ...extra,
 });
-const plan = (p: object, result: string, action = 'beamtalk-artifact', eventName = 'repository_dispatch') =>
-  planHandshake({ eventName, action, payload: p, result, runId: 46453033284 });
+/** The run concludes `success` exactly when the result is success (gate.yml's result job). */
+const plan = (p: unknown, result: string, action = 'beamtalk-artifact', eventName = 'repository_dispatch', runConclusion = result === 'success' ? 'success' : 'failure') =>
+  planHandshake({ eventName, action, payload: p, result, runId: 46453033284, runConclusion });
 
 test('a release candidate: uat/release/<version> status and a uat-gate dispatch with exactly the seven fields', () => {
   const pl = plan(payload('release', { ide_image: IDE }), 'success');
@@ -73,6 +74,24 @@ test('a missing or garbled gate result is sent as inconclusive, never as success
   }
 });
 
+test('success is sent only for a run that concluded success; a cancelled run sends nothing', () => {
+  const pl = plan(payload('release'), 'success', 'beamtalk-artifact', 'repository_dispatch', 'failure');
+  expect(pl.dispatch?.client_payload.result).toBe('inconclusive');
+  expect(pl.status?.state).toBe('error');
+  expect(pl.note).toMatch(/concluded failure/);
+  for (const c of ['cancelled', 'skipped', 'timed_out', '']) {
+    expect(plan(payload('nightly'), 'inconclusive', 'beamtalk-artifact', 'repository_dispatch', c).skip, c).toBeTruthy();
+  }
+});
+
+test('a malformed payload sends nothing and is reported as an error, not thrown', () => {
+  const pl = plan({ ...payload('release'), sha: 'not-a-sha' }, 'failure');
+  expect(pl.error).toMatch(/payload is malformed.*sha/);
+  expect(pl.status).toBeUndefined();
+  expect(pl.dispatch).toBeUndefined();
+  expect(plan({ ...payload('release'), ide_image: null }, 'failure').error).toMatch(/ide_image/);
+});
+
 test('a nightly posts its status and sends no dispatch; edge leaves uat/edge to edge-hourly', () => {
   expect(STATUS_CHANNELS).toEqual(['release', 'nightly']);
   const n = plan(payload('nightly'), 'success');
@@ -95,7 +114,7 @@ test('the uat-gate payload schema is strict: no extra keys, a real sha256 per as
   expect(() => UatGatePayload.parse({ ...ok, assets: { 'x.tar.gz': 'nope' } })).toThrow();
   expect(() => UatGatePayload.parse({ ...ok, result: 'pass' })).toThrow();
   expect(() => UatGatePayload.parse({ ...ok, run_id: '46453033284' })).toThrow();
-  expect(() => plan(payload('release', { assets: { '../evil': 'a'.repeat(64) } }), 'success')).toThrow();
+  expect(plan(payload('release', { assets: { '../evil': 'a'.repeat(64) } }), 'success').error).toMatch(/assets.*Invalid key/);
 });
 
 test("a release candidate runs every [[leg]] of targets.toml (every target and OTP role) and J9, on the payload's assets", async () => {
@@ -131,22 +150,52 @@ test('gate.yml: the result job decides from every leg and J9, and is green only 
   expect(r).not.toContain('secrets.');
 });
 
-test('gate.yml: the handshake job reads its one token by name, only for beamtalk-artifact, and skips without it', () => {
-  const h = job('handshake');
-  expect(h).toMatch(/needs: \[resolve, result\]/);
-  expect(h).toContain("if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact'");
-  expect(h).toMatch(/permissions:\n\s+contents: read\n/);
-  expect(h).toContain('RESULT: ${{ needs.result.outputs.result }}');
+test('gate.yml hands the result to handshake.yml as data and holds no beamtalk token itself', () => {
+  const r = job('result');
+  expect(r).toContain('name: handshake-input-${{ github.run_attempt }}');
+  expect(r).toContain("if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact'");
+  expect(r).toContain('RESULT: ${{ steps.verdict.outputs.result }}');
+  expect(gate).not.toMatch(/\n  handshake:\n/);
+  expect(gate).not.toContain('BEAMTALK_STATUS_TOKEN');
+  // No secret ever reaches a job that ran third-party code (ADR § 7).
+  expect(job('j9')).not.toContain('secrets');
+});
+
+test('handshake.yml: after the Gate run completes, main only, one token by name, status never blocks the dispatch', () => {
+  const h = readFileSync(join(ROOT, '.github', 'workflows', 'handshake.yml'), 'utf8');
+  expect(h).toMatch(/workflow_run:\n\s+workflows: \[Gate\]\n\s+types: \[completed\]/);
+  expect(h).toContain("github.event.workflow_run.event == 'repository_dispatch'");
+  expect(h).toContain("github.event.workflow_run.head_branch == 'main'");
+  expect(h).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
+  // A cancelled run (superseded, a newer nightly) sends nothing.
+  expect(h).toContain(`contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)`);
+  expect(h).toContain('--name "handshake-input-${ATTEMPT}"');
+  expect(h).toContain('RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}');
+  expect(h).toMatch(/^permissions: \{\}$/m);
   // Owner decision: one token, BEAMTALK_STATUS_TOKEN, for the status and the dispatch.
-  expect(new Set([...h.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))).toEqual(new Set(['BEAMTALK_STATUS_TOKEN']));
+  expect(new Set([...h.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))).toEqual(new Set(['GITHUB_TOKEN', 'BEAMTALK_STATUS_TOKEN']));
   expect(h).toContain('gh api -X POST repos/jamesc/beamtalk/dispatches --input handshake/dispatch.json');
   expect(h).toContain('BEAMTALK_STATUS_TOKEN is not set; not posting');
   expect(h).toContain('BEAMTALK_STATUS_TOKEN is not set; not sending uat-gate');
   expect(h).toContain('token lacks Contents: write on jamesc/beamtalk');
-  // A failed (display-only) status post must not stop the dispatch.
-  expect(h).toContain("if: always() && steps.plan.outputs.dispatch == 'true'");
+  // Display only: the status step cannot fail the job, so it cannot hold back a promotion.
+  expect(/- name: Post uat\/<channel>\/<version>[^\n]*\n\s+if: [^\n]+\n\s+continue-on-error: true/.test(h)).toBe(true);
   // The legacy `uat-gate` commit status stays with uat.yml until promote.yml reads the dispatch.
   expect(h).not.toContain('context="uat-gate"');
-  // No secret ever reaches a job that ran third-party code (ADR § 7).
-  expect(job('j9')).not.toContain('secrets');
+});
+
+test('a re-run of failed jobs installs from the run artifact resolve made (its attempt, not the re-run\'s)', () => {
+  // `gh run rerun --failed` (triage.yml, `infra`) does not re-run a green resolve, so the
+  // artifact keeps resolve's attempt in its name; legs must not rebuild it from theirs.
+  for (const [f, downloadsHere] of [['gate.yml', true], ['fast-set.yml', true], ['edge-hourly.yml', false], ['post-promotion.yml', true]] as const) {
+    const y = readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
+    expect(y, `${f}: resolve outputs the artifact name`).toContain('      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}\n');
+    const downloads = y.split(/\n(?=\s+- (?:name|uses):)/).filter((b) => b.includes('actions/download-artifact') && /beamtalk-artifact|outputs\.artifact/.test(b));
+    expect(downloads.length > 0, `${f}: downloads the run artifact itself`).toBe(downloadsHere);
+    for (const b of downloads) expect(b, f).toContain('name: ${{ needs.resolve.outputs.artifact }}');
+  }
+  for (const f of ['gate.yml', 'edge-hourly.yml']) {
+    const y = readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
+    expect(y, `${f}: j9.yml gets resolve's artifact`).toMatch(/uses: \.\/\.github\/workflows\/j9\.yml\n\s+with:\n(?:\s+.*\n)*?\s+artifact: \$\{\{ needs\.resolve\.outputs\.artifact \}\}/);
+  }
 });

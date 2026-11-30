@@ -56,6 +56,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
+      # The run artifact is named for RESOLVE's attempt: a re-run of failed jobs keeps this
+      # job's outputs from the attempt that made the artifact (BT-5314).
+      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
       matrix: ${{ steps.resolve.outputs.matrix }}
       channel: ${{ steps.resolve.outputs.channel }}
       version: ${{ steps.resolve.outputs.version }}
@@ -136,7 +139,7 @@ jobs:
       - name: Download the run's artifact
         uses: actions/download-artifact@v5
         with:
-          name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
 
       - name: Cache OTP (per target and major)

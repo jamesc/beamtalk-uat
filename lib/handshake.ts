@@ -4,7 +4,8 @@
 /**
  * uat's half of the promotion handshake (ADR 0154 § 10 step 3, BT-5314).
  *
- * When a gate run dispatched by beamtalk (`beamtalk-artifact`) is decided, uat
+ * When a gate run dispatched by beamtalk (`beamtalk-artifact`) has COMPLETED, uat
+ * (handshake.yml, on workflow_run, so promote.yml can verify the run's conclusion)
  *   1. posts a `uat/<channel>/<version>` commit status on the payload's commit in
  *      jamesc/beamtalk: display only, beamtalk does not gate on it;
  *   2. for `channel: release` only, sends `repository_dispatch` `uat-gate` back to
@@ -15,6 +16,7 @@
  *
  * Pure: the workflow does the HTTP with tokens read by name (scripts/handshake.ts).
  */
+import { z } from 'zod';
 import { ArtifactPayload, UatGatePayload, type Channel } from '../schemas/index.ts';
 import { RunResult } from './gate-result.ts';
 
@@ -34,9 +36,22 @@ export interface CommitStatus {
   description: string;
 }
 
+/** What the Gate run's `result` job records for handshake.yml (`handshake-input-<attempt>`). */
+export const HandshakeInput = z.object({
+  event_name: z.string(),
+  action: z.string(),
+  result: z.string(),
+  payload: z.unknown(),
+});
+export type HandshakeInput = z.infer<typeof HandshakeInput>;
+
 export interface HandshakePlan {
   /** Why nothing is sent (set iff neither status nor dispatch is). */
   skip?: string;
+  /** Set with `skip` when the input itself is bad: the workflow fails loudly. */
+  error?: string;
+  /** Why the sent result differs from the recorded one. */
+  note?: string;
   /** The commit in jamesc/beamtalk the status goes on (the payload's `sha`). */
   sha?: string;
   status?: CommitStatus;
@@ -55,21 +70,34 @@ export function statusContext(channel: Channel, version: string): string {
 }
 
 /**
- * What a decided run sends. `result` is the `result` job's output: success | failure |
+ * What a completed run sends. `result` is the `result` job's output: success | failure |
  * inconclusive, or superseded | skipped (nothing decided). Anything else (the job died
- * before writing it) is reported as `inconclusive`: never `success`.
+ * before writing it) is reported as `inconclusive`: never `success`. `runConclusion` is the
+ * Gate run's conclusion: `success` is sent only for a run that concluded `success` (what
+ * promote.yml checks), so a run that failed outside the verdict is `inconclusive`.
  */
-export function planHandshake(ev: { eventName: string; action?: string; payload: unknown; result: string; runId: number }): HandshakePlan {
+export function planHandshake(ev: { eventName: string; action?: string; payload: unknown; result: string; runId: number; runConclusion: string }): HandshakePlan {
   if (ev.eventName !== 'repository_dispatch' || ev.action !== 'beamtalk-artifact') {
     return { skip: `not a beamtalk-artifact dispatch (${ev.eventName}${ev.action ? ` ${ev.action}` : ''}): nothing to hand back` };
   }
   if (ev.result === 'superseded' || ev.result === 'skipped') return { skip: `the run was ${ev.result}: nothing to hand back` };
-  const p = ArtifactPayload.parse(ev.payload);
+  if (!['success', 'failure'].includes(ev.runConclusion)) return { skip: `the run concluded ${ev.runConclusion || 'unknown'}: nothing to hand back` };
+  const pp = ArtifactPayload.safeParse(ev.payload);
+  if (!pp.success) {
+    const why = `the beamtalk-artifact payload is malformed, so there is no commit to report on: ${pp.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')}`;
+    return { skip: why, error: why };
+  }
+  const p = pp.data;
   const parsed = RunResult.safeParse(ev.result);
-  const result: RunResult = parsed.success ? parsed.data : 'inconclusive';
+  let result: RunResult = parsed.success ? parsed.data : 'inconclusive';
   const plan: HandshakePlan = { sha: p.sha };
+  if (!parsed.success) plan.note = `no gate result recorded (${JSON.stringify(ev.result)}): sent as inconclusive`;
+  if (result === 'success' && ev.runConclusion !== 'success') {
+    result = 'inconclusive';
+    plan.note = `the gate result is success but the run concluded ${ev.runConclusion}: sent as inconclusive`;
+  }
   if (STATUS_CHANNELS.includes(p.channel)) {
-    plan.status = { context: statusContext(p.channel, p.version), state: STATE[result], description: DESCRIPTION[result] + (parsed.success ? '' : ' (no gate result)') };
+    plan.status = { context: statusContext(p.channel, p.version), state: STATE[result], description: DESCRIPTION[result] };
   }
   if (p.channel === 'release') {
     plan.dispatch = {

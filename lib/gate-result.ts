@@ -186,7 +186,8 @@ export function renderLeg(res: GateResult): { summary: string; commands: string[
  * A red in one of these classes never fails the gate (ADR 0154 § 10, BT-5314): `infra`
  * (the runner, network or a dependency failed) and `superseded` (the release moved on).
  * It does not pass it either: the blocking test did not pass, so the run is
- * `inconclusive`, which triage.yml answers with one re-run of the failed jobs.
+ * `inconclusive`. triage.yml answers an `infra` red with one re-run of the failed jobs; a
+ * `superseded` one is not re-run (the release moved on; the next candidate's run decides).
  */
 export const NON_FAILING_CLASSES: ReadonlySet<FailureClass> = new Set(['infra', 'superseded']);
 

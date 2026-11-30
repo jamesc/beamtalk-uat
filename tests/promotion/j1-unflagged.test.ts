@@ -17,7 +17,7 @@
 // artifact is the promoted tag, verified against its digests; the harness toolchain is
 // installed from it. A red here is filed as a priority-2 Bug (triage.yml).
 
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { expect, listFiles, plain, test, type Uat } from '../../lib/index.ts';
@@ -64,8 +64,9 @@ test('J1 unflagged: the plain installer installs the promoted release', { tag: [
     }, { timeoutMs: 320_000 });
 
     await uat.step('it installed one beamtalk under HOME', async () => {
-      const found = binariesNamed(await listFiles(uat.env.home), 'beamtalk');
-      expect(found, 'bin/beamtalk under HOME').toHaveLength(1);
+      // Regular files only: an installer may also link the binary into another bin/.
+      const found = binariesNamed(await listFiles(uat.env.home), 'beamtalk').filter((f) => lstatSync(join(uat.env.home, f)).isFile());
+      expect(found, 'bin/beamtalk under HOME (regular files)').toHaveLength(1);
       prefix = join(uat.env.home, found[0]!, '..', '..');
     });
   } else {

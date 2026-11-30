@@ -48,6 +48,9 @@ jobs:
       contents: read
       actions: read # look up the "tested" marker artifact
     outputs:
+      # The run artifact is named for RESOLVE's attempt: a re-run of failed jobs keeps this
+      # job's outputs from the attempt that made the artifact (BT-5314).
+      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
       run: ${{ steps.moved.outputs.run }}
       j9_matrix: ${{ steps.resolve.outputs.j9_matrix }}
       j9_registry_ref: ${{ steps.resolve.outputs.j9_registry_ref }}
@@ -127,7 +130,7 @@ jobs:
     uses: ./.github/workflows/j9.yml
     with:
       matrix: ${{ needs.resolve.outputs.j9_matrix }}
-      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      artifact: ${{ needs.resolve.outputs.artifact }}
       registry-ref: ${{ needs.resolve.outputs.j9_registry_ref }}
 
   report:
