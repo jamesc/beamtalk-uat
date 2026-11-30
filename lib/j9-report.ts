@@ -12,14 +12,22 @@ import { CanaryRecord } from '../schemas/index.ts';
 import { classify, describeFinding } from './canary.ts';
 import { evaluateLeg, renderLeg, type GateResult, type PlaywrightReport } from './gate-result.ts';
 import { mergeLegs } from './graduation.ts';
-import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
+import { gatesOn, ISOLATED_SUITES, statusOn, type IsolatedSuite, type TargetsFile } from './targets.ts';
 
-export const J9_FILE = 'journeys/j9-canaries.test.ts';
+export const J9_FILE = ISOLATED_SUITES.j9.file;
+export const J3_FILE = ISOLATED_SUITES.j3.file;
 export const J9_CONSUMER_TAG = `${J9_FILE}::J9 canaries › latest tag › consumer: build and test`;
 
-/** The artifact a J9 leg uploads. The report job finds each leg's output by this name. */
-export function legArtifact(leg: Pick<MatrixLeg, 'target' | 'otp_role' | 'shard' | 'shards'>): string {
-  return `j9-report-${leg.target}-otp${leg.otp_role}-${leg.shard}of${leg.shards}`;
+/** The suite an isolated leg runs (a matrix from before J3 has no `suite`: J9). */
+export const legSuite = (leg: Pick<MatrixLeg, 'suite'>): IsolatedSuite => leg.suite ?? 'j9';
+
+/**
+ * The artifact an isolated leg uploads. The report job finds each leg's output by this
+ * name; j9.yml builds the same one (`j9-report-` + `j3-` for a J3 leg + the rest).
+ */
+export function legArtifact(leg: Pick<MatrixLeg, 'target' | 'otp_role' | 'shard' | 'shards' | 'suite'>): string {
+  const suite = legSuite(leg) === 'j9' ? '' : `${legSuite(leg)}-`;
+  return `j9-report-${suite}${leg.target}-otp${leg.otp_role}-${leg.shard}of${leg.shards}`;
 }
 
 /** What the report job found for one leg. Absent pieces are `undefined`, never guessed. */
@@ -48,6 +56,8 @@ export interface J9Report {
   verdict: 'pass' | 'fail';
   /** Every leg reported, with no errors: the run is a full observation of this candidate. */
   complete: boolean;
+  /** The suites (`J9`, `J3`) with a leg that reported nothing or reported errors. */
+  incomplete: string[];
   legs: GateResult[];
   records: LegRecord[];
   /** Latest-tag consumer reds, whatever the test's status: what blocks a promotion once graduated. */
@@ -71,13 +81,15 @@ const cmd = (s: string) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(
 const finding = (lr: LegRecord, pass: 'consumer' | 'werror') => `[${lr.target}] ${describeFinding(lr.rec, pass)}`;
 
 export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Report {
-  const j9Tests = targets.test.filter((t) => t.id.startsWith(`${J9_FILE}::`));
   const legs: GateResult[] = [];
   const records: LegRecord[] = [];
   let complete = true;
+  const incomplete = new Set<string>();
   for (const input of inputs) {
     const identity = { target: input.leg.target, otp: input.leg.otp_role };
-    const here = j9Tests.filter((t) => gatesOn(t, identity.target, identity.otp));
+    // A leg runs one suite (J9 or J3): its tests are the ones that must have run here.
+    const file = ISOLATED_SUITES[legSuite(input.leg)].file;
+    const here = targets.test.filter((t) => t.id.startsWith(`${file}::`) && gatesOn(t, identity.target, identity.otp));
     const blockingHere = here.filter((t) => statusOn(t, identity.target) === 'blocking');
     let report: PlaywrightReport = { suites: [], errors: [] };
     const errors: string[] = [];
@@ -93,7 +105,7 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
       }
     }
     const res = evaluateLeg(report, targets, identity);
-    // Every J9 test that gates on this leg must have run on it: one that did not (a
+    // Every test of the leg's suite that gates on it must have run on it: one that did not (a
     // rename, the global timeout, a crash before it started) is not a green.
     for (const t of here) {
       if (t.id in res.results) continue;
@@ -111,7 +123,10 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
       }
     }
     res.errors.push(...errors);
-    if (res.errors.length) complete = false;
+    if (res.errors.length) {
+      complete = false;
+      incomplete.add(legSuite(input.leg).toUpperCase());
+    }
     const gating = res.blocking_failures.length || res.blocking_not_run.length || res.unlisted.length || (res.errors.length && blockingHere.length);
     res.verdict = gating ? 'fail' : 'pass';
     legs.push(res);
@@ -153,7 +168,7 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
   const legParts = legs.map(renderLeg);
   const first = records[0]?.rec;
   const summary = [
-    `## J9 downstream canaries: ${verdict.toUpperCase()}${complete ? '' : ' (incomplete: a leg reported nothing or reported errors)'}`,
+    `## J9 downstream canaries (and J3): ${verdict.toUpperCase()}${complete ? '' : ' (incomplete: a leg reported nothing or reported errors)'}`,
     '',
     `- blocking-class (latest tag, build/test): **${blockingClass.length}**`,
     `- new warnings (latest tag, only under --warnings-as-errors; never blocking): **${newWarnings.length}**`,
@@ -177,7 +192,7 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
     ...untested.map((f) => `::warning title=J9 not tested::${cmd(f)}`),
     ...skipped.map((s) => `::notice title=J9 skipped::${cmd(s)}`),
   ];
-  return { verdict, complete, legs, records, blockingClass, newWarnings, defaultBranch, untested, skipped, summary, commands };
+  return { verdict, complete, incomplete: [...incomplete].sort().reverse(), legs, records, blockingClass, newWarnings, defaultBranch, untested, skipped, summary, commands };
 }
 
 /** The commit status a J9 report posts (edge-hourly): what would block, plus the counts. */
@@ -187,7 +202,7 @@ export function statusFor(r: J9Report): { state: 'success' | 'failure' | 'error'
     `J9: ${r.blockingClass.length} blocking-class, ${r.newWarnings.length} new-warning, ${r.defaultBranch.length} default-branch` +
     (r.untested.length ? `, ${r.untested.length} not tested` : '') +
     (r.skipped.length ? `, ${r.skipped.length} skipped` : '') +
-    (r.complete ? '' : '; incomplete');
+    (r.complete ? '' : `; incomplete (${r.incomplete.join(', ') || 'J9'})`);
   return { state, description: description.slice(0, 140) };
 }
 

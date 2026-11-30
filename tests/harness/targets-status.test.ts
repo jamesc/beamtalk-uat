@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectResults, evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
 import { applyGraduations, findGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
-import { LISTED_PROJECTS, parseTargets } from '../../lib/targets.ts';
+import { ISOLATED_SUITES, LISTED_PROJECTS, parseTargets } from '../../lib/targets.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const real = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
@@ -248,5 +248,17 @@ otp = ["min"]
   const opts = { complete: true, dirs: ['smoke', 'journeys'], exclude: ['journeys/j9-canaries.test.ts::'] };
   expect(evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), targets, leg, opts).verdict).toBe('pass');
   const script = readFileSync(join(ROOT, 'scripts', 'governance', 'gate-result.ts'), 'utf8');
-  expect(script).toContain('exclude: [`${J9_FILE}::`]');
+  expect(script).toContain('exclude: Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`)');
+  // ...and those are J9's and J3's files (BT-5317): a blocking J3 test is never "did not run" either.
+  expect(Object.values(ISOLATED_SUITES).map((s) => s.file)).toEqual(['journeys/j9-canaries.test.ts', 'journeys/j3-packages.test.ts']);
+  const j3 = parseTargets(T(`${ENTRIES}
+[[test]]
+id = "journeys/j3-packages.test.ts::J3: offline"
+status = "blocking"
+targets = ["linux-x86_64"]
+otp = ["min"]
+`));
+  const all = { ...opts, exclude: Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`) };
+  expect(evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), j3, leg, all).verdict).toBe('pass');
+  expect(evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), j3, leg, opts).blocking_not_run).toEqual(['journeys/j3-packages.test.ts::J3: offline']);
 });

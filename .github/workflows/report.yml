@@ -3,7 +3,7 @@
 #
 # J9 report (ADR 0154 § 7; BT-5310)
 # =================================
-# Reads the isolated J9 jobs' artifacts AS DATA and never executes anything from them:
+# Reads the isolated J9 (and J3, BT-5317) jobs' artifacts AS DATA and never executes anything from them:
 # it runs this repository's own code (checked out here, not taken from an artifact),
 # which parses report.json and the j9/*.json records with Zod, computes each leg's gate
 # result from targets.toml, writes the job summary and the gate-result files the

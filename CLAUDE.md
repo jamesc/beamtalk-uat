@@ -132,8 +132,7 @@ uat decides whether a release candidate reaches users. beamtalk only acts on uat
      (`schemas/dispatch.ts` `UatGatePayload`, strict). `assets` is echoed unchanged;
      `ide_image` is `null` when the payload had none, so the key always exists; `run_id`
      is a number.
-   - Superseded or skipped runs, legacy `beamtalk-release` dispatches, manual runs and
-     the weekly run send nothing.
+   - Superseded or skipped runs, manual runs and the weekly run send nothing.
 5. **Promotion (beamtalk `promote.yml`, BT-5315, not this repo).** It refuses unless the
    tag still resolves to `sha`, every asset re-hashes to `assets`, the image digest matches
    `ide_image`, `run_id` is a successful gate.yml run on uat's main for this `version` and
@@ -169,15 +168,21 @@ Without the secret, each step skips with a notice. A 403/404 on the dispatch is 
 uat.yml by BT-5305) still posts the old `uat-gate` commit status on release dispatches. A
 failure to post it is a warning. Do not remove it before BT-5315 lands in beamtalk.
 
-## Third-party code (J9, ADR § 7)
+## Third-party code (J9, J3, ADR § 7)
 
-`tests/journeys/j9-canaries.test.ts` builds and tests every registry package, which is
-code its authors control. It runs **only** in `.github/workflows/j9.yml`: jobs with
-`permissions: {}`, no secrets, no cache, uploading only JUnit and report data. The
-verdict is computed by `report.yml`, a separate job that reads those artifacts as data
-(`scripts/j9-report.ts`) and never executes them. Never run J9 (or any other
-third-party code) in a job that holds a token permission or a secret, and never pass
-`secrets:` to `j9.yml`. A J9 red names its first `(package, file, diagnostic)`; file
+`tests/journeys/j9-canaries.test.ts` builds and tests every registry package, and
+`tests/journeys/j3-packages.test.ts` (BT-5317) builds and runs an app on one. Both run
+code its authors control. Both run **only** in `.github/workflows/j9.yml`: jobs with
+`permissions: {}`, no secrets, no cache, uploading only JUnit and report data. Each
+matrix leg is a J9 shard (`[[j9.leg]]`, grep `@j9`) or a J3 leg (`[[j3.leg]]`, grep
+`@j3`). The verdict is computed by `report.yml`, a separate job that reads those
+artifacts as data (`scripts/j9-report.ts`) and never executes them.
+
+Every test that builds or runs registry code carries **`@thirdparty`**, and its file is
+listed in `ISOLATED_SUITES` (`lib/targets.ts`). Every other workflow runs the gated
+projects with `--grep-invert @thirdparty` (`tests/harness/j3.test.ts` and `j9.test.ts`
+check both). Never run J9, J3 (or any other third-party code) in a job that holds a
+token permission or a secret, and never pass `secrets:` to `j9.yml`. A J9 red names its first `(package, file, diagnostic)`; file
 the Bug with the package's tag and commit, and say whether it looks `toolchain` or
 `downstream` (ADR § 11).
 

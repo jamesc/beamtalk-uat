@@ -15,8 +15,9 @@ const wf = (name: string) => readFileSync(join(ROOT, '.github', 'workflows', nam
 const yml = wf('gate.yml');
 const projectArgs = GATED_PROJECTS.map((p) => `--project=${p}`).join(' ');
 
-test('accepts both the new and the legacy dispatch types', () => {
-  expect(yml).toMatch(/types:\s*\[beamtalk-artifact,\s*beamtalk-release\]/);
+test('accepts only the beamtalk-artifact dispatch type (the legacy beamtalk-release path is gone, BT-5335)', () => {
+  expect(yml).toMatch(/repository_dispatch:\s*\n\s*types:\s*\[beamtalk-artifact\]/);
+  expect(yml).not.toContain('beamtalk-release');
 });
 
 test('rolling channels cancel the older run; a release run is never cancelled', () => {
@@ -106,11 +107,11 @@ test('edge-hourly macOS fast set: hourly, only if edge moved, macos-arm64 max-ma
   expect(eh).toMatch(/cancel-in-progress:\s*false/);
 });
 
-test('every workflow that runs the journeys project excludes the J9 canaries (@j9, ADR 0154 § 7)', () => {
+test('every workflow that runs the journeys project excludes the third-party tests (@thirdparty: J9, J3; ADR 0154 § 7)', () => {
   for (const f of ['gate.yml', 'fast-set.yml', 'ci.yml']) {
     const lines = wf(f).split('\n').map((l, i, a) => (l.trimEnd().endsWith('\\') ? l + a[i + 1] : l));
     for (const l of lines.filter((x) => /playwright test/.test(x) || /args=\(/.test(x))) {
-      if (/--project=journeys/.test(l)) expect(l, `${f}: ${l.trim()}`).toContain('--grep-invert @j9');
+      if (/--project=journeys/.test(l)) expect(l, `${f}: ${l.trim()}`).toContain('--grep-invert @thirdparty');
     }
   }
 });
