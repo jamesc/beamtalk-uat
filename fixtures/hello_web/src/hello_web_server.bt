@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// HelloWebServer — owns the running `HelloWeb` server, so the
+/// application supervisor can start (and restart) it.
+Actor subclass: HelloWebServer
+  state: server = nil
+
+  initialize -> Nil =>
+    self.server := HelloWeb serve
+    nil

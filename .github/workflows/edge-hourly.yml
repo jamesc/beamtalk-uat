@@ -4,16 +4,18 @@
 # edge-hourly (ADR 0154 § 10, § 12; BT-5310)
 # ===========================================
 # At most once an hour, and only if `edge` moved since the last complete run: resolve the
-# latest edge once, run J9 (downstream canaries) on it in 4 isolated shards, and post a
-# `uat/edge/<version>` commit status on the merged commit in jamesc/beamtalk.
-# Blocks nothing; a red files a Bug within the hour. J3 and J6 (linux) and the macOS
-# fast set join this workflow in their own issues.
+# latest edge once, run J9 (downstream canaries) on it in 4 isolated shards and J3 (registry
+# packages, BT-5317) in one more isolated job, and post a `uat/edge/<version>` commit status
+# on the merged commit in jamesc/beamtalk.
+# Blocks nothing; a red files a Bug within the hour. J6 (linux) and the macOS fast set
+# join this workflow in their own issues.
 #
 #   resolve  downloads edge once (sha256-verified), asks the toolchain for its version
 #            (0.6.0-edge+<sha>), and skips the run if a marker artifact says that
 #            version was already tested.
-#   j9       .github/workflows/j9.yml: `permissions: {}`, no secrets (§ 7).
-#   report   .github/workflows/report.yml: reads the J9 artifacts as data, posts the
+#   j9       .github/workflows/j9.yml: `permissions: {}`, no secrets (§ 7). J9's shards and
+#            J3's leg (targets.toml [[j9.leg]], [[j3.leg]] with cadence edge-hourly).
+#   report   .github/workflows/report.yml: reads the J9 and J3 artifacts as data, posts the
 #            status, and uploads the "tested" marker once every shard reported.
 #
 # Secrets: BEAMTALK_STATUS_TOKEN (optional, commit statuses: write on jamesc/beamtalk),

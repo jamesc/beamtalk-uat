@@ -1,11 +1,12 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 #
-# J9 downstream canaries, ISOLATED (ADR 0154 § 6, § 7; BT-5310)
-# =============================================================
-# Builds and tests every registry package at its latest tag and default branch with the
-# candidate toolchain. That is THIRD-PARTY CODE (a package's build, tests and native
-# deps are its author's), so these jobs:
+# J9 downstream canaries and J3 registry packages, ISOLATED (ADR 0154 § 6, § 7; BT-5310, BT-5317)
+# ==============================================================================================
+# J9 builds and tests every registry package at its latest tag and default branch with the
+# candidate toolchain; J3 builds and runs an app on a registry package (buccaneer). That is
+# THIRD-PARTY CODE (a package's build, tests and native deps are its author's), so these
+# jobs, one per matrix leg (a J9 shard or a J3 leg, `matrix.suite`, its tag in `matrix.grep`):
 #
 #   * run with `permissions: {}`: the job token can do nothing;
 #   * receive no secrets: a caller must not pass `secrets:` (and nothing here reads one);
@@ -29,7 +30,7 @@ on:
   workflow_call:
     inputs:
       matrix:
-        description: 'The j9 matrix from the resolve job ({"include": [...]})'
+        description: 'The isolated matrix (J9 shards and J3 legs) from the resolve job ({"include": [...]})'
         required: true
         type: string
       artifact:
@@ -59,7 +60,7 @@ jobs:
     env:
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
-      BEAMTALK_UAT_LEG: j9-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
+      BEAMTALK_UAT_LEG: ${{ matrix.suite || 'j9' }}-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
       BEAMTALK_UAT_J9_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
       BEAMTALK_UAT_REGISTRY_REF: ${{ inputs.registry-ref }}
       CI: 'true'
@@ -94,17 +95,23 @@ jobs:
       # Playwright's exit code is not the result: report.yml decides from targets.toml.
       # The run budget is J9's own: four tests in order over this shard's slice of the
       # index (on linux today, ~2 min each for ~3 packages), well inside the job timeout.
-      - name: Run J9 (third-party code from here on)
+      # A J3 leg runs J3's two tests (each bounded by its own 12-min budget) in the same budget.
+      # The leg's tag comes from the resolve job (trusted), via the environment, never inline.
+      - name: Run ${{ matrix.suite || 'j9' }} (third-party code from here on)
         shell: bash
+        env:
+          SUITE_GREP: ${{ matrix.grep }}
         run: |
-          npx playwright test --project=journeys --grep @j9 --trace off --global-timeout=4500000 \
+          case "$SUITE_GREP" in @j9|@j3) ;; *) echo "::error::unexpected isolated grep '$SUITE_GREP'"; exit 1 ;; esac
+          npx playwright test --project=journeys --grep "$SUITE_GREP" --trace off --global-timeout=4500000 \
             || echo "playwright exited $? -- the report job decides"
 
       - name: Upload JUnit and report (data for the report job)
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: j9-report-${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}of${{ matrix.shards }}
+          # lib/j9-report.ts legArtifact: `j3-` before the target for a J3 leg.
+          name: j9-report-${{ matrix.suite == 'j3' && 'j3-' || '' }}${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}of${{ matrix.shards }}
           path: |
             test-results/report.json
             test-results/junit-*.xml
