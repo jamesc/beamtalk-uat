@@ -23,6 +23,7 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { GIT_SAFE } from '../lib/canary.ts';
 import { lsRemoteHead, registrySource } from '../lib/registry.ts';
 import { githubSource } from '../lib/github.ts';
 import { TargetName } from '../schemas/index.ts';
@@ -66,8 +67,15 @@ async function main(): Promise<void> {
     output('j9_cadence', cadence ?? '');
     output('j9_matrix', JSON.stringify({ include: j9 }));
     output('j9', j9.length ? 'true' : 'false');
-    // Every J9 shard tests the same index commit (read once, here).
-    if (j9.length) output('j9_registry_ref', await registryHead());
+    // Every J9 shard tests the same index commit (read once, here). The registry being
+    // unreachable must not stop the toolchain legs: shards then resolve it themselves.
+    if (j9.length) {
+      const ref = await registryHead().catch((e) => {
+        console.log(`::warning title=J9 registry unreachable::${(e as Error).message.split('\n')[0]}; shards resolve the index independently this run`);
+        return '';
+      });
+      output('j9_registry_ref', ref);
+    }
     if (manifest.unverified.length) {
       console.log(`::warning::no independent sha256 for: ${manifest.unverified.join(', ')}`);
     }
@@ -93,7 +101,7 @@ async function main(): Promise<void> {
 }
 
 async function registryHead(): Promise<string> {
-  const { stdout } = await promisify(execFile)('git', ['ls-remote', '--', registrySource(), 'HEAD'], { timeout: 120_000 });
+  const { stdout } = await promisify(execFile)('git', [...GIT_SAFE, 'ls-remote', '--', registrySource(), 'HEAD'], { timeout: 120_000 });
   return lsRemoteHead(stdout);
 }
 

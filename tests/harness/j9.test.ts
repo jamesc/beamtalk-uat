@@ -615,7 +615,11 @@ test('every J9 shard of a run tests one registry commit, pinned by the resolve j
     if (prev === undefined) delete process.env.BEAMTALK_UAT_REGISTRY_REF;
     else process.env.BEAMTALK_UAT_REGISTRY_REF = prev;
   }
-  expect(readFileSync(join(ROOT, 'scripts', 'resolve.ts'), 'utf8')).toContain("output('j9_registry_ref'");
+  const resolveTs = readFileSync(join(ROOT, 'scripts', 'resolve.ts'), 'utf8');
+  expect(resolveTs).toContain("output('j9_registry_ref', ref)");
+  // an unreachable registry degrades J9's pinning; it never fails the toolchain resolve
+  expect(resolveTs).toMatch(/registryHead\(\)\.catch\(/);
+  expect(resolveTs).toContain("[...GIT_SAFE, 'ls-remote'");
   expect(WF('j9.yml')).toContain('BEAMTALK_UAT_REGISTRY_REF: ${{ inputs.registry-ref }}');
   for (const f of ['gate.yml', 'edge-hourly.yml']) {
     expect(WF(f), f).toContain('j9_registry_ref: ${{ steps.resolve.outputs.j9_registry_ref }}');
