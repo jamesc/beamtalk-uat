@@ -123,7 +123,8 @@ posts `uat/<channel>/<version>` on beamtalk (release and nightly; display only).
 After promote.yml promotes, it dispatches `beamtalk-promoted` `{tag, version, sha}`, and
 `post-promotion.yml` runs J1 unflagged on every target. The initial blocking set is
 marked `blocking_set = "phase2"` in `targets.toml`. Since BT-5314 every new test lands
-`incubating`. The full description is in `CLAUDE.md` § "The promotion handshake".
+`incubating`. (The BT-5305 recorded exception also landed the interim LSP/MCP tests
+`blocking`; they gate the result, but `phase2` does not list them.) The full description is in `CLAUDE.md` § "The promotion handshake".
 
 ## Everything else
 

@@ -116,3 +116,38 @@ export function planHandshake(ev: { eventName: string; action?: string; payload:
   if (!plan.status && !plan.dispatch) return { skip: `channel ${p.channel}: no status and no dispatch` };
   return plan;
 }
+
+/** One artifact of a run, as `GET /actions/runs/{id}/artifacts` lists it. */
+export interface RunArtifact {
+  name: string;
+  expired?: boolean;
+}
+
+/** GitHub's page size cap; a full page may have a successor. */
+export const ARTIFACT_PAGE_SIZE = 100;
+/** A run with more artifacts than this is an error, never "nothing to send". */
+export const MAX_ARTIFACT_PAGES = 50;
+
+/**
+ * The newest `handshake-input-<n>` with n <= `attempt` across ALL pages of the run's
+ * artifacts (BT-5385: one page of 100 missed it silently, so a `success` was never sent).
+ * `undefined` when the run recorded none (a legacy dispatch). Throws if the listing does
+ * not end within MAX_ARTIFACT_PAGES, so a truncated lookup is red, not quiet.
+ */
+export async function findHandshakeAttempt(
+  fetchPage: (page: number) => Promise<RunArtifact[]>,
+  attempt: number,
+): Promise<number | undefined> {
+  let best: number | undefined;
+  for (let page = 1; page <= MAX_ARTIFACT_PAGES; page++) {
+    const artifacts = await fetchPage(page);
+    for (const a of artifacts) {
+      const m = /^handshake-input-(\d+)$/.exec(a.name);
+      if (!m || a.expired) continue;
+      const n = Number(m[1]);
+      if (n <= attempt && (best === undefined || n > best)) best = n;
+    }
+    if (artifacts.length < ARTIFACT_PAGE_SIZE) return best;
+  }
+  throw new Error(`the run lists more than ${MAX_ARTIFACT_PAGES * ARTIFACT_PAGE_SIZE} artifacts; refusing to guess that no handshake input exists`);
+}
