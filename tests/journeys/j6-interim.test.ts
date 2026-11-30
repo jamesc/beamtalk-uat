@@ -14,7 +14,7 @@
 
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { expect, remainingWorkspaceProcs, scaffold, StdioRpc, test, writeSource, type RpcResponse, type Uat } from '../../lib/index.ts';
+import { expect, ownWorkspaceIds, remainingWorkspaceProcs, scaffold, StdioRpc, test, writeSource, type RpcResponse, type Uat } from '../../lib/index.ts';
 
 const exe = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
 
@@ -130,8 +130,10 @@ async function mcpEvaluate(uat: Uat, source: string, code: string): Promise<stri
   } finally {
     await mcp.stop();
     // `--start` spawns a workspace that outlives the server: stop it, as a user would.
+    // Scoped to this test's workspaces: they share the default epmd with every other test (BT-5396).
+    const own = await ownWorkspaceIds(uat, root).catch(() => []);
     await uat.bt(['workspace', 'stop'], { cwd: root, timeoutMs: 60_000 });
-    const left = await remainingWorkspaceProcs(uat);
+    const left = await remainingWorkspaceProcs(uat, 15, own);
     // Only assert cleanup when the call itself succeeded, so a real failure is not masked.
     if (answered) expect(left, 'workspace stop must leave nothing running').toEqual({ procs: [], names: [] });
   }
