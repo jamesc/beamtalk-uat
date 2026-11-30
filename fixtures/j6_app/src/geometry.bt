@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Uses `Square`, a class from the dependency.
+Object subclass: Geometry
+
+  /// The area of a 3 by 3 square.
+  class area -> Integer => (Square side: 3) area

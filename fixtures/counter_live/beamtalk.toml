@@ -1,0 +1,12 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# J6's live-development fixture (ADR 0154 § 6, BT-5322). The REPL test edits
+# src/counter.bt while a Counter runs and `:sync`s it; the MCP test adds a method with
+# save_method and flushes it back to src/counter.bt. Each test edits its own copy.
+
+[package]
+name = "counter_live"
+version = "0.1.0"
+
+[dependencies]

@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// J6's live counter: one actor whose state must survive a hot reload.
+Actor subclass: Counter
+  state: count :: Integer = 0
+
+  /// Add one and answer the new count.
+  increment -> Integer => self.count := self.count + 1
+
+  /// The current count.
+  count -> Integer => self.count
