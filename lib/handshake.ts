@@ -11,7 +11,8 @@
  *   2. for `channel: release` only, sends `repository_dispatch` `uat-gate` back to
  *      jamesc/beamtalk with {tag, sha, version, assets, ide_image, result, run_id}.
  *      beamtalk's promote.yml (BT-5315) verifies it and promotes only on `success`.
- * A superseded or skipped run sends nothing. A manual run and the weekly run send nothing either: they are not candidates.
+ * A superseded or skipped run sends nothing. A manual run and the weekly run send nothing
+ * either: they are not candidates.
  *
  * Pure: the workflow does the HTTP with tokens read by name (scripts/handshake.ts).
  */
