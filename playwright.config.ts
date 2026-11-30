@@ -45,7 +45,9 @@ export default defineConfig({
       testDir: 'tests/smoke',
       testMatch: '*.test.ts',
     },
-    // User journeys (ADR 0154 § 6). J9 (tagged @j9) runs THIRD-PARTY code: in CI it runs
+    // User journeys (ADR 0154 § 6) against the real released bundle, installed the
+    // same way as `smoke`. Gated: every test is listed in targets.toml.
+    // J9 (tagged @j9) runs THIRD-PARTY code: in CI it runs
     // only in .github/workflows/j9.yml (permissions: {}, no secrets, § 7); every other
     // run of this project passes --grep-invert @j9.
     {

@@ -358,6 +358,12 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
     runToken(ctx, red),
   ].join('\n');
   await linear.addComment(open.id, note);
+  // A package issue filed since the Bug was created corrects its stale "NOT filed" note.
+  // Only real links, and each once (a token per link), never "NOT filed" text.
+  for (const r of related.filter((x) => !x.includes('NOT filed') && !open.description?.includes(x))) {
+    const tok = `uat-related-${createHash('sha256').update(r).digest('hex').slice(0, 12)}`;
+    if (!(await linear.hasComment(open.id, tok))) await linear.addComment(open.id, `Related: ${r}\n\n${tok}`);
+  }
   return { kind: 'commented', red, issue: open };
 }
 
@@ -450,12 +456,31 @@ export function runFailureRed(attempt: number): Red {
  * Post the analysis agent's note on the open Bug of each fingerprint, once per run.
  * The note is derived from untrusted logs, so it is labelled and capped.
  */
-export async function postAnalyses(linear: LinearClient, notes: Array<{ fingerprint: string; text: string }>, runId: number): Promise<Array<{ fingerprint: string; posted: boolean }>> {
+export async function postAnalyses(trackers: LinearClient | LinearClient[], notes: Array<{ fingerprint: string; text: string }>, runId: number): Promise<Array<{ fingerprint: string; posted: boolean }>> {
   const out: Array<{ fingerprint: string; posted: boolean }> = [];
   for (const n of notes) {
-    const issue = await linear.findOpenByToken(fpToken(n.fingerprint));
+    // The Bug lives in Linear, or (harness and owner notifications) in a GitHub repo: try each.
+    let linear: LinearClient | undefined;
+    let issue: LinearIssue | null = null;
+    for (const t of Array.isArray(trackers) ? trackers : [trackers]) {
+      try {
+        issue = await t.findOpenByToken(fpToken(n.fingerprint));
+      } catch {
+        issue = null; // one tracker's outage must not cost the others' notes
+      }
+      if (issue) {
+        linear = t;
+        break;
+      }
+    }
     const token = `uat-analysis-${runId}-${n.fingerprint}`;
-    if (!issue || (await linear.hasComment(issue.id, token))) {
+    let seen = true;
+    try {
+      seen = !linear || !issue || (await linear.hasComment(issue.id, token));
+    } catch {
+      seen = true;
+    }
+    if (!linear || !issue || seen) {
       out.push({ fingerprint: n.fingerprint, posted: false });
       continue;
     }
@@ -486,7 +511,8 @@ export function missingLegReds(jobs: JobRow[], reported: string[], attempt: numb
   const out: Red[] = [];
   for (const j of jobs) {
     if (!['failure', 'timed_out'].includes(j.conclusion ?? '')) continue;
-    const m = /^(\S+) · OTP (\d+)(?: · (\d+)\/\d+)?$/.exec(j.name);
+    // A leg of a reusable workflow (fast-set.yml) is listed as `<caller job> / <leg name>`.
+    const m = /^(?:.+ \/ )?(\S+) · OTP (\d+)(?: · (\d+)\/\d+)?$/.exec(j.name);
     const target = m && TargetNameSchema.safeParse(m[1]);
     if (!m || !target || !target.success) continue; // resolve / result jobs
     if (reported.includes(`report-${m[1]}-otp${m[2]}-${m[3] ?? '1'}-${attempt}`)) continue;

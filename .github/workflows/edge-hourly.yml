@@ -19,7 +19,7 @@
 # Secrets: BEAMTALK_STATUS_TOKEN (optional, commit statuses: write on jamesc/beamtalk),
 # passed to the report job only.
 
-name: edge-hourly
+name: Edge hourly (J9)
 
 on:
   schedule:

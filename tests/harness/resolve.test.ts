@@ -12,6 +12,8 @@ import {
   NotPublishedError,
   ReleaseIntegrityError,
   SupersededError,
+  FAST_GREP,
+  buildFastMatrix,
   buildMatrix,
   inputFromEvent,
   resolve,
@@ -210,5 +212,30 @@ test.describe('matrix', () => {
   test('a required target with no archive is an error, not a silently smaller matrix', async () => {
     const m = await manifestFor('release', ['linux-x86_64', 'macos-arm64', 'macos-x86_64']);
     expect(() => buildMatrix(m, loadTargets())).toThrow(/requires a windows-x86_64/);
+  });
+  test('edge-fast: the @fast tests on linux min-major, on 2 shards', async () => {
+    const legs = buildFastMatrix(await manifestFor('edge', ['linux-x86_64']), { target: 'linux-x86_64', otp: 'min', shards: 2 }, loadTargets());
+    expect(legs.map((l) => [l.target, l.runner, l.otp, l.otp_role, l.grep, `${l.shard}/${l.shards}`])).toEqual([
+      ['linux-x86_64', 'ubuntu-24.04', 28, 'min', FAST_GREP, '1/2'],
+      ['linux-x86_64', 'ubuntu-24.04', 28, 'min', FAST_GREP, '2/2'],
+    ]);
+    expect(new Set(legs.map((l) => l.name)).size).toBe(2);
+  });
+
+  test('macOS fast set: macos-arm64 at max-major on 2 shards, and nothing when edge has no macOS build', async () => {
+    const set = { target: 'macos-arm64', otp: 'max', shards: 2 } as const;
+    const legs = buildFastMatrix(await manifestFor('edge', ['linux-x86_64', 'macos-arm64']), set, loadTargets());
+    expect(legs.map((l) => `${l.runner}@${l.otp} ${l.grep} ${l.shard}/${l.shards}`)).toEqual([
+      `macos-15@29 ${FAST_GREP} 1/2`,
+      `macos-15@29 ${FAST_GREP} 2/2`,
+    ]);
+    expect(buildFastMatrix(await manifestFor('edge', ['linux-x86_64']), set, loadTargets())).toEqual([]);
+  });
+
+  test('a fast set still refuses a release missing a required target, and a bad shard count', async () => {
+    const m = await manifestFor('release', ['linux-x86_64', 'macos-arm64', 'macos-x86_64']);
+    expect(() => buildFastMatrix(m, { target: 'linux-x86_64', otp: 'min', shards: 2 }, loadTargets())).toThrow(/requires a windows-x86_64/);
+    const e = await manifestFor('edge', ['linux-x86_64']);
+    expect(() => buildFastMatrix(e, { target: 'linux-x86_64', otp: 'min', shards: 0 }, loadTargets())).toThrow(/shards/);
   });
 });

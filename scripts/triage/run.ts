@@ -97,7 +97,7 @@ async function main(): Promise<void> {
     const notes = existsSync(dir)
       ? readdirSync(dir).filter((f) => /^[0-9a-f]{16}\.md$/.test(f)).map((f) => ({ fingerprint: basename(f, '.md'), text: readFileSync(join(dir, f), 'utf8') }))
       : [];
-    for (const r of await postAnalyses(linearClient(key), notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
+    for (const r of await postAnalyses([linearClient(key), ...(process.env.GH_TOKEN ? [githubTracker(process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat', process.env.GH_TOKEN)] : [])], notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
     return;
   }
 
@@ -159,6 +159,7 @@ async function main(): Promise<void> {
   const links = outcomes
     .filter((o): o is Extract<Outcome, { kind: 'created' | 'commented' | 'noop' }> => o.kind === 'created' || o.kind === 'commented' || o.kind === 'noop')
     .filter((o) => o.red.status === 'incubating' || o.red.status === 'advisory')
+    .filter((o) => /^BT-\d+$/.test(o.issue.identifier)) // GitHub-filed Bugs are not linked from targets.toml
     .map((o) => ({ id: o.red.test, issue: o.issue.identifier }));
   writeFileSync(join(out, 'links.json'), JSON.stringify(links, null, 2));
   writeFileSync(join(out, 'outcomes.json'), JSON.stringify(outcomes, null, 2));

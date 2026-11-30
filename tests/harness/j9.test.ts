@@ -449,7 +449,8 @@ test('callers give J9 no permissions and no secrets; the report job never execut
   for (const p of GATED_PROJECTS) expect(args).toContain(`--project=${p}`);
   expect(args).toContain('--grep-invert @j9');
   for (const f of readdirSync(join(ROOT, '.github', 'workflows')).filter((n) => n.endsWith('.yml') && n !== 'j9.yml')) {
-    const code = WF(f).replace(/^\s*#.*$/gm, '');
+    // code, not comments; a shell line continuation joins its command into one line
+    const code = WF(f).replace(/^\s*#.*$/gm, '').replace(/\\\n\s*/g, ' ');
     expect(code, f).not.toMatch(/--grep[= ]["']?@j9/);
     for (const line of code.split('\n').filter((l) => /--project[= ]journeys|--project=\S*journeys|playwright test(?!.*--project)/.test(l))) {
       if (/--project/.test(line)) expect(line, `${f}: runs the journeys project without excluding J9`).toMatch(/--grep-invert[= ]["']?@j9/);
@@ -536,7 +537,8 @@ test('triage gets one gate-leg-shaped report per J9 target, with the gate result
   expect(t[0]!.gate.toolchain).toEqual({ channel: 'edge', version: '0.6.0-edge+afff161', tag: 'edge' });
   // what triage.yml downloads (`report-*`) and how its loader names a leg (`report-…-<attempt>`)
   expect(`${t[0]!.dir}-1`).toMatch(/^report-.+-(\d+)$/);
-  expect(WF('triage.yml')).toMatch(/workflows: \[Gate, edge-hourly\]/);
+  expect(WF("triage.yml")).toContain("Edge hourly (J9)]");
+  expect(WF("edge-hourly.yml")).toMatch(/^name: Edge hourly \(J9\)$/m);
   expect(WF('report.yml')).toContain('name: ${{ steps.report.outputs.triage_linux_x86_64 }}-${{ github.run_attempt }}');
 });
 

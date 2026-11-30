@@ -3,7 +3,9 @@
 #
 # Triage (ADR 0154 § 11, BT-5309)
 # ===============================
-# After every Gate run (release, edge and nightly alike) and every edge-hourly run, file each red as a Linear Bug
+# After every Gate run (release, edge and nightly alike), every fast-set run (Edge fast,
+# Edge hourly (macOS fast set): same `report-*` artifacts) and every edge-hourly run (J9:
+# `report-j9-*` artifacts shaped like a gate leg's), file each red as a Linear Bug
 # against team BT, once per fingerprint
 #   (layer, test, step, target, otp, normalised first error line)
 # so a re-run, or the same defect on the next night, comments on the open Bug instead of
@@ -41,7 +43,7 @@ on:
   workflow_run:
     # edge-hourly (BT-5310) runs J9 on edge; its report job uploads `report-j9-*` artifacts
     # shaped like a gate leg's, so its reds are filed the same way.
-    workflows: [Gate, edge-hourly]
+    workflows: [Gate, Edge fast, Edge hourly (macOS fast set), Edge hourly (J9)]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -175,6 +177,7 @@ jobs:
         if: steps.has-claude.outputs.has == 'true' && steps.triage.outputs.created != '0' && inputs.dry_run != true
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx tsx scripts/triage/run.ts --post-analysis triage-out/analysis --run-id "$RUN_ID"
 
       - uses: actions/upload-artifact@v5
@@ -217,20 +220,35 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Keep the links an unmerged earlier PR already carries: this run only adds its own.
-          prev=()
-          if git fetch -q --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "bot/triage-links" 2>/dev/null; then
-            git show FETCH_HEAD:targets.toml > prev.toml && prev=(prev.toml)
-          fi
-          npx tsx scripts/triage/link.ts triage-out/links.json "${prev[@]}"
-          if git diff --quiet -- targets.toml; then echo "nothing to link"; exit 0; fi
           branch=bot/triage-links
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git config user.name "beamtalk-uat triage bot"
           git config user.email "noreply@users.noreply.github.com"
-          git checkout -q -B "$branch"
-          git add targets.toml
-          git commit -m "Link triage Bugs from targets.toml (incubating reds)"
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+          # Two Gate runs can triage at once. Read the bot branch, add our links on top and
+          # push with a lease on what we read; if someone pushed meanwhile, start again from
+          # their version, so no run's links are lost (the ones already on the branch are kept).
+          base=$(git rev-parse HEAD)
+          pushed=false
+          for try in 1 2 3 4 5; do
+            git checkout -q --detach "$base" # every try starts from main, never from a failed try's commit
+            git checkout -q -- targets.toml
+            rm -f prev.toml
+            prev=()
+            lease="--force-with-lease=${branch}:"
+            if git fetch -q --depth=1 "$url" "$branch" 2>/dev/null; then
+              git show FETCH_HEAD:targets.toml > prev.toml && prev=(prev.toml)
+              lease="--force-with-lease=${branch}:$(git rev-parse FETCH_HEAD)"
+            fi
+            npx tsx scripts/triage/link.ts triage-out/links.json "${prev[@]}"
+            if git diff --quiet -- targets.toml; then echo "nothing to link"; exit 0; fi
+            git checkout -q -B "$branch"
+            git add targets.toml
+            git commit -q -m "Link triage Bugs from targets.toml (incubating reds)"
+            if git push "$lease" "$url" "HEAD:refs/heads/${branch}"; then pushed=true; break; fi
+            echo "the bot branch moved; retrying ($try)"
+            sleep $((try * 3))
+          done
+          [ "$pushed" = true ] || { echo "::error::could not push $branch after 5 tries"; exit 1; }
           body="Triage filed Linear Bugs for incubating tests; this links them from targets.toml (\`issues = [...]\`). It adds links only. A red incubating test never fails the gate."
           if gh pr view "$branch" --json state --jq .state 2>/dev/null | grep -q OPEN; then
             gh pr edit "$branch" --body "$body"

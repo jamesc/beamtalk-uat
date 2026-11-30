@@ -113,6 +113,14 @@ jobs:
         env:
           CI: 'true'
         run: npx playwright test --project=smoke --trace off
+      # The fast-set journeys (J4 today) against edge too, so a harness change to the
+      # journey libs meets a real toolchain before merge. Only `@fast`: the slow,
+      # network-heavy journeys run in the gate, not on every PR.
+      - name: Fast-set journeys
+        if: steps.prep.outputs.skipped != 'true'
+        env:
+          CI: 'true'
+        run: npx playwright test --project=journeys --grep @fast --grep-invert @j9 --trace off
       - name: Upload report on failure
         if: failure()
         uses: actions/upload-artifact@v5
