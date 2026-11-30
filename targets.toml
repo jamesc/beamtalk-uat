@@ -119,6 +119,7 @@ id = "cli/build.test.ts::build -v keeps stdout empty, logging to stderr (BT-5371
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5371"]
 
 [[test]]
 id = "cli/build.test.ts::build compiles to BEAM bytecode under _build and reports progress on stderr only"
@@ -252,6 +253,7 @@ id = "cli/lint.test.ts::lint --format json -v keeps stdout machine-readable (BT-
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5371"]
 
 [[test]]
 id = "cli/lint.test.ts::lint --format json emits Zod-valid records on stdout and exits 1 on findings"
@@ -325,6 +327,7 @@ id = "cli/new.test.ts::a scaffolded application passes its own build and tests (
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5370"]
 
 [[test]]
 id = "cli/new.test.ts::a scaffolded library passes its own build and tests"
@@ -386,6 +389,7 @@ id = "cli/type-coverage.test.ts::type-coverage --format json -v keeps stdout mac
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5371"]
 
 [[test]]
 id = "cli/type-coverage.test.ts::type-coverage --format json is one Zod-valid document that agrees with the text report"
@@ -422,6 +426,11 @@ id = "journeys/j2-lifecycle.test.ts::J2: an application starts as a workspace wi
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+# Red on windows-x86_64 (incubating there) until https://linear.app/beamtalk/issue/BT-5376 ships:
+# `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
+# decision (2026-11-30, see BT-5305).
+status_by_target = { windows-x86_64 = "incubating" }
+issues = ["BT-5376"]
 
 [[test]]
 id = "journeys/j6-interim.test.ts::lsp/completion: completion offers self"
@@ -452,18 +461,32 @@ id = "journeys/j6-interim.test.ts::mcp_evaluate: the evaluate tool runs an expre
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+# Red on windows-x86_64 (incubating there) until https://linear.app/beamtalk/issue/BT-5376 ships:
+# `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
+# decision (2026-11-30, see BT-5305).
+status_by_target = { windows-x86_64 = "incubating" }
+issues = ["BT-5376"]
 
 [[test]]
 id = "journeys/j6-interim.test.ts::mcp_project_eval: the workspace loaded the project sources"
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+# Red on windows-x86_64 (incubating there) until https://linear.app/beamtalk/issue/BT-5376 ships:
+# `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
+# decision (2026-11-30, see BT-5305).
+status_by_target = { windows-x86_64 = "incubating" }
+issues = ["BT-5376"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: install.sh installs the candidate, doctor is healthy, --uninstall removes it"
-status = "blocking"
+# Red against `latest` (v0.6.0) until https://linear.app/beamtalk/issue/BT-5375 ships: the tagged
+# release has no install.sh asset (404). Green against edge on Linux. Incubating by owner decision
+# (2026-11-30, see BT-5305).
+status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5375"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: the Windows zip plus PATH is the documented install"
