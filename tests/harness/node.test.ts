@@ -16,9 +16,22 @@ async function stubborn(): Promise<number> {
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   await new Promise<void>((resolve, reject) => {
-    child.stdout!.once('data', () => resolve());
-    child.once('error', reject);
-    child.once('exit', (code) => reject(new Error(`the stub exited (${code}) before it was ready`)));
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('the stub did not say it was ready within 10 s'));
+    }, 10_000);
+    child.stdout!.once('data', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    child.once('error', (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`the stub exited (${code}) before it was ready`));
+    });
   });
   child.unref();
   return child.pid!;

@@ -33,7 +33,7 @@
 import { existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, readFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
-import { annotateFailureClass, expect, listFiles, plain, remainingWorkspaceProcs, runInPty, test, type RunResult, type Uat } from '../../lib/index.ts';
+import { annotateFailureClass, expect, listFiles, parseWorkspaceIds, plain, remainingWorkspaceProcs, runInPty, test, type RunResult, type Uat } from '../../lib/index.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { IS_WIN, bashExe, bashPath, exe, fetchAsset, installerFlags, loadCandidate, verifiedArchive } from '../../lib/install.ts';
 import { FIXTURES } from '../../lib/release.ts';
@@ -140,12 +140,7 @@ function replyTo(output: string, input: string): string {
 /** The project's workspace ids, as `workspace list` gives them; undefined when it cannot say. */
 async function workspaceIds(tool: Installed, project: string): Promise<string[] | undefined> {
   const r = await tool.bt(['workspace', 'list', '--format', 'json', '--project', project], project).catch(() => undefined);
-  if (r?.code !== 0) return undefined;
-  try {
-    return (JSON.parse(r.stdout) as Array<{ workspace_id: string }>).map((w) => w.workspace_id);
-  } catch {
-    return undefined;
-  }
+  return r?.code === 0 ? parseWorkspaceIds(r.stdout) : undefined;
 }
 
 test('J8: upgrade from the previous release: same project builds, tests and releases; --upgrade-from is clean; old state is harmless', { tag: ['@install'] }, async ({ uat }) => {

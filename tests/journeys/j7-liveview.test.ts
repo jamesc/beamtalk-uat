@@ -186,8 +186,9 @@ test('J7: the published IDE archive attaches to a workspace of the same release;
     });
     done = true;
   } finally {
-    await browser?.close();
-    await ide?.stop();
+    // Independent: a crashed or throwing browser must not skip stopping the IDE (and what follows).
+    await browser?.close().catch(() => {});
+    await ide?.stop().catch(() => {});
     const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, ws), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
@@ -234,8 +235,9 @@ test('J7: a class-side method edited and compiled in the published IDE is live o
     }, { timeoutMs: 90_000 });
     done = true;
   } finally {
-    await browser?.close();
-    await ide?.stop();
+    // Independent: a crashed or throwing browser must not skip stopping the IDE (and what follows).
+    await browser?.close().catch(() => {});
+    await ide?.stop().catch(() => {});
     const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, ws), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
@@ -312,8 +314,9 @@ test('J7: the candidate IDE image (Linux, --network host) attaches to the instal
     await editInstanceMethod(uat, page, ws);
     done = true;
   } finally {
-    await browser?.close();
-    await ide?.stop();
+    // Independent: a crashed or throwing browser must not skip stopping the IDE (and what follows).
+    await browser?.close().catch(() => {});
+    await ide?.stop().catch(() => {});
     // What stopping the IDE left; then remove it in any case (the start step may have given up
     // before returning a handle). Asserted last, so the workspace is always stopped first.
     const leftover = await uat.step('the IDE container is gone', async () => {
