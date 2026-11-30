@@ -403,6 +403,9 @@ jobs:
             inconclusive)
               state="failure"
               description="UAT acceptance gate inconclusive (infra)" ;;
+            superseded|skipped)
+              echo "::notice title=uat-gate not posted::the run was $GATE_RESULT; a release candidate that was never judged gets no status"
+              exit 0 ;;
             *)
               state="failure"
               description="UAT acceptance gate did not pass (result: ${GATE_RESULT:-none})" ;;

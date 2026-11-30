@@ -79,9 +79,11 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
 - **Recorded exception (owner, 2026-11-30, see BT-5305):** the BT-5305 Phase 2 blocking set
   (Layer 1 contracts, J1, J2, the interim LSP/MCP tests) and the BT-5311 J4 tests landed
   `blocking`, not `incubating` (Linear BT-5305, comment `31e7e5fa`). A test red because of a filed toolchain Bug is `incubating`
-  with the issue linked (`issues = ["BT-n"]`). This recorded exception is not the promotion
-  blocking set: `blocking_set = "phase2"` (BT-5314, below) is narrower and does not include
-  the interim LSP/MCP tests, which landed `blocking` but do not gate a promotion.
+  with the issue linked (`issues = ["BT-n"]`). The recorded exception set is broader than
+  `blocking_set = "phase2"` (BT-5314, below): the interim LSP/MCP tests are `blocking` and gate
+  the result like any blocking test, but `phase2` is only the marker for the issue-listed members
+  that `tests/harness/blocking-set.test.ts` requires to stay blocking (or carry a linked Bug),
+  and it does not list them.
 - A test that runs but is **not listed** in `targets.toml` fails its leg: add it
   (as `incubating`) in the same PR.
 - `advisory` is only for a test the ADR says must **never** block (J9's new-warning

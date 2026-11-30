@@ -19,9 +19,9 @@ function output(k: string, v: string): void {
 
 const repo = process.env.GITHUB_REPOSITORY ?? '';
 const runId = process.env.RUN_ID ?? '';
-const attempt = Number(process.env.ATTEMPT);
+const attempt = Number(process.env.ATTEMPT || NaN);
 try {
-  if (!repo || !runId || !Number.isInteger(attempt)) throw new Error('GITHUB_REPOSITORY, RUN_ID and ATTEMPT are required');
+  if (!repo || !runId || !(Number.isInteger(attempt) && attempt >= 1)) throw new Error('GITHUB_REPOSITORY, RUN_ID and ATTEMPT are required');
   const found = await findHandshakeAttempt(async (page) => {
     const out = execFileSync('gh', ['api', `repos/${repo}/actions/runs/${runId}/artifacts?per_page=${ARTIFACT_PAGE_SIZE}&page=${page}`], {
       encoding: 'utf8',
@@ -32,6 +32,6 @@ try {
   output('found', found === undefined ? 'false' : 'true');
   if (found !== undefined) output('attempt', String(found));
 } catch (e) {
-  console.log(`::error title=handshake::could not list the gate run's artifacts: ${(e as Error).message.split('\n')[0]}`);
+  console.log(`::error title=handshake::could not list the gate run's artifacts: ${[(e as Error).message.split('\n')[0], String((e as { stderr?: unknown }).stderr ?? '').trim().split('\n')[0]].filter(Boolean).join(': ')}`);
   process.exit(1);
 }
