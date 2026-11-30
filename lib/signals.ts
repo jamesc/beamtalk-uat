@@ -60,6 +60,8 @@ export async function interruptWhen(
   // read old (a child spawned in the last read's window can be missed, never a long-lived one).
   let descendants: ProcInfo[] = [];
   let watching = true;
+  let first!: () => void;
+  const firstSnapshot = new Promise<void>((r) => (first = r));
   const snapshots = (async () => {
     while (watching && !proc.exited) {
       try {
@@ -68,10 +70,15 @@ export async function interruptWhen(
       } catch {
         // the process table could not be read this time: keep the last snapshot
       }
+      first();
       await sleep(50);
     }
+    first();
   })();
   try {
+    // The condition is polled only once the first snapshot is in: a process killed before it
+    // would leave nothing to check its children against (on Windows the read takes seconds).
+    await firstSnapshot;
     for (;;) {
       if (proc.exited) return { interrupted: false, exitCode: proc.exitCode };
       if (when({ ms: Date.now() - started, output: proc.stdout + proc.stderr })) {
