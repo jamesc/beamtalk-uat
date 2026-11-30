@@ -98,6 +98,7 @@ async function mcpEvaluate(uat: Uat, source: string, code: string): Promise<stri
     env: uat.env.childEnv(),
     transcript: uat.transcript,
   });
+  let answered = false;
   try {
     const init = await mcp.request(
       'initialize',
@@ -108,13 +109,15 @@ async function mcpEvaluate(uat: Uat, source: string, code: string): Promise<stri
     mcp.notify('notifications/initialized', {});
     const res = await mcp.request('tools/call', { name: 'evaluate', arguments: { code } }, 120_000);
     expect(res.json.error, res.raw).toBeUndefined();
+    answered = true;
     return res.raw;
   } finally {
     await mcp.stop();
     // `--start` spawns a workspace that outlives the server: stop it, as a user would.
     await uat.bt(['workspace', 'stop'], { cwd: root, timeoutMs: 60_000 });
     const left = await remainingWorkspaceProcs(uat);
-    expect(left, 'workspace stop must leave nothing running').toEqual({ procs: [], names: [] });
+    // Only assert cleanup when the call itself succeeded, so a real failure is not masked.
+    if (answered) expect(left, 'workspace stop must leave nothing running').toEqual({ procs: [], names: [] });
   }
 }
 

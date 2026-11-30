@@ -50,13 +50,15 @@ export async function loadCandidate(target: TargetName): Promise<Candidate> {
   const manifest = Manifest.parse(JSON.parse(await readFile(file, 'utf8')));
   const name = manifest.toolchains[target];
   if (!name) throw new Error(`manifest has no toolchain archive for ${target}`);
+  const asset = manifest.assets[name];
+  if (!asset) throw new Error(`manifest lists ${name} as the ${target} toolchain but has no sha256 for it`);
   const archive = join(dir, 'assets', name);
   const local = join(dir, 'assets', 'install.sh');
   return {
     manifest,
     tag: manifest.tag,
     archive,
-    archiveSha256: manifest.assets[name]!.sha256,
+    archiveSha256: asset.sha256,
     installerUrl: `${RELEASES}/download/${manifest.tag}/install.sh`,
     installerLocal: existsSync(local) ? local : undefined,
   };

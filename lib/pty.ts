@@ -78,6 +78,11 @@ export interface PtyResult {
   output: string;
 }
 
+/** Whether every step's `waitFor` text actually appeared in the output. */
+export function waitsMet(steps: PtyStep[], output: string): boolean {
+  return steps.every((s) => !s.waitFor || output.includes(s.waitFor));
+}
+
 export async function runInPty(
   dir: string,
   cmd: string,
@@ -89,7 +94,9 @@ export async function runInPty(
     // No pty: pipe the keystrokes. Ctrl+D (\\x04) becomes end of input.
     const input = steps.map((s) => (s.send ?? '').replace(/\x04/g, '')).join('') ;
     const r: RunResult = await run(cmd, args, { cwd: opts.cwd, env: opts.env, input, timeoutMs: ((opts.exitTimeoutSeconds ?? 30) + 60) * 1000, transcript: opts.transcript });
-    return { code: r.timedOut ? null : r.code, allWaitsMet: true, output: r.stdout + r.stderr };
+    const output = r.stdout + r.stderr;
+    // Piped stdin cannot wait for a prompt, but the prompt must still have appeared.
+    return { code: r.timedOut ? null : r.code, allWaitsMet: waitsMet(steps, output), output };
   }
   const helper = join(dir, 'pty-helper.py');
   await writeFile(helper, HELPER);

@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Decoder, frame, StdioRpc } from '../../lib/rpc.ts';
-import { runInPty } from '../../lib/pty.ts';
+import { runInPty, waitsMet } from '../../lib/pty.ts';
 import { LintDiagnostic, parseLintOutput, TypeCoverageReport } from '../../schemas/index.ts';
 
 test('content-length framing round-trips and counts bytes, not characters', () => {
@@ -136,4 +136,11 @@ test('type-coverage --format json: the real shape validates and inconsistent num
   expect(TypeCoverageReport.safeParse({ ...rep, typed_expressions: 6 }).success).toBe(false);
   expect(TypeCoverageReport.safeParse({ ...rep, classes: [{ ...cls, typed: 6 }] }).success).toBe(false);
   expect(TypeCoverageReport.safeParse({ ...rep, classes: [{ ...cls, name: undefined }] }).success).toBe(false);
+});
+
+test('waitsMet is false when an expected prompt never appeared (the Windows piped fallback)', () => {
+  const steps = [{ waitFor: '> ', send: '1 + 1\r' }, { send: '\x04' }];
+  expect(waitsMet(steps, 'banner\n> ')).toBe(true);
+  expect(waitsMet(steps, 'banner only, REPL never prompted')).toBe(false);
+  expect(waitsMet([{ send: 'x' }], '')).toBe(true);
 });
