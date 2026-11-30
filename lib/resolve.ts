@@ -17,7 +17,6 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   ArtifactPayload,
-  LegacyReleasePayload,
   Manifest,
   OtpWindow,
   TargetName,
@@ -25,7 +24,7 @@ import {
 } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
 import { parseSelector, type Selector } from './selector.ts';
-import { archiveExt, Cadence as CadenceSchema, loadTargets, type Cadence, type TargetsFile } from './targets.ts';
+import { archiveExt, Cadence as CadenceSchema, ISOLATED_SUITES, loadTargets, type Cadence, type IsolatedSuite, type TargetsFile } from './targets.ts';
 
 /** A release asset as the release API reports it. */
 export interface ReleaseAsset {
@@ -115,7 +114,6 @@ export class ReleaseIntegrityError extends Error {
 
 export type ResolveInput =
   | { kind: 'payload'; payload: ArtifactPayload }
-  | { kind: 'legacy'; payload: LegacyReleasePayload }
   | { kind: 'selector'; selector: Selector };
 
 const TOOLCHAIN_RE = /^beamtalk-(?!ide-)([^/]+)-(linux-x86_64|macos-arm64|macos-x86_64|windows-x86_64)\.(tar\.gz|zip)$/;
@@ -144,9 +142,6 @@ export function inputFromEvent(ev: {
   if (ev.eventName === 'repository_dispatch') {
     if (ev.eventAction === 'beamtalk-artifact') {
       return { kind: 'payload', payload: ArtifactPayload.parse(ev.payload) };
-    }
-    if (ev.eventAction === 'beamtalk-release') {
-      return { kind: 'legacy', payload: LegacyReleasePayload.parse(ev.payload) };
     }
     throw new Error(`unsupported repository_dispatch type: ${ev.eventAction ?? '(none)'}`);
   }
@@ -209,25 +204,13 @@ async function plan(input: ResolveInput, src: ReleaseSource, scratch: string): P
     };
   }
 
-  let tag: string;
-  let channel: Channel;
-  let version: string;
-  let source: Plan['source'];
-  if (input.kind === 'legacy') {
-    tag = input.payload.tag;
-    channel = 'release';
-    version = input.payload.version;
-    source = 'legacy';
-  } else {
-    const sel = input.selector;
-    if (sel.kind === 'local') throw new Error('a local: selector has nothing to resolve');
-    tag = sel.kind === 'latest' ? await src.latestTag() : sel.tag;
-    channel = sel.kind === 'edge' ? 'edge' : sel.kind === 'nightly' ? 'nightly' : 'release';
-    version = tag.replace(/^v/, '');
-    source = 'selector';
-  }
+  const sel = input.selector;
+  if (sel.kind === 'local') throw new Error('a local: selector has nothing to resolve');
+  const tag = sel.kind === 'latest' ? await src.latestTag() : sel.tag;
+  const channel: Channel = sel.kind === 'edge' ? 'edge' : sel.kind === 'nightly' ? 'nightly' : 'release';
+  const version = tag.replace(/^v/, '');
 
-  // No payload `assets` map: take the toolchain archives from the release listing
+  // A selector has no payload `assets` map: take the toolchain archives from the release listing
   // and verify them against GitHub's digest, else the published `.sha256` sidecar.
   const listed = await src.listAssets(tag);
   const expected = new Map<string, string | null>();
@@ -244,7 +227,7 @@ async function plan(input: ResolveInput, src: ReleaseSource, scratch: string): P
     throw new Error(`release ${tag} has no toolchain archives; its assets are: ${listed.map((a) => a.name).join(', ') || '(none)'}`);
   }
 
-  return { source, channel, version, tag, otp: await otpFor(src, channel === 'release' ? tag : 'main'), expected };
+  return { source: 'selector', channel, version, tag, otp: await otpFor(src, channel === 'release' ? tag : 'main'), expected };
 }
 
 /**
@@ -354,6 +337,8 @@ export interface MatrixLeg {
   shard: number;
   shards: number;
   name: string;
+  /** Isolated legs only (j9.yml): which third-party suite the job runs. */
+  suite?: IsolatedSuite;
 }
 
 /**
@@ -448,29 +433,33 @@ export function j9Cadence(ev: { eventName: string; channel: Channel; explicit?: 
 }
 
 /**
- * The J9 legs for `manifest` at `cadence`, per targets.toml's `[[j9.leg]]`. They run in
- * the isolated j9.yml jobs, never in a gate leg. A target with no archive is skipped,
- * as in {@link buildMatrix}.
+ * The isolated legs for `manifest` at `cadence`: targets.toml's `[[j9.leg]]` (J9, sharded)
+ * and `[[j3.leg]]` (J3, BT-5317). Both suites run third-party code, so they run in the
+ * isolated j9.yml jobs, never in a gate leg; each leg greps its suite's tag. A target with
+ * no archive is skipped, as in {@link buildMatrix}.
  */
 export function buildJ9Matrix(manifest: Manifest, cadence: Cadence | undefined, targets: TargetsFile = loadTargets()): MatrixLeg[] {
   if (!cadence) return [];
   const legs: MatrixLeg[] = [];
-  for (const leg of targets.j9.leg) {
-    if (!leg.cadences.includes(cadence) || !manifest.toolchains[leg.target]) continue;
-    const def = targets.targets[leg.target];
-    if (!def) throw new Error(`targets.toml: j9 leg for undeclared target ${leg.target}`);
-    const otp = leg.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
-    for (let shard = 1; shard <= leg.shards; shard++) {
-      legs.push({
-        target: leg.target,
-        runner: def.runner,
-        otp,
-        otp_role: leg.otp,
-        grep: '@j9',
-        shard,
-        shards: leg.shards,
-        name: `J9 · ${leg.target} · OTP ${otp}` + (leg.shards > 1 ? ` · ${shard}/${leg.shards}` : ''),
-      });
+  for (const suite of ['j9', 'j3'] as const) {
+    for (const leg of targets[suite].leg) {
+      if (!leg.cadences.includes(cadence) || !manifest.toolchains[leg.target]) continue;
+      const def = targets.targets[leg.target];
+      if (!def) throw new Error(`targets.toml: ${suite} leg for undeclared target ${leg.target}`);
+      const otp = leg.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
+      for (let shard = 1; shard <= leg.shards; shard++) {
+        legs.push({
+          target: leg.target,
+          runner: def.runner,
+          otp,
+          otp_role: leg.otp,
+          grep: ISOLATED_SUITES[suite].grep,
+          shard,
+          shards: leg.shards,
+          name: `${suite.toUpperCase()} · ${leg.target} · OTP ${otp}` + (leg.shards > 1 ? ` · ${shard}/${leg.shards}` : ''),
+          suite,
+        });
+      }
     }
   }
   return legs;

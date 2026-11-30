@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// HelloWeb — the smallest web service: every request answers 200 with
+/// `hello from beamtalk`.
+Object subclass: HelloWeb
+
+  /// Start a Buccaneer server on `$PORT` (4000 when unset) and answer it.
+  class serve =>
+    (Buccaneer
+      start: #{#port => self port}
+      handler: [:ex |
+        ex
+          sendResp: 200
+          headers: #()
+          body: "hello from beamtalk"
+      ]) unwrap
+
+  /// The port to listen on: `$PORT`, else 4000.
+  class port -> Integer =>
+    Erlang erlang list_to_integer: ((Erlang os) getenv: "PORT" with: "4000")

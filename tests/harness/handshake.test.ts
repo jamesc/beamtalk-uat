@@ -174,9 +174,9 @@ test('handshake.yml: after the Gate run completes, main only, one token by name,
   expect(h).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
   // A cancelled run (superseded, a newer nightly) sends nothing.
   expect(h).toContain(`contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)`);
-  // The newest input at or before the completed attempt (a re-run may not re-run `result`).
-  expect(h).toContain('select(. <= ${ATTEMPT})] | max // empty');
-  expect(h).toContain('--name "handshake-input-${name}"');
+  // The newest input at or before the completed attempt (a re-run may not re-run `result`):
+  // lib/handshake.ts findHandshakeAttempt, over every page (tested above).
+  expect(h).toContain('--name "handshake-input-${FOUND_ATTEMPT}"');
   expect(h).toContain('RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}');
   expect(h).toMatch(/^permissions: \{\}$/m);
   // Owner decision: one token, BEAMTALK_STATUS_TOKEN, for the status and the dispatch.
@@ -205,4 +205,50 @@ test('a re-run of failed jobs installs from the run artifact resolve made (its a
     const y = readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
     expect(y, `${f}: j9.yml gets resolve's artifact`).toMatch(/uses: \.\/\.github\/workflows\/j9\.yml\n\s+with:\n(?:\s+.*\n)*?\s+artifact: \$\{\{ needs\.resolve\.outputs\.artifact \}\}/);
   }
+});
+
+// ── BT-5385: the handshake-input lookup must not miss its input past page 1 ──
+
+test('findHandshakeAttempt pages past the first 100 artifacts, and fails loudly on a runaway listing', async () => {
+  const { findHandshakeAttempt } = await import('../../lib/handshake.ts');
+  const filler = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ name: `report-${from + i}`, expired: false }));
+  const pages: Array<Array<{ name: string; expired: boolean }>> = [
+    filler(100, 0),
+    filler(100, 100),
+    [...filler(10, 200), { name: 'handshake-input-1', expired: false }, { name: 'handshake-input-2', expired: false }, { name: 'handshake-input-3', expired: false }],
+  ];
+  const seen: number[] = [];
+  const fetchPage = async (page: number) => {
+    seen.push(page);
+    return pages[page - 1] ?? [];
+  };
+  // Attempt 2 completed: the newest input at or before it, found on page 3.
+  expect(await findHandshakeAttempt(fetchPage, 2)).toBe(2);
+  expect(seen).toEqual([1, 2, 3]);
+  // An expired artifact and a later attempt's input are ignored; no input at all is `undefined`.
+  expect(await findHandshakeAttempt(async (p) => (p === 1 ? [{ name: 'handshake-input-1', expired: true }, { name: 'handshake-input-5', expired: false }] : []), 2)).toBeUndefined();
+  // A listing that never ends is an error, not "nothing to send".
+  await expect(findHandshakeAttempt(async () => filler(100, 0), 1)).rejects.toThrow(/more than/);
+});
+
+test('handshake.yml looks its input up through the paginating script, not one page of 100', () => {
+  const h = readFileSync(join(ROOT, '.github', 'workflows', 'handshake.yml'), 'utf8');
+  expect(h).toContain('npx tsx scripts/handshake-lookup.ts');
+  expect(h).not.toContain('artifacts?per_page=100"');
+});
+
+test('the legacy report job reads the verdict output and maps every value explicitly', () => {
+  const r = job('report');
+  expect(r).toContain('GATE_RESULT: ${{ needs.result.outputs.result }}');
+  expect(r).not.toContain('needs.result.result');
+  for (const v of ['success)', 'failure)', 'inconclusive)', 'superseded|skipped)']) expect(r).toContain(v);
+});
+
+test('ci.yml gate-edge runs the whole suite, so it says so (BEAMTALK_UAT_COMPLETE)', () => {
+  const ci = readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  const g = ci.slice(ci.indexOf('\n  gate-edge:'));
+  expect(g).toContain("BEAMTALK_UAT_COMPLETE: 'true'");
+  // ...and scopes "did not run" to the projects it runs, as gate.yml does.
+  expect(g).toContain('BEAMTALK_UAT_TEST_DIRS: smoke,cli,journeys');
+  expect(g).not.toMatch(/--shard|--grep(?!-invert @thirdparty)/);
 });

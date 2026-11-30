@@ -66,6 +66,22 @@ export type TestEntry = z.infer<typeof TestEntry>;
 export const Cadence = z.enum(['edge-hourly', 'nightly', 'release', 'weekly']);
 export type Cadence = z.infer<typeof Cadence>;
 
+/** Legs of a suite that runs THIRD-PARTY code: they run in j9.yml's isolated jobs, never in a gate leg. */
+const IsolatedLegs = z
+  .object({
+    leg: z
+      .array(
+        z.object({
+          target: TargetName,
+          otp: z.enum(['min', 'max']),
+          cadences: z.array(Cadence).min(1),
+          shards: z.number().int().min(1).default(1),
+        }),
+      )
+      .default([]),
+  })
+  .default({ leg: [] });
+
 const TargetsFile = z.object({
   targets: z.partialRecord(
     TargetName,
@@ -83,20 +99,10 @@ const TargetsFile = z.object({
   test: z.array(TestEntry).default([]),
   // J9 (downstream canaries) legs: they run in isolated jobs (j9.yml), so they are not
   // [[leg]]s of the gate job. `cadences` says which runs include the leg (ADR § 10, § 12).
-  j9: z
-    .object({
-      leg: z
-        .array(
-          z.object({
-            target: TargetName,
-            otp: z.enum(['min', 'max']),
-            cadences: z.array(Cadence).min(1),
-            shards: z.number().int().min(1).default(1),
-          }),
-        )
-        .default([]),
-    })
-    .default({ leg: [] }),
+  j9: IsolatedLegs,
+  // J3 (registry packages, BT-5317) legs: J3 builds and runs registry packages, so it runs
+  // in the same isolated jobs as J9 (ADR § 7), one job per leg.
+  j3: IsolatedLegs,
 }).superRefine((f, ctx) => {
   const seen = new Set<string>();
   for (const t of f.test) {
@@ -126,10 +132,28 @@ export type TargetsFile = z.infer<typeof TargetsFile>;
 /**
  * The Playwright projects whose tests are gated by targets.toml (everything but
  * `harness`). gate.yml, the fast-set workflow and `npm run uat` run exactly these;
- * the harness self-tests check that they agree. They run them with --grep-invert @j9:
- * J9 (third-party code) runs only in j9.yml (ADR 0154 § 7).
+ * the harness self-tests check that they agree. They run them with
+ * `--grep-invert @thirdparty`: J9 and J3 (third-party code) run only in j9.yml (ADR 0154 § 7).
  */
 export const GATED_PROJECTS = ['smoke', 'cli', 'journeys'] as const;
+
+/**
+ * The tag on every test that builds or runs THIRD-PARTY code (registry packages). Every
+ * workflow but j9.yml (`permissions: {}`, no secrets) runs the gated projects with
+ * `--grep-invert @thirdparty` (ADR 0154 § 7).
+ */
+export const THIRDPARTY_TAG = '@thirdparty';
+
+/**
+ * The suites that run third-party code, each in its own isolated j9.yml jobs: the test
+ * file (under tests/), and the tag a job greps for. Every test in these files carries
+ * {@link THIRDPARTY_TAG}; tests/harness/j9.test.ts checks both ways.
+ */
+export const ISOLATED_SUITES = {
+  j9: { file: 'journeys/j9-canaries.test.ts', grep: '@j9' },
+  j3: { file: 'journeys/j3-packages.test.ts', grep: '@j3' },
+} as const;
+export type IsolatedSuite = keyof typeof ISOLATED_SUITES;
 
 /**
  * J1 unflagged after a promotion (BT-5314). post-promotion.yml runs it, never a gate leg:

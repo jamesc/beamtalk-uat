@@ -18,7 +18,7 @@ export type TargetName = z.infer<typeof TargetName>;
 
 export const Manifest = z.object({
   schemaVersion: z.literal(1),
-  source: z.enum(['payload', 'legacy', 'selector']),
+  source: z.enum(['payload', 'selector']),
   channel: Channel,
   version: z.string().min(1),
   tag: z.string().min(1),

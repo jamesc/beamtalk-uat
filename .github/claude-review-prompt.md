@@ -124,14 +124,18 @@ THE GATE — the rules (CLAUDE.md, ADR § 2) you enforce
 5. Independence: uat never imports, vendors or builds Beamtalk source, and tests the
    published artifact installed the way a user installs it, with only what a user has.
 
-J9 ISOLATION (ADR § 7) — `tests/journeys/j9-canaries.test.ts` builds and tests every registry
-package: third-party code.
-- It runs ONLY in `.github/workflows/j9.yml`: jobs with `permissions: {}`, no secrets, no
-  cache, uploading only JUnit and report data.
+J9/J3 ISOLATION (ADR § 7) — `tests/journeys/j9-canaries.test.ts` builds and tests every registry
+package, and `tests/journeys/j3-packages.test.ts` builds and runs an app on one (BT-5317):
+third-party code. Every such test carries `@thirdparty` (plus `@j9` / `@j3`), and its file
+is in `ISOLATED_SUITES` (`lib/targets.ts`).
+- They run ONLY in `.github/workflows/j9.yml`: jobs with `permissions: {}`, no secrets, no
+  cache, uploading only JUnit and report data. Each leg greps its suite's tag (`@j9` or
+  `@j3`), taken from the resolve job's matrix through the environment, never inline.
 - Every other run of the `journeys` project (`npm run uat`, `uat:local`, `gate.yml`,
-  `ci.yml`, the edge workflows, `fast-set.yml`) must carry `--grep-invert @j9`. Flag any
-  workflow, script or npm script that could run a `@j9` test with a token permission, a
-  secret, or a cache.
+  `ci.yml`, the edge workflows, `fast-set.yml`) must carry `--grep-invert @thirdparty`. Flag
+  any workflow, script or npm script that could run a `@thirdparty` test with a token
+  permission, a secret, or a cache, and any test that runs `deps add`/`deps update` or the
+  registry helpers without `@thirdparty`.
 - `j9.yml` must never be called with `secrets:`, and must gain no `permissions`, no
   `actions/cache`, no `secrets.*` and no upload beyond JUnit/report data.
 - The verdict is computed by `report.yml` (`scripts/j9-report.ts`) in a separate job that
