@@ -86,11 +86,13 @@ export function evaluateLeg(
   report: PlaywrightReport,
   targets: TargetsFile,
   leg: LegIdentity,
-  opts: { complete?: boolean; dirs?: string[] } = {},
+  opts: { complete?: boolean; dirs?: string[]; exclude?: string[] } = {},
 ): GateResult {
-  // `dirs`: the test directories (under tests/) this leg ran. A test elsewhere (J9 runs in
-  // its own isolated jobs) is never "absent" from this leg. Unset: every listed test.
-  const inScope = (id: string) => !opts.dirs || opts.dirs.some((d) => id.startsWith(`${d}/`));
+  // `dirs`: the test directories (under tests/) this leg ran; unset: every listed test.
+  // `exclude`: id prefixes this leg never runs (J9 runs only in its own isolated jobs).
+  // A test outside the scope is never "absent" from this leg.
+  const inScope = (id: string) =>
+    (!opts.dirs || opts.dirs.some((d) => id.startsWith(`${d}/`))) && !(opts.exclude ?? []).some((x) => id.startsWith(x));
   const listed = new Map(targets.test.map((t) => [t.id, t]));
   const res: GateResult = {
     ...leg,

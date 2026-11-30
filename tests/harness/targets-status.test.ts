@@ -233,3 +233,18 @@ otp = ["min"]
   // Without `dirs` every listed test is in scope (the previous behaviour).
   expect(evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), targets, leg, { complete: true }).blocking_not_run).toEqual(['journeys/j9.test.ts::J9 › consumer']);
 });
+
+test('a gate leg that also runs journeys never counts a blocking J9 test as "did not run"', () => {
+  const targets = parseTargets(T(`${ENTRIES}
+[[test]]
+id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › consumer: build and test"
+status = "blocking"
+targets = ["linux-x86_64"]
+otp = ["min"]
+`));
+  const leg = { target: 'linux-x86_64', otp: 'min' } as const;
+  const opts = { complete: true, dirs: ['smoke', 'journeys'], exclude: ['journeys/j9-canaries.test.ts::'] };
+  expect(evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), targets, leg, opts).verdict).toBe('pass');
+  const script = readFileSync(join(ROOT, 'scripts', 'governance', 'gate-result.ts'), 'utf8');
+  expect(script).toContain('exclude: [`${J9_FILE}::`]');
+});

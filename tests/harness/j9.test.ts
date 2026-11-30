@@ -8,7 +8,7 @@
 
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -443,11 +443,15 @@ test('callers give J9 no permissions and no secrets; the report job never execut
   const runs = [...report.matchAll(/\n\s+run: (.*)/g)].map((m) => m[1]!);
   for (const r of runs) expect(r).not.toMatch(/j9-artifacts\/|playwright|npm (run|test)|bash j9|node j9|sh j9/);
   expect(report).toContain('npx tsx scripts/j9-report.ts');
-  // J9 never runs inside a job that has a token or a secret
+  // J9 never runs inside a job that has a token or a secret: any other workflow that runs
+  // the journeys project must exclude it (`--grep-invert @j9`), and none may select it.
   expect(WF('gate.yml')).toMatch(/args=\(--project=smoke /);
-  expect(WF('ci.yml')).not.toMatch(/--project=journeys|@j9/);
-  for (const f of ['gate.yml', 'edge-hourly.yml', 'report.yml', 'ci.yml', 'governance.yml', 'graduate.yml', 'claude-review.yml']) {
-    expect(WF(f), f).not.toMatch(/--project=journeys|--grep @j9/);
+  for (const f of readdirSync(join(ROOT, '.github', 'workflows')).filter((n) => n.endsWith('.yml') && n !== 'j9.yml')) {
+    const code = WF(f).replace(/^\s*#.*$/gm, '');
+    expect(code, f).not.toMatch(/--grep[= ]["']?@j9/);
+    for (const line of code.split('\n').filter((l) => /--project[= ]journeys|--project=\S*journeys|playwright test(?!.*--project)/.test(l))) {
+      if (/--project/.test(line)) expect(line, `${f}: runs the journeys project without excluding J9`).toMatch(/--grep-invert[= ]["']?@j9/);
+    }
   }
 });
 
