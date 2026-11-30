@@ -15,7 +15,7 @@ test('--help lists the command surface on stdout and exits 0', { tag: '@max-otp'
       const r = await uat.bt([flag]);
       expect(r.code, r.stderr).toBe(0);
       expect(r.stdout).toContain('Beamtalk compiler command-line interface');
-      expect(r.stdout).toContain('Usage: beamtalk');
+      expect(r.stdout).toMatch(/Usage: beamtalk(\.exe)?/);
       for (const c of COMMANDS) expect(r.stdout, `${c} missing from --help`).toMatch(new RegExp(`^\\s+${c}\\s`, 'm'));
       expect(r.stderr).toBe('');
     });
@@ -36,7 +36,8 @@ test('every covered command answers --help with its usage on stdout', { tag: '@m
     await uat.step(`beamtalk ${c} --help`, async () => {
       const r = await uat.bt([c, '--help']);
       expect(r.code, r.stderr).toBe(0);
-      expect(r.stdout).toContain(`Usage: beamtalk ${c}`);
+      // The usage line names the program as invoked: `beamtalk.exe` on Windows.
+      expect(r.stdout).toMatch(new RegExp(`Usage: beamtalk(\\.exe)? ${c}`));
       expect(r.stdout).toContain('-v, --verbose');
       expect(r.stderr).toBe('');
     });

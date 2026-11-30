@@ -13,7 +13,7 @@ test('type-coverage prints the report on stdout, nothing on stderr, and exits 0'
     const r = await uat.bt(['type-coverage'], { cwd: dir });
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).toContain('Type Coverage Report');
-    expect(r.stdout).toMatch(/src\/p\.bt\s+P\s+\d+(\.\d+)?%/);
+    expect(r.stdout).toMatch(/src[\\/]p\.bt\s+P\s+\d+(\.\d+)?%/);
     expect(r.stdout).toMatch(/^Total\s+\d+(\.\d+)?%/m);
     expect(r.stderr).toBe('');
   });
