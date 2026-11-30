@@ -25,7 +25,6 @@ import { exitWithin, interrupt, interruptWhen, runningWorkspaces, survivors, wor
 import { epmdPortEnv, waitForClient, waitForExit } from '../../lib/node.ts';
 import { Release, setPackageVersion, stageFixture } from '../../lib/release.ts';
 
-
 /** The interrupt must have landed: a process that finished first tested nothing (a harness red). */
 function landed(outcome: InterruptOutcome, what: string): asserts outcome is Extract<InterruptOutcome, { interrupted: true }> {
   if (!outcome.interrupted) {
@@ -170,12 +169,7 @@ test('SIGTERM during an MCP flush: the source file is the old one or the new one
       return dir;
     });
     const file = join(project, 'src', 'big.bt');
-    const mcp = await uat.step(`trial ${k + 1}: beamtalk-mcp --start`, () =>
-      McpSession.start(uat, project).catch(async (e: unknown) => {
-        // A failed start may still have booted the workspace node: stop it (as locks.test does).
-        await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 });
-        throw e;
-      }), { timeoutMs: 150_000 });
+    const mcp = await uat.step(`trial ${k + 1}: beamtalk-mcp --start`, () => McpSession.start(uat, project), { timeoutMs: 150_000 });
     try {
       await uat.step(`trial ${k + 1}: save_method ${SAVED} methods on Big (pending, not flushed)`, async () => {
         for (let i = 0; i < SAVED; i++) {
