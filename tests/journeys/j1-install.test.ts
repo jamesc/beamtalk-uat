@@ -116,7 +116,7 @@ test('J1: install.sh installs the candidate, doctor is healthy, --uninstall remo
     expect(existsSync(bin), 'beamtalk must be gone').toBe(false);
     const left = (await listFiles(prefix).catch(() => [] as string[])).filter((f) => /beamtalk/.test(f));
     expect(left, 'files of the install left behind').toEqual([]);
-  });
+  }, { timeoutMs: 140_000 });
 });
 
 test('J1: the Windows zip plus PATH is the documented install', { tag: ['@max-otp', '@install', '@fast'] }, async ({ uat }) => {

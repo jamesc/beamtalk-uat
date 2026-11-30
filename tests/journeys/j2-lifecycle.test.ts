@@ -54,7 +54,7 @@ test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async
   await uat.step('test passes on the scaffold', async () => {
     const r = await uat.bt(['test'], { cwd: dir, ...SLOW });
     expect(r.code, r.stdout + r.stderr).toBe(0);
-    expect(r.stdout).toMatch(/0 failed/);
+    expect(r.stdout).toMatch(/\b0 failed\b/);
   }, BUILD);
 
   await uat.step('edit: add a class with a lint finding (a stray `.`), and its BUnit test', async () => {
@@ -86,7 +86,7 @@ test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async
     const r = await uat.bt(['test'], { cwd: dir, ...SLOW });
     expect(r.code, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toMatch(/SmokeTest: 2 tests, 2 passed/);
-    expect(r.stdout).toMatch(/0 failed/);
+    expect(r.stdout).toMatch(/\b0 failed\b/);
   }, BUILD);
 
   await uat.step('run Smoke shout prints on stdout and exits 0', async () => {
@@ -127,7 +127,8 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
     await uat.step('the workspace is listed as running', async () => {
       const r = await uat.bt(['workspace', 'list'], { cwd: dir });
       expect(r.code, r.stderr).toBe(0);
-      expect(r.stdout).toMatch(/running/);
+      // The summary line counts them, so a dead workspace would still print the word `running`.
+      expect(r.stdout).toContain('(1 running, 0 stopped)');
       // `workspace list` elides the front of a long path with an ellipsis, so match the tail.
       expect(r.stdout).toMatch(/work[\\/]svc\s/);
     });
@@ -147,7 +148,7 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
     await uat.step('workspace stop', async () => {
       const r = await uat.bt(['workspace', 'stop'], { cwd: dir, ...SLOW });
       expect(r.code, r.stdout + r.stderr).toBe(0);
-    });
+    }, { timeoutMs: 200_000 });
   }
 
   await uat.step('stop left no BEAM process and no epmd registration', async () => {

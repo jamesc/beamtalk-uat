@@ -77,7 +77,7 @@ test('a scaffolded application passes its own build and tests (BT-5370)', { tag:
   await uat.step('beamtalk test', async () => {
     const r = await uat.bt(['test'], { cwd: dir, timeoutMs: 180_000 });
     expect(r.code, r.stdout + r.stderr).toBe(0);
-    expect(r.stdout).toMatch(/0 failed/);
+    expect(r.stdout).toMatch(/\b0 failed\b/);
   }, { timeoutMs: 200_000 });
 });
 

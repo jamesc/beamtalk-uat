@@ -143,4 +143,9 @@ test('waitsMet is false when an expected prompt never appeared (the Windows pipe
   expect(waitsMet(steps, 'banner\n> ')).toBe(true);
   expect(waitsMet(steps, 'banner only, REPL never prompted')).toBe(false);
   expect(waitsMet([{ send: 'x' }], '')).toBe(true);
+  // order and multiplicity: one occurrence cannot satisfy two waits, nor can the wrong order
+  expect(waitsMet([{ waitFor: 'X' }, { waitFor: 'Y' }], 'X then Y')).toBe(true);
+  expect(waitsMet([{ waitFor: 'X' }, { waitFor: 'Y' }], 'Y then X')).toBe(false);
+  expect(waitsMet([{ waitFor: '> ' }, { waitFor: '> ' }], 'one prompt> ')).toBe(false);
+  expect(waitsMet([{ waitFor: '> ' }, { waitFor: '> ' }], '> a\n> ')).toBe(true);
 });

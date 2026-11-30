@@ -80,7 +80,16 @@ export interface PtyResult {
 
 /** Whether every step's `waitFor` text actually appeared in the output. */
 export function waitsMet(steps: PtyStep[], output: string): boolean {
-  return steps.every((s) => !s.waitFor || output.includes(s.waitFor));
+  // In order: each wait must be found after the previous one's match, so one occurrence
+  // cannot satisfy two steps and a later prompt cannot count before an earlier one.
+  let cursor = 0;
+  for (const s of steps) {
+    if (!s.waitFor) continue;
+    const at = output.indexOf(s.waitFor, cursor);
+    if (at < 0) return false;
+    cursor = at + s.waitFor.length;
+  }
+  return true;
 }
 
 export async function runInPty(
@@ -93,7 +102,7 @@ export async function runInPty(
   if (process.platform === 'win32') {
     // No pty: pipe the keystrokes. Ctrl+D (\\x04) becomes end of input.
     const input = steps.map((s) => (s.send ?? '').replace(/\x04/g, '')).join('') ;
-    const r: RunResult = await run(cmd, args, { cwd: opts.cwd, env: opts.env, input, timeoutMs: ((opts.exitTimeoutSeconds ?? 30) + 60) * 1000, transcript: opts.transcript });
+    const r: RunResult = await run(cmd, args, { cwd: opts.cwd, env: opts.env, input, timeoutMs: (steps.reduce((n, s) => n + (s.timeoutSeconds ?? 60), 0) + (opts.exitTimeoutSeconds ?? 30) + 30) * 1000, transcript: opts.transcript });
     const output = r.stdout + r.stderr;
     // Piped stdin cannot wait for a prompt, but the prompt must still have appeared.
     return { code: r.timedOut ? null : r.code, allWaitsMet: waitsMet(steps, output), output };
