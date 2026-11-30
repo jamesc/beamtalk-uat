@@ -6,3 +6,4 @@ export * from './registry.ts';
 export * from './lint.ts';
 export * from './type-coverage.ts';
 export * from './release.ts';
+export * from './lockfile.ts';

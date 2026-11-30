@@ -100,6 +100,16 @@ otp = "max"
 cadences = ["weekly"]
 shards = 4
 
+# ── J3 registry packages (ADR 0154 § 5, § 6; BT-5317) ──────────────────────
+# J3 builds and runs registry packages (buccaneer, catalina, hpack): THIRD-PARTY code, so it
+# runs in j9.yml's isolated jobs like J9 (ADR § 7), one job per leg, never in a gate leg.
+# `cadences` as for [[j9.leg]]: edge-hourly (linux), nightly and the weekly run.
+
+[[j3.leg]]
+target = "linux-x86_64"
+otp = "min"
+cadences = ["edge-hourly", "nightly", "weekly"]
+
 # ── Gated tests (ADR 0154 § 10) ──────────────────────────────────────────
 # One [[test]] per test in the gated projects (lib/targets.ts GATED_PROJECTS: `smoke`,
 # `cli`, `journeys`) and nothing else: the
@@ -691,6 +701,26 @@ status = "advisory"
 advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking, and a new warning never blocks"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+
+# ── J3 registry packages (BT-5317, ADR 0154 § 5, § 6) ─────────────────────
+# Run only in the isolated [[j3.leg]] jobs above (linux, min-major), never in a gate leg.
+
+[[test]]
+id = "journeys/j3-packages.test.ts::J3: a registry package serves HTTP from new --app, through deps update and a warm rebuild, and stops cleanly"
+status = "incubating"
+targets = ["linux-x86_64"]
+otp = ["min"]
+notes = ["new --app, deps add buccaneer (real registry), lockfile pins the closure, build --warnings-as-errors, run . serves GET / on $PORT, stop leaves nothing, deps update, warm rebuild"]
+# Red on 0.6.0-edge+afff161: run . drops $PORT (BT-5389); deps add pins only the direct dep (BT-5390);
+# build after run . recompiles everything (BT-5391).
+issues = ["BT-5389", "BT-5390", "BT-5391"]
+
+[[test]]
+id = "journeys/j3-packages.test.ts::J3: offline, a locked project builds from cache and an unlocked deps add fails clearly"
+status = "incubating"
+targets = ["linux-x86_64"]
+otp = ["min"]
+notes = ["HTTPS_PROXY (and every other proxy variable) at a dead port: build --force from the project's dependency cache; deps add of an uncached package fails naming it and the network"]
 
 # ── Post-promotion (BT-5314, ADR 0154 § 10) ──────────────────────────────────
 # J1 unflagged: runs ONLY in post-promotion.yml (the `promotion` Playwright project), after

@@ -159,7 +159,7 @@ test.describe('J9 canaries', () => {
   for (const ref of ['tag', 'default'] as const) {
     test.describe(REF_LABEL[ref], () => {
       for (const pass of ['consumer', 'werror'] as const) {
-        test(PASS_TITLE[pass], { tag: '@j9' }, async ({ uat }, testInfo) => {
+        test(PASS_TITLE[pass], { tag: ['@j9', '@thirdparty'] }, async ({ uat }, testInfo) => {
           await canaries(uat, testInfo, ref, pass);
         });
       }
