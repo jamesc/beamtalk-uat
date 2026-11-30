@@ -60,6 +60,19 @@ test('promptAfter accepts a prompt that ConPTY draws by moving the cursor to col
   expect(promptAfter(out, 0)).toBe(out.length - 2);
 });
 
+test('a ConPTY prompt counts without its trailing space, before an OSC title (what windows-2022 drew)', () => {
+  // Seen on the windows-2022 runner: ConPTY renders the line without its trailing blank, then
+  // sets the window title.
+  const first = 'tty=true\r\n>\x1b]0;C:\\hostedtoolcache\\windows\\node\\22.23.5\\x64\\node.exe\x07';
+  expect(firstPrompt(first)).toBe('tty=true\r\n'.length);
+  const out = `${first}1 + 1\r\n\x1b[33m2\x1b[0m\r\n>\x1b[?25h`;
+  const at = promptAfter(out, first.length);
+  expect(at).toBe(out.lastIndexOf('>'));
+  expect(resultText(out, first.length, at)).toBe('2');
+  // A `>` that starts a printed value is not a prompt.
+  expect(promptAfter('x\r\n>foo\r\n', 0)).toBe(-1);
+});
+
 test('firstPrompt finds the prompt at the start of the output or of a line, not inside the banner', () => {
   expect(firstPrompt('> ')).toBe(0);
   expect(firstPrompt('Type :help -> more\r\nConnected\r\n\x1b[32m> ')).toBe('Type :help -> more\r\nConnected\r\n\x1b[32m'.length);

@@ -147,17 +147,26 @@ sys.exit(windows() if os.name == "nt" else posix())
 /** The prompt the REPL draws when it is ready for a line. */
 export const PROMPT = '> ';
 
-/** Escapes the terminal may put between a line start and the prompt (CR, colour, cursor). */
-const NOISE = String.raw`(?:\r|\x1b\[[0-9;?]*[A-Za-z])*`;
+/** An OSC sequence (ConPTY sets the window title with one): ESC ] ... BEL or ESC \. */
+const OSC = String.raw`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`;
+/** Escapes the terminal may put between a line start and the prompt (CR, colour, cursor, title). */
+const NOISE = String.raw`(?:\r|\x1b\[[0-9;?]*[A-Za-z]|${OSC})*`;
 /** A line start: a line break, or (ConPTY repaints) the cursor moved to column 1. */
 const LINE_START = String.raw`(?:\n|\x1b\[[0-9]+;1H)`;
 
-/** The index of the first `prompt` at a line start, at or after `from`; -1 if none. */
+/**
+ * The index of the first `prompt` at a line start, at or after `from`; -1 if none. ConPTY
+ * renders a line without its trailing blanks until something follows them, so a prompt's
+ * trailing space may be missing: then it must be followed by an escape, a line end, or
+ * nothing yet.
+ */
 function promptAtLineStart(output: string, from: number, prompt: string): number {
-  const re = new RegExp(LINE_START + NOISE + prompt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+  const core = prompt.trimEnd();
+  const tail = prompt.slice(core.length).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`${LINE_START}${NOISE}(${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?:${tail || '(?!)'}|(?=\\x1b|\\r|\\n|$))`, 'dg');
   re.lastIndex = from;
   const m = re.exec(output);
-  return m ? m.index + m[0].length - prompt.length : -1;
+  return m ? m.indices![1]![0] : -1;
 }
 
 /**
@@ -183,7 +192,7 @@ export function firstPrompt(output: string, prompt = PROMPT): number {
  */
 export function resultText(output: string, from: number, promptAt: number): string {
   const seg = output.slice(from, promptAt);
-  return plain(seg.slice(seg.indexOf('\n') + 1))
+  return plain(seg.slice(seg.indexOf('\n') + 1).replace(new RegExp(OSC, 'g'), ''))
     .replace(/\r/g, '')
     .trim();
 }
