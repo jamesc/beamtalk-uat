@@ -9,7 +9,9 @@
  * gate. A test that is not listed in targets.toml fails the leg: a test nobody
  * classified must not silently run un-gated.
  */
-import type { TargetName } from '../schemas/index.ts';
+import { z } from 'zod';
+import { TargetName } from '../schemas/index.ts';
+import { classify, FAILURE_CLASSES, type Annotation, type FailureClass } from './classify.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
 
 export type Outcome = 'passed' | 'failed' | 'skipped';
@@ -17,6 +19,8 @@ export type Outcome = 'passed' | 'failed' | 'skipped';
 export interface TestResult {
   id: string;
   outcome: Outcome;
+  /** A failed test's class (lib/classify.ts): its last `failure-class` annotation, else `toolchain`. */
+  cls?: FailureClass;
 }
 
 export interface LegIdentity {
@@ -39,12 +43,17 @@ export interface GateResult extends LegIdentity {
   errors: string[];
   /** id -> outcome for every test that gates on this leg (the graduation bot reads this). */
   results: Record<string, Outcome>;
+  /**
+   * id -> failure class of every red test that gates on this leg (the run verdict reads
+   * this). Absent in artifacts written before BT-5314.
+   */
+  failure_classes?: Record<string, FailureClass>;
 }
 
 interface ReportSpec {
   title: string;
   file?: string;
-  tests?: Array<{ projectName?: string; results?: Array<{ status?: string }>; status?: string }>;
+  tests?: Array<{ projectName?: string; results?: Array<{ status?: string }>; status?: string; annotations?: Annotation[] }>;
 }
 interface ReportSuite {
   title?: string;
@@ -68,7 +77,7 @@ export function collectResults(report: PlaywrightReport): TestResult[] {
         const status = t.status;
         const outcome: Outcome =
           status === 'expected' ? 'passed' : status === 'skipped' ? 'skipped' : 'failed';
-        out.push({ id, outcome });
+        out.push(outcome === 'failed' ? { id, outcome, cls: classify(t.annotations) } : { id, outcome });
       }
     }
     for (const c of s.suites ?? []) walk(c, file, [...path, ...(c.title ? [c.title] : [])]);
@@ -104,6 +113,7 @@ export function evaluateLeg(
     blocking_not_run: [],
     errors: (report.errors ?? []).map((e) => e.message ?? 'unknown error'),
     results: {},
+    failure_classes: {},
   };
   for (const r of collectResults(report)) {
     const entry = listed.get(r.id);
@@ -116,6 +126,10 @@ export function evaluateLeg(
     const prev = res.results[r.id];
     res.results[r.id] = prev === 'failed' || r.outcome === 'failed' ? 'failed' : r.outcome;
     if (r.outcome !== 'failed') continue;
+    // Two reds of one id (shards, projects): a toolchain red wins over a non-failing class.
+    const classes = (res.failure_classes ??= {});
+    const prevCls = classes[r.id];
+    classes[r.id] = prevCls && !NON_FAILING_CLASSES.has(prevCls) ? prevCls : (r.cls ?? 'toolchain');
     const status = statusOn(entry, leg.target);
     (status === 'blocking' ? res.blocking_failures : status === 'advisory' ? res.advisory_failures : res.incubating_failures).push(r.id);
   }
@@ -164,4 +178,129 @@ export function renderLeg(res: GateResult): { summary: string; commands: string[
     ...res.unlisted.map((id) => `::error title=unlisted test::${cmd(id)} is not in targets.toml`),
   ];
   return { summary, commands };
+}
+
+// ───────────────────────── the run's verdict (BT-5314) ─────────────────────────
+
+/**
+ * A red in one of these classes never fails the gate (ADR 0154 § 10, BT-5314): `infra`
+ * (the runner, network or a dependency failed) and `superseded` (the release moved on).
+ * It does not pass it either: the blocking test did not pass, so the run is
+ * `inconclusive`, which triage.yml answers with one re-run of the failed jobs.
+ */
+export const NON_FAILING_CLASSES: ReadonlySet<FailureClass> = new Set(['infra', 'superseded']);
+
+/**
+ * The gate's result for a whole run, as sent to beamtalk in the `uat-gate` dispatch (the
+ * ADR's vocabulary; beamtalk's promote.yml promotes only on `success`).
+ *   success       every blocking test that gates on a leg of this run passed (J9 included)
+ *   failure       a blocking test is red with a toolchain-side class, did not run, or the
+ *                 gate is broken (an unlisted test, a failed resolve of the payload's assets)
+ *   inconclusive  no `failure`, but every red blocking observation is `infra`: a blocking
+ *                 red classed `infra`/`superseded`, a leg that left no result, or a report
+ *                 with global errors (triage.yml classes both of those `infra` too)
+ * `incubating` and `advisory` reds never enter it.
+ */
+export const RunResult = z.enum(['success', 'failure', 'inconclusive']);
+export type RunResult = z.infer<typeof RunResult>;
+
+/** One leg a run was planned with (gate.yml's resolve matrix). */
+export interface PlannedLeg {
+  target: TargetName;
+  otp_role: 'min' | 'max';
+  shard: number;
+}
+
+/** The leg gate-result artifact name gate.yml uploads: `gate-result-<target>-otp<role>-<shard>-<attempt>`. */
+export function legResultArtifact(leg: PlannedLeg, attempt: number | string): string {
+  return `gate-result-${leg.target}-otp${leg.otp_role}-${leg.shard}-${attempt}`;
+}
+
+const LEG_ARTIFACT = /^gate-result-(linux-x86_64|macos-arm64|macos-x86_64|windows-x86_64)-otp(min|max)-(\d+)-(\d+)$/;
+
+/** Parse a leg gate-result artifact name; null for anything else (J9's, a stray artifact). */
+export function parseLegResultArtifact(name: string): (PlannedLeg & { attempt: number }) | null {
+  const m = LEG_ARTIFACT.exec(name);
+  if (!m) return null;
+  return { target: TargetName.parse(m[1]), otp_role: m[2] as 'min' | 'max', shard: Number(m[3]), attempt: Number(m[4]) };
+}
+
+/** The fields of a leg's gate-result.json the verdict reads. Older artifacts have no classes. */
+export const LegResultFile = z.object({
+  target: TargetName,
+  otp: z.enum(['min', 'max']),
+  blocking_failures: z.array(z.string()),
+  blocking_not_run: z.array(z.string()),
+  unlisted: z.array(z.string()),
+  errors: z.array(z.string()),
+  failure_classes: z.record(z.string(), z.enum(FAILURE_CLASSES)).default({}),
+});
+export type LegResultFile = z.infer<typeof LegResultFile>;
+
+export interface RunInputs {
+  /** `needs.resolve.result`: anything but `success` means the payload's assets were not verified. */
+  resolve: string;
+  /** Every leg the run was planned with. */
+  planned: PlannedLeg[];
+  /** Leg results found, any attempt; the newest attempt of a leg counts. A file that did not parse is `null`. */
+  found: Array<PlannedLeg & { attempt: number; result: LegResultFile | null }>;
+  /** J9: whether the run had J9 legs, the J9 report job's result and its verdict output. */
+  j9?: { job: string; verdict: string };
+}
+
+export interface RunVerdict {
+  result: RunResult;
+  /** Why it is `failure` (empty unless it is). */
+  failures: string[];
+  /** Why it is inconclusive (reported even when `failures` already decides `failure`). */
+  inconclusive: string[];
+}
+
+const legName = (l: PlannedLeg) => `${l.target} · OTP ${l.otp_role} · shard ${l.shard}`;
+
+/** Decide the run's result from its legs (ADR 0154 § 10): only blocking tests count. */
+export function runVerdict(i: RunInputs): RunVerdict {
+  const failures: string[] = [];
+  const inconclusive: string[] = [];
+  if (i.resolve !== 'success') failures.push(`resolve: ${i.resolve} (the payload's assets were not verified)`);
+
+  const newest = new Map<string, (typeof i.found)[number]>();
+  for (const f of i.found) {
+    const k = legName(f);
+    const prev = newest.get(k);
+    if (!prev || f.attempt > prev.attempt) newest.set(k, f);
+  }
+  for (const leg of i.planned) {
+    const got = newest.get(legName(leg));
+    if (!got) {
+      inconclusive.push(`${legName(leg)}: no gate result (the leg crashed, timed out or was cancelled)`);
+      continue;
+    }
+    const r = got.result;
+    if (!r) {
+      failures.push(`${legName(leg)}: its gate-result.json is malformed`);
+      continue;
+    }
+    if (r.target !== leg.target || r.otp !== leg.otp_role) {
+      failures.push(`${legName(leg)}: its gate-result.json is for ${r.target} · OTP ${r.otp}`);
+      continue;
+    }
+    for (const id of r.blocking_failures) {
+      const cls = r.failure_classes[id] ?? 'toolchain';
+      (NON_FAILING_CLASSES.has(cls) ? inconclusive : failures).push(`${legName(leg)}: blocking red (${cls}): ${id}`);
+    }
+    for (const id of r.blocking_not_run) failures.push(`${legName(leg)}: blocking test did not run: ${id}`);
+    for (const id of r.unlisted) failures.push(`${legName(leg)}: not listed in targets.toml: ${id}`);
+    for (const e of r.errors) inconclusive.push(`${legName(leg)}: report error: ${e.split('\n')[0]}`);
+  }
+
+  if (i.j9) {
+    // J9's verdict already counts only its blocking tests (lib/j9-report.ts). The report job
+    // reads third-party output as data; if it did not finish, J9 was not observed.
+    if (i.j9.verdict === 'fail') failures.push('J9: a blocking downstream canary is red (see the J9 report)');
+    else if (i.j9.job !== 'success' || i.j9.verdict !== 'pass') inconclusive.push(`J9: the report job ended ${i.j9.job} with verdict "${i.j9.verdict}"`);
+  }
+
+  const result: RunResult = failures.length ? 'failure' : inconclusive.length ? 'inconclusive' : 'success';
+  return { result, failures, inconclusive };
 }

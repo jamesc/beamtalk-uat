@@ -19,6 +19,9 @@
  *   FAST_TARGET     linux-x86_64 | macos-arm64 | ...
  *   FAST_OTP_ROLE   min | max
  *   FAST_SHARDS     shard count
+ *
+ * Post-promotion (post-promotion.yml, BT-5314): with POST_PROMOTION=true, the matrix is
+ * one leg per target (J1 unflagged), and there are no J9 legs.
  */
 import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
@@ -27,7 +30,18 @@ import { GIT_SAFE } from '../lib/canary.ts';
 import { lsRemoteHead, registrySource } from '../lib/registry.ts';
 import { githubSource } from '../lib/github.ts';
 import { TargetName } from '../schemas/index.ts';
-import { NotPublishedError, SupersededError, buildFastMatrix, buildJ9Matrix, buildMatrix, inputFromEvent, j9Cadence, resolve, type FastSet } from '../lib/resolve.ts';
+import {
+  NotPublishedError,
+  SupersededError,
+  buildFastMatrix,
+  buildJ9Matrix,
+  buildMatrix,
+  buildPostPromotionMatrix,
+  inputFromEvent,
+  j9Cadence,
+  resolve,
+  type FastSet,
+} from '../lib/resolve.ts';
 
 function output(k: string, v: string): void {
   console.log(`${k}=${v}`);
@@ -45,7 +59,9 @@ async function main(): Promise<void> {
   const fast = fastSet();
   try {
     const manifest = await resolve(input, githubSource, outDir);
-    const matrix = fast ? buildFastMatrix(manifest, fast) : buildMatrix(manifest);
+    const postPromotion = process.env.POST_PROMOTION === 'true';
+    if (fast && postPromotion) throw new Error('FAST_TARGET and POST_PROMOTION are exclusive');
+    const matrix = fast ? buildFastMatrix(manifest, fast) : postPromotion ? buildPostPromotionMatrix(manifest) : buildMatrix(manifest);
     output('superseded', 'false');
     if (fast) {
       const archive = manifest.toolchains[fast.target];
@@ -63,7 +79,7 @@ async function main(): Promise<void> {
     output('tag', manifest.tag);
     output('matrix', JSON.stringify({ include: matrix }));
     const cadence = j9Cadence({ eventName: process.env.EVENT_NAME || 'workflow_dispatch', channel: manifest.channel, explicit: process.env.J9_CADENCE || undefined });
-    const j9 = buildJ9Matrix(manifest, cadence);
+    const j9 = postPromotion ? [] : buildJ9Matrix(manifest, cadence);
     output('j9_cadence', cadence ?? '');
     output('j9_matrix', JSON.stringify({ include: j9 }));
     output('j9', j9.length ? 'true' : 'false');

@@ -1,0 +1,216 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Post-promotion (ADR 0154 § 10, BT-5314)
+# =======================================
+# After beamtalk's promote.yml (BT-5315) makes a release `latest`, it dispatches here, and
+# this runs J1 UNFLAGGED on every target, as docs/beamtalk-installation.md gives it with no
+# version or channel flag: `curl -fsSL https://beamtalk.dev/install.sh | sh` on Linux and
+# macOS, the latest release's zip on Windows. `releases/latest` must be the promoted tag,
+# the installed binaries its bytes, `--version` the promoted version, `doctor` healthy.
+# (tests/promotion/j1-unflagged.test.ts; the `promotion` Playwright project, which no gate
+# leg runs: during a candidate's gate `releases/latest` is still the previous release.)
+#
+# A red files a PRIORITY-2 Linear Bug: triage.yml watches this workflow and passes
+# `--priority 2` for its runs. A red fails its leg here whatever the test's targets.toml
+# status: there is no gate to protect after a promotion, only users to warn.
+#
+# Triggers (the interface beamtalk's promote.yml, BT-5315, must send)
+#   repository_dispatch `beamtalk-promoted`  client_payload {tag, version, sha}
+#   workflow_dispatch                       the same three inputs, to re-check by hand
+#
+# The run resolves the promoted TAG (pinned, verified against its digests) once, installs
+# the harness toolchain from it on every leg, and the test compares the unflagged install
+# against it. No secrets (GITHUB_TOKEN only, for the releases API's rate limit).
+
+name: Post-promotion
+
+run-name: ${{ format('Post-promotion · {0}', github.event.client_payload.tag || inputs.tag) }}
+
+on:
+  repository_dispatch:
+    types: [beamtalk-promoted]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The promoted release tag (vX.Y.Z)'
+        required: true
+      version:
+        description: 'The promoted version (X.Y.Z), as the dispatch would carry it'
+        required: true
+      sha:
+        description: 'The commit the tag points at (informational)'
+        required: false
+
+# One run per tag, never cancelled: each run is a check of one promotion.
+concurrency:
+  group: post-promotion-${{ github.event.client_payload.tag || inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve the promoted tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      promoted_version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # The payload reaches a shell only through the environment, and only once it is well formed.
+      - name: Check the tag and version
+        id: check
+        env:
+          TAG: ${{ github.event.client_payload.tag || inputs.tag }}
+          VERSION: ${{ github.event.client_payload.version || inputs.version }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=post-promotion::not a release tag: ${TAG@Q}"
+            exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=post-promotion::not a version: ${VERSION@Q}"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve (download once, verify sha256)
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: workflow_dispatch
+          SELECTOR: ${{ github.event.client_payload.tag || inputs.tag }}
+          POST_PROMOTION: 'true'
+          OUT_DIR: resolved
+        run: npx tsx scripts/resolve.ts
+
+      - name: Upload the run's artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          path: resolved
+          retention-days: 7
+          if-no-files-found: error
+
+  j1:
+    name: ${{ matrix.name }}
+    needs: resolve
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # one target's red must not hide the others
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    env:
+      BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      BEAMTALK_UAT_OTP: ${{ matrix.otp }}
+      BEAMTALK_UAT_LEG: ${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
+      BEAMTALK_UAT_TARGET: ${{ matrix.target }}
+      BEAMTALK_UAT_OTP_ROLE: ${{ matrix.otp_role }}
+      BEAMTALK_UAT_CHANNEL: ${{ needs.resolve.outputs.channel }}
+      BEAMTALK_UAT_COMPLETE: 'true'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Download the run's artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          path: resolved
+
+      - name: Cache OTP (per target and major)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/otp*
+          key: otp-${{ matrix.target }}-${{ matrix.otp }}
+
+      - name: Install Erlang/OTP ${{ matrix.otp }}
+        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          version-type: loose
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install the harness toolchain from the artifact (the promoted tag)
+        shell: bash
+        run: npm run install-toolchain
+
+      - name: J1 unflagged
+        id: j1
+        shell: bash
+        env:
+          BEAMTALK_UAT_PROMOTED_TAG: ${{ needs.resolve.outputs.tag }}
+          BEAMTALK_UAT_PROMOTED_VERSION: ${{ needs.resolve.outputs.promoted_version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # the releases API; never passed to a child process (lib/env.ts)
+        run: |
+          code=0
+          npx playwright test --project=promotion --trace off || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      # Writes test-results/gate-result.json, which triage.yml reads with the report.
+      - name: Gate result (for triage)
+        if: always()
+        shell: bash
+        env:
+          BEAMTALK_UAT_TEST_DIRS: promotion
+        run: npx tsx scripts/governance/gate-result.ts
+
+      - name: Upload report and failure bundles
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # After a promotion every red matters: fail the leg on any, whatever its status.
+      - name: Fail the leg on any red
+        if: always()
+        shell: bash
+        env:
+          CODE: ${{ steps.j1.outputs.code }}
+        run: |
+          if [ "${CODE:-1}" != "0" ]; then
+            echo "::error title=post-promotion::J1 unflagged is red on ${{ matrix.target }} (playwright exited ${CODE:-?}); triage.yml files a priority-2 Bug"
+            exit 1
+          fi
+
+  result:
+    name: Post-promotion result
+    needs: [resolve, j1]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Summarise
+        env:
+          RESOLVE: ${{ needs.resolve.result }}
+          J1: ${{ needs.j1.result }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          echo "## Post-promotion ${TAG:-?}: resolve=$RESOLVE j1=$J1" >> "$GITHUB_STEP_SUMMARY"
+          [ "$RESOLVE" = "success" ] && [ "$J1" = "success" ]

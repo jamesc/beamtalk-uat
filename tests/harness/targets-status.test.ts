@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectResults, evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
 import { applyGraduations, findGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
-import { GATED_PROJECTS, parseTargets } from '../../lib/targets.ts';
+import { LISTED_PROJECTS, parseTargets } from '../../lib/targets.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const real = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
@@ -65,7 +65,8 @@ function report(outcomes: Record<string, 'expected' | 'unexpected' | 'skipped'>,
 }
 
 test('every test in the gated project is listed in targets.toml, and nothing stale is', () => {
-  const projects = GATED_PROJECTS.map((p) => `--project=${p}`);
+  // The gated projects plus `promotion` (post-promotion.yml's J1 unflagged, BT-5314).
+  const projects = LISTED_PROJECTS.map((p) => `--project=${p}`);
   const out = execFileSync(process.execPath, [join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--list', ...projects, '--reporter=json'], {
     cwd: ROOT,
     encoding: 'utf8',

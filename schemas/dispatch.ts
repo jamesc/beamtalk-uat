@@ -57,3 +57,24 @@ export const LegacyReleasePayload = z.object({
   tag: z.string().regex(/^v\d/, 'release tag must look like vX.Y.Z'),
 });
 export type LegacyReleasePayload = z.infer<typeof LegacyReleasePayload>;
+
+/**
+ * `uat-gate`: the repository_dispatch uat sends BACK to jamesc/beamtalk when a release
+ * candidate's gate run is decided (ADR 0154 § 10 step 3, BT-5314). beamtalk's promote.yml
+ * (BT-5315) verifies it: it re-hashes `assets` against the release and checks `run_id`
+ * through the API before promoting. `assets` are the payload's, which this run verified
+ * (resolve fails on any mismatch); `ide_image` is echoed, null when the payload had none.
+ */
+export const UatGatePayload = z
+  .object({
+    tag: z.string().min(1),
+    sha: z.string().regex(/^[0-9a-f]{7,40}$/, 'expected a git commit sha'),
+    version: z.string().min(1),
+    assets: z.record(AssetName, Sha256).refine((a) => Object.keys(a).length > 0, { message: 'assets must not be empty' }),
+    ide_image: z.string().regex(/@sha256:[0-9a-f]{64}$/).nullable(),
+    // The ADR's vocabulary; promote.yml promotes only on `success`.
+    result: z.enum(['success', 'failure', 'inconclusive']),
+    run_id: z.number().int().positive(),
+  })
+  .strict();
+export type UatGatePayload = z.infer<typeof UatGatePayload>;

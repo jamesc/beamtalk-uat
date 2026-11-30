@@ -34,6 +34,16 @@ export const TestEntry = z.object({
   status_by_target: z.partialRecord(TargetName, TargetStatus).default({}),
   /** Why an `advisory` test never blocks (an ADR section or owner decision). */
   advisory: z.string().min(10).optional(),
+  /**
+   * Membership of a recorded blocking set: `phase2` is the initial release-candidate
+   * blocking set (BT-5314, ADR 0154 § 10). A member is `blocking` on every target in scope,
+   * unless it is `incubating` with its filed Bug linked in `issues` (a toolchain or
+   * downstream Bug keeps it red; it becomes blocking once that is fixed). Self-test:
+   * tests/harness/blocking-set.test.ts.
+   */
+  blocking_set: z.literal('phase2').optional(),
+  /** The targets the membership covers (default: all of `targets`). */
+  blocking_set_targets: z.array(TargetName).min(1).optional(),
   /** Free-form notes: the regression a test guards, context for triage. */
   notes: z.array(z.string()).default([]),
   // Linear Bugs filed by triage.yml for this test while it is incubating (BT-5309).
@@ -95,6 +105,12 @@ const TargetsFile = z.object({
     if ((t.status === 'advisory') !== (t.advisory !== undefined)) {
       ctx.addIssue({ code: 'custom', message: `${t.id}: status "advisory" and an \`advisory\` reason go together` });
     }
+    if (t.blocking_set_targets && !t.blocking_set) {
+      ctx.addIssue({ code: 'custom', message: `${t.id}: blocking_set_targets without blocking_set` });
+    }
+    for (const x of t.blocking_set_targets ?? []) {
+      if (!t.targets.includes(x)) ctx.addIssue({ code: 'custom', message: `${t.id}: blocking_set_targets names undeclared target ${x}` });
+    }
     if (t.status === 'advisory' && Object.keys(t.status_by_target).length) {
       ctx.addIssue({ code: 'custom', message: `${t.id}: an advisory test has no per-target status` });
     }
@@ -114,6 +130,15 @@ export type TargetsFile = z.infer<typeof TargetsFile>;
  * J9 (third-party code) runs only in j9.yml (ADR 0154 § 7).
  */
 export const GATED_PROJECTS = ['smoke', 'cli', 'journeys'] as const;
+
+/**
+ * J1 unflagged after a promotion (BT-5314). post-promotion.yml runs it, never a gate leg:
+ * during a candidate's gate `releases/latest` is still the previous release.
+ */
+export const PROMOTION_PROJECT = 'promotion';
+
+/** Every project whose tests are listed in targets.toml: the gated ones plus `promotion`. */
+export const LISTED_PROJECTS = [...GATED_PROJECTS, PROMOTION_PROJECT] as const;
 
 export const TARGETS_TOML = fileURLToPath(new URL('../targets.toml', import.meta.url));
 

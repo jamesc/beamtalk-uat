@@ -23,6 +23,7 @@
 #   superseded  files nothing
 #   flaky       red, then green on a rerun of the same run: filed with the `flaky` label
 #   incubating  files a Bug and a bot PR links it from targets.toml (`issues = [...]`)
+#   Post-promotion  a red there means users already install a broken release: priority 2
 #
 # SECRETS (owner decision 4). Both live in THIS repository and are read by name:
 #   LINEAR_API_KEY           Linear personal API key, scopes: Read + Write (issues, comments),
@@ -43,7 +44,8 @@ on:
   workflow_run:
     # edge-hourly (BT-5310) runs J9 on edge; its report job uploads `report-j9-*` artifacts
     # shaped like a gate leg's, so its reds are filed the same way.
-    workflows: [Gate, Edge fast, Edge hourly (macOS fast set), Edge hourly (J9)]
+    # Post-promotion (BT-5314) runs J1 unflagged after a promotion: its reds are P2.
+    workflows: [Gate, Edge fast, Edge hourly (macOS fast set), Post-promotion, Edge hourly (J9)]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -132,6 +134,10 @@ jobs:
           gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs > jobs.json
           echo "ATTEMPT=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json attempt --jq .attempt)" >> "$GITHUB_ENV"
           echo "CONCLUSION=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)" >> "$GITHUB_ENV"
+          # A red after a promotion is filed at priority 2 (BT-5314). Read from the run itself,
+          # so a manual re-triage of a Post-promotion run gets it too.
+          workflow="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName --jq .workflowName)"
+          if [ "$workflow" = "Post-promotion" ]; then echo "PRIORITY=2" >> "$GITHUB_ENV"; else echo "PRIORITY=" >> "$GITHUB_ENV"; fi
 
       - name: File the reds (Linear)
         id: triage
@@ -141,7 +147,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRY: ${{ inputs.dry_run == true && '--dry-run' || '' }}
         shell: bash
-        run: npx tsx scripts/triage/run.ts --dir triage-in --run-id "$RUN_ID" --attempt "$ATTEMPT" --conclusion "$CONCLUSION" --jobs jobs.json --out triage-out $DRY
+        run: npx tsx scripts/triage/run.ts --dir triage-in --run-id "$RUN_ID" --attempt "$ATTEMPT" --conclusion "$CONCLUSION" --jobs jobs.json --out triage-out ${PRIORITY:+--priority "$PRIORITY"} $DRY
 
       # `infra` first attempt: one re-run, then the next triage pass notifies the owner.
       - name: Re-run the failed jobs once (infra)

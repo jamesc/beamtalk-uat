@@ -1,0 +1,76 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// The gate's result for a whole run (gate.yml `result` job; ADR 0154 § 10, BT-5314):
+// reads every leg's gate-result artifact and the J9 report's verdict, and decides
+// success | failure | inconclusive (lib/gate-result.ts runVerdict). Only blocking tests count.
+//
+//   RESULTS_DIR   where `gate-result-*` artifacts were downloaded (one directory each)
+//   MATRIX        the resolve job's leg matrix ({"include": [...]})
+//   RESOLVE       needs.resolve.result
+//   SUPERSEDED / SKIPPED   the resolve job's outputs
+//   J9 / J9_REPORT / J9_VERDICT   whether the run had J9 legs, the report job's result, its verdict
+//
+// Writes `result` to GITHUB_OUTPUT (success, failure, inconclusive, or superseded / skipped
+// when there is nothing to decide) and verdict.json, and exits 0: the workflow's next step
+// fails the job unless the result is success, so the output is always set for the handshake.
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { LegResultFile, parseLegResultArtifact, runVerdict, type PlannedLeg, type RunInputs } from '../lib/gate-result.ts';
+import { TargetName } from '../schemas/index.ts';
+
+function output(k: string, v: string): void {
+  console.log(`${k}=${v}`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+}
+function summary(md: string): void {
+  console.log(md);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`);
+}
+
+if (process.env.SUPERSEDED === 'true' || process.env.SKIPPED === 'true') {
+  const r = process.env.SUPERSEDED === 'true' ? 'superseded' : 'skipped';
+  summary(r === 'superseded' ? 'superseded: the release moved on; this run is cancelled and files nothing' : 'skipped: the rolling release is not published yet');
+  output('result', r);
+  process.exit(0);
+}
+
+const matrix = JSON.parse(process.env.MATRIX || '{"include":[]}') as { include: Array<{ target: string; otp_role: string; shard: number }> };
+const planned: PlannedLeg[] = matrix.include.map((l) => ({
+  target: TargetName.parse(l.target),
+  otp_role: l.otp_role === 'max' ? 'max' : 'min',
+  shard: Number(l.shard),
+}));
+
+const dir = process.env.RESULTS_DIR || 'gate-results';
+const found: RunInputs['found'] = [];
+for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+  const id = parseLegResultArtifact(name);
+  if (!id) continue;
+  const file = join(dir, name, 'gate-result.json');
+  let result: RunInputs['found'][number]['result'] = null;
+  try {
+    result = LegResultFile.parse(JSON.parse(readFileSync(file, 'utf8')));
+  } catch (e) {
+    console.log(`::warning title=gate result::${name}: ${(e as Error).message.split('\n')[0]}`);
+  }
+  found.push({ ...id, result });
+}
+
+const v = runVerdict({
+  resolve: process.env.RESOLVE || 'unknown',
+  planned,
+  found,
+  j9: process.env.J9 === 'true' ? { job: process.env.J9_REPORT || 'unknown', verdict: process.env.J9_VERDICT || '' } : undefined,
+});
+writeFileSync('verdict.json', JSON.stringify(v, null, 2));
+const md = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/`/g, "'").slice(0, 500);
+summary(
+  [
+    `## Gate result: ${v.result.toUpperCase()}`,
+    `${planned.length} leg(s) planned, ${found.length} result artifact(s) found. Only blocking tests count; incubating and advisory reds never fail the gate, and an infra-only red makes it inconclusive.`,
+    ...v.failures.map((f) => `- ❌ ${md(f)}`),
+    ...v.inconclusive.map((f) => `- ⚠️ ${md(f)}`),
+  ].join('\n'),
+);
+output('result', v.result);

@@ -475,3 +475,23 @@ export function buildJ9Matrix(manifest: Manifest, cadence: Cadence | undefined, 
   }
   return legs;
 }
+
+/**
+ * The legs of a post-promotion run (post-promotion.yml, BT-5314): ONE leg per target in
+ * targets.toml, so J1 unflagged runs on every target once. Each target uses its first
+ * release [[leg]]'s OTP role (the order in targets.toml), unsharded and ungrepped. A
+ * promoted release must have every target's archive (`required` covers `release`).
+ */
+export function buildPostPromotionMatrix(manifest: Manifest, targets: TargetsFile = loadTargets()): MatrixLeg[] {
+  assertRequiredToolchains(manifest, targets);
+  const legs: MatrixLeg[] = [];
+  for (const [name, def] of Object.entries(targets.targets)) {
+    const target = TargetName.parse(name);
+    if (!def || !manifest.toolchains[target]) continue;
+    const first = targets.leg.find((l) => l.target === target && l.channels.includes('release'));
+    if (!first) throw new Error(`targets.toml: target ${target} has no release [[leg]] to take its OTP role from`);
+    const otp = first.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
+    legs.push({ target, runner: def.runner, otp, otp_role: first.otp, grep: '', shard: 1, shards: 1, name: `${target} · OTP ${otp}` });
+  }
+  return legs;
+}
