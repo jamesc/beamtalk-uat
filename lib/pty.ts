@@ -16,6 +16,7 @@ import { run, type RunResult, type Transcript } from './proc.ts';
 const HELPER = `
 import os, pty, select, sys, time, json
 spec = json.loads(sys.argv[1])
+t0 = time.monotonic()
 pid, fd = pty.fork()
 if pid == 0:
     os.chdir(spec["cwd"])
@@ -42,13 +43,19 @@ def pump(seconds, until=None):
                 return True
     return until is None
 ok = True
+marks = []  # per step: seconds since the fork when its wait matched and when its keys were sent
 for step in spec["steps"]:
+    mark = {}
+    marks.append(mark)
     if not pump(step["timeout"], step.get("waitFor")):
         if step.get("waitFor"):
             ok = False
             break
+    elif step.get("waitFor"):
+        mark["met"] = time.monotonic() - t0
     if "send" in step:
         os.write(fd, step["send"].encode())
+        mark["sent"] = time.monotonic() - t0
 status = None
 deadline = time.time() + spec["exitTimeout"]
 while time.time() < deadline:
@@ -63,7 +70,7 @@ if status is None:
         os.waitpid(pid, 0)
     except OSError:
         pass
-print(json.dumps({"status": status, "ok": ok, "output": out.decode("utf8", "replace")}))
+print(json.dumps({"status": status, "ok": ok, "marks": marks, "output": out.decode("utf8", "replace")}))
 `;
 
 export interface PtyStep {
@@ -74,12 +81,20 @@ export interface PtyStep {
   timeoutSeconds?: number;
 }
 
+/** When a step's wait matched and when its keys were sent, in ms since the command started. */
+export interface PtyMark {
+  met?: number;
+  sent?: number;
+}
+
 export interface PtyResult {
   /** The process exit code, or null if it had to be killed. */
   code: number | null;
   /** Every step's waitFor appeared. */
   allWaitsMet: boolean;
   output: string;
+  /** POSIX only (the pty helper's clock): one mark per step that was reached. */
+  marks?: PtyMark[];
 }
 
 /** Whether every step's `waitFor` text actually appeared in the output. */
@@ -123,12 +138,14 @@ export async function runInPty(
   const total = steps.reduce((n, s) => n + (s.timeoutSeconds ?? 60), 0) + (opts.exitTimeoutSeconds ?? 30) + 30;
   const r = await run('python3', ['-I', helper, spec], { cwd: opts.cwd, env: opts.env, timeoutMs: total * 1000, transcript: opts.transcript });
   const last = r.stdout.trim().split('\n').pop() ?? '';
-  let parsed: { status: number | null; ok: boolean; output: string };
+  let parsed: { status: number | null; ok: boolean; output: string; marks?: Array<{ met?: number; sent?: number }> };
   try {
     parsed = JSON.parse(last);
   } catch {
     throw new Error(`pty helper failed (${r.code}): ${r.stdout}\n${r.stderr}`);
   }
   await opts.transcript?.write(`[pty output]\n${parsed.output}\n[pty exit] ${parsed.status}\n`);
-  return { code: parsed.status, allWaitsMet: parsed.ok, output: parsed.output };
+  const ms = (s?: number) => (s === undefined ? undefined : s * 1000);
+  const marks = (parsed.marks ?? []).map((m) => ({ ...(m.met !== undefined ? { met: ms(m.met) } : {}), ...(m.sent !== undefined ? { sent: ms(m.sent) } : {}) }));
+  return { code: parsed.status, allWaitsMet: parsed.ok, output: parsed.output, marks };
 }

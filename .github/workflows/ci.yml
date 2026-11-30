@@ -172,3 +172,110 @@ jobs:
             test-results
           retention-days: 7
           if-no-files-found: ignore
+
+  # ─── The perf suite vs edge (BT-5321) ────────────────────────────────────
+  # Only on a PR that changes the perf code: the 14 measurements (tests/bench) meet a real
+  # toolchain before merge, as the gate suite does in `gate-edge`. A harness check, NOT the
+  # gate: the gate never runs perf on edge (targets.toml has no edge perf leg), and nothing
+  # here posts a status or files a Bug. NOT a required check.
+  # It runs registry code, so it goes through perf.yml's isolated jobs (permissions: {}, no
+  # secrets); this resolve job holds the token and never runs the bench.
+  perf-edge-resolve:
+    name: Perf suite vs edge · resolve
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.changed.outputs.changed }}
+      skipped: ${{ steps.resolve.outputs.skipped }}
+      perf: ${{ steps.resolve.outputs.perf }}
+      perf_matrix: ${{ steps.resolve.outputs.perf_matrix }}
+      perf_baseline: ${{ steps.resolve.outputs.perf_baseline }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Does this PR change the perf code?
+        id: changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --name-only "$BASE" HEAD | grep -qE '^(lib/|schemas/(bench|manifest|index)\.ts|tests/bench/|fixtures/(bench_app|hello_web)/|bench/|scripts/(perf-report|perf-edge-result|prepare-baseline|prepare-toolchain|resolve)\.ts|\.github/workflows/(perf|ci)\.yml|targets\.toml|playwright\.config\.ts|package(-lock)?\.json)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v5
+        if: steps.changed.outputs.changed == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.changed.outputs.changed == 'true'
+        run: npm ci
+      - name: Resolve edge and the previous stable release (linux perf leg only)
+        id: resolve
+        if: steps.changed.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: workflow_dispatch
+          SELECTOR: edge
+          OUT_DIR: resolved
+          BASELINE_DIR: baseline
+          PERF_CADENCE: nightly
+          PERF_TARGETS: linux-x86_64
+        run: npx tsx scripts/resolve.ts
+      - if: steps.resolve.outputs.perf == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: perf-edge-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          path: resolved
+          retention-days: 3
+          if-no-files-found: error
+      - if: steps.resolve.outputs.perf == 'true' && steps.resolve.outputs.perf_baseline != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: perf-edge-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: baseline
+          retention-days: 3
+          if-no-files-found: error
+
+  perf-edge:
+    name: Perf suite vs edge
+    needs: perf-edge-resolve
+    if: needs.perf-edge-resolve.outputs.changed == 'true' && needs.perf-edge-resolve.outputs.skipped != 'true' && needs.perf-edge-resolve.outputs.perf == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/perf.yml
+    with:
+      matrix: ${{ needs.perf-edge-resolve.outputs.perf_matrix }}
+      artifact: perf-edge-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      baseline-artifact: ${{ needs.perf-edge-resolve.outputs.perf_baseline != '' && format('perf-edge-baseline-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+      channel: edge
+
+  # Red if any measurement failed on edge (perf.yml's own verdict counts only blocking tests,
+  # and every perf test is incubating): a PR must not land a measurement that cannot run.
+  perf-edge-result:
+    name: Perf suite vs edge · result
+    needs: perf-edge
+    # Not on a cancelled run (a newer push superseded it): nothing was measured to judge.
+    if: ${{ !cancelled() && needs.perf-edge.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: perf-report-*
+          path: perf-artifacts
+      - name: Every measurement ran and passed (artifacts as data)
+        env:
+          ARTIFACTS_DIR: perf-artifacts
+        run: npx tsx scripts/perf-edge-result.ts

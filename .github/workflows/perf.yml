@@ -1,0 +1,240 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# User-level performance, ISOLATED (ADR 0154 § 8, § 7; BT-5321)
+# ===============================================================
+# One DEDICATED job per target (targets.toml [[perf.leg]]) that runs nothing else: the
+# `bench` project (tests/bench/perf.test.ts, the 14 measurements), one worker, against the
+# candidate and the previous stable release interleaved (lib/bench.ts). The measurements
+# build and run REGISTRY CODE (hello_web on buccaneer, `deps add`), so these jobs, like
+# j9.yml's:
+#
+#   * run with `permissions: {}`: the job token can do nothing;
+#   * receive no secrets: a caller must not pass `secrets:` (and nothing here reads one);
+#   * use no cache: nothing they write can be restored into another job;
+#   * upload only the report data (report.json, JUnit, bench/*.json records).
+#
+# The verdict is NOT computed there. The `report` job (contents: read) reads those artifacts
+# as data (scripts/perf-report.ts) and recomputes every statistic and the gate from the raw
+# samples against THIS checkout's bench/thresholds.toml. Report-only until calibration
+# (BT-5321b): with no thresholds every gate is `report-only`.
+#
+# Residual risk as for j9.yml (BT-5380): registry code runs as the runner user, so it can
+# tamper with the steps after it on that VM; nothing downstream trusts an artifact from
+# there beyond its content as data.
+#
+# Called by gate.yml (nightly, release candidates, the weekly run; never edge) and by ci.yml's
+# "Perf suite vs edge" check on PRs that change the perf code.
+
+name: Perf (isolated)
+
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: 'The perf matrix from the resolve job ({"include": [...]})'
+        required: true
+        type: string
+      artifact:
+        description: "The run's resolve artifact (toolchain archives + manifest.json)"
+        required: true
+        type: string
+      baseline-artifact:
+        description: "The previous stable release, resolved by the resolve job (empty: no baseline)"
+        required: false
+        type: string
+        default: ''
+      channel:
+        required: false
+        type: string
+        default: ''
+      version:
+        description: 'The version under test (for the Bugs triage.yml files)'
+        required: false
+        type: string
+        default: ''
+      tag:
+        required: false
+        type: string
+        default: ''
+    outputs:
+      verdict:
+        description: 'pass | fail'
+        value: ${{ jobs.report.outputs.verdict }}
+      complete:
+        value: ${{ jobs.report.outputs.complete }}
+
+permissions: {}
+
+jobs:
+  perf:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    permissions: {}
+    # Setup plus the 150-min run below plus the upload: the job outlives Playwright's global
+    # timeout, so a slow leg still writes and uploads its report. A healthy leg takes ~40 min.
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.matrix) }}
+    env:
+      BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      BEAMTALK_UAT_BASELINE_DIR: ${{ github.workspace }}/baseline
+      BEAMTALK_UAT_OTP: ${{ matrix.otp }}
+      BEAMTALK_UAT_LEG: perf-${{ matrix.target }}-otp${{ matrix.otp }}
+      # lib/perf-report.ts CI_RUNNER_CLASS: the report judges with the same class.
+      BEAMTALK_UAT_RUNNER_CLASS: github-hosted
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      # No `cache: npm`: a cache saved from this job could be restored into another one.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+
+      - name: Download the run's artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ inputs.artifact }}
+          path: resolved
+
+      - name: Download the baseline (the previous stable release)
+        if: inputs.baseline-artifact != ''
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ inputs.baseline-artifact }}
+          path: baseline
+
+      # setup-beam reads the OTP builds index; it gets this job's token, which has no
+      # permissions (`permissions: {}`). No tool cache save.
+      - name: Install Erlang/OTP ${{ matrix.otp }}
+        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          version-type: loose
+
+      - name: Install the toolchain from the artifact
+        shell: bash
+        run: npm run install-toolchain
+
+      # sha256 re-checked against the baseline's manifest; no baseline is a notice, not a failure.
+      - name: Install the baseline
+        shell: bash
+        run: npx tsx scripts/prepare-baseline.ts
+
+      # Playwright's exit code is not the result: the report job decides. One worker, so the
+      # measurements never contend with each other. The tag comes from the resolve job
+      # (trusted), via the environment, never inline.
+      - name: Run the perf suite (third-party code from here on)
+        shell: bash
+        env:
+          SUITE_GREP: ${{ matrix.grep }}
+        run: |
+          case "$SUITE_GREP" in @perf) ;; *) echo "::error::unexpected perf grep '$SUITE_GREP'"; exit 1 ;; esac
+          npx playwright test --project=bench --grep "$SUITE_GREP" --workers=1 --trace off --global-timeout=9000000 \
+            || echo "playwright exited $? -- the report job decides"
+
+      - name: Upload JUnit, report and records (data for the report job)
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          # lib/perf-report.ts perfArtifact
+          name: perf-report-${{ matrix.target }}-otp${{ matrix.otp_role }}
+          path: |
+            test-results/report.json
+            test-results/junit-*.xml
+            test-results/bench/*.json
+          retention-days: 30
+          if-no-files-found: warn
+          overwrite: true
+
+  # Reads the perf legs' artifacts as data; never runs anything from them.
+  report:
+    name: Perf report
+    needs: perf
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      verdict: ${{ steps.report.outputs.verdict }}
+      complete: ${{ steps.report.outputs.complete }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+
+      - name: Download the perf legs' artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: perf-report-*
+          path: perf-artifacts
+
+      - name: Compute the perf result (artifacts as data)
+        id: report
+        env:
+          PERF_MATRIX: ${{ inputs.matrix }}
+          ARTIFACTS_DIR: perf-artifacts
+          OUT_DIR: perf-out
+          BEAMTALK_UAT_CHANNEL: ${{ inputs.channel }}
+          BEAMTALK_UAT_VERSION_LABEL: ${{ inputs.version }}
+          BEAMTALK_UAT_TAG: ${{ inputs.tag }}
+        run: npx tsx scripts/perf-report.ts
+
+      # triage.yml (BT-5309) files Bugs from `report-*` artifacts: one per perf leg, shaped like
+      # a gate leg's, with the gate result THIS job computed (a breach is class `performance`).
+      # A fixed step per target, because an upload step cannot loop.
+      - if: steps.report.outputs.triage_linux_x86_64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_linux_x86_64 }}-${{ github.run_attempt }}
+          path: perf-out/triage/${{ steps.report.outputs.triage_linux_x86_64 }}
+          retention-days: 14
+          overwrite: true
+      - if: steps.report.outputs.triage_macos_arm64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_macos_arm64 }}-${{ github.run_attempt }}
+          path: perf-out/triage/${{ steps.report.outputs.triage_macos_arm64 }}
+          retention-days: 14
+          overwrite: true
+      - if: steps.report.outputs.triage_macos_x86_64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_macos_x86_64 }}-${{ github.run_attempt }}
+          path: perf-out/triage/${{ steps.report.outputs.triage_macos_x86_64 }}
+          retention-days: 14
+          overwrite: true
+      - if: steps.report.outputs.triage_windows_x86_64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_windows_x86_64 }}-${{ github.run_attempt }}
+          path: perf-out/triage/${{ steps.report.outputs.triage_windows_x86_64 }}
+          retention-days: 14
+          overwrite: true
+
+      - name: Upload the perf gate results (read by graduate.yml)
+        uses: actions/upload-artifact@v5
+        with:
+          name: gate-result-perf
+          path: perf-out/gate-result-perf-*.json
+          retention-days: 30
+          if-no-files-found: ignore
+          overwrite: true
+
+      # The records, recomputed: what BT-5321b's calibration reads from 10 nightlies.
+      - name: Upload the perf summary
+        uses: actions/upload-artifact@v5
+        with:
+          name: perf-summary
+          path: perf-out/perf-report.json
+          retention-days: 90
+          overwrite: true
