@@ -246,7 +246,10 @@ test('--upgrade-from reports an unmigrated shape bump as an error', TAGS, async 
 // BT-5406's permanent regression test (found by the adversarial layer, BT-5319): an operator
 // starts the node, waits for `ping`, then calls `rpc` on the release's OWN class (`Counter`,
 // not the built-in `Beamtalk`). The first rpc after the first pong must reach it.
-test('once ping answers, rpc reaches the release\'s own classes (BT-5406)', async ({ uat }) => {
+// `@max-otp` but not yet `@fast`: ci.yml's required "Smoke vs edge" check runs the `@fast`
+// journeys with no gate result, so a test red on a filed Bug there would fail every PR. Tag it
+// `@fast` (like the other J4 tests) when BT-5406 ships.
+test('once ping answers, rpc reaches the release\'s own classes (BT-5406)', { tag: '@max-otp' }, async ({ uat }) => {
   const { project, env } = await setup(uat);
   const rel = await uat.step('beamtalk release', () => build(uat, project, env), BUILD_STEP);
   await onPrivateEpmd(uat, env);

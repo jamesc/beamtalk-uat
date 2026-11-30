@@ -134,19 +134,30 @@ test('a J3 test that did not run on its leg is an error (and a blocking one fail
 // ── @thirdparty: registry code only in the isolated jobs (ADR § 7) ──────────
 
 /**
- * The source of every test in `src` that is NOT tagged @thirdparty: from its `test(` call to
- * the next `test(` call (or the end). The file's header (imports, helpers) is not a test.
+ * Everything in `src` outside the bodies of its @thirdparty tests: the header (imports and
+ * helpers), every gated test and every helper between tests. An isolated test's body runs from
+ * its `test(` call to the `});` that closes it at the start of a line. Only that text may
+ * touch the registry, so a helper that fetches registry code cannot hide in the header, or
+ * after an isolated test, and be called from a gated one.
  */
-function gatedTestSources(src: string): string[] {
-  const starts = [...src.matchAll(/^\s*test\(/gm)].map((m) => m.index!);
-  // The options are `{ tag: ... }` inline, or a constant naming such an object.
-  const isolated = (body: string) => {
-    const m = /^\s*test\(\s*(?:(['"`]).*?\1|[\w.[\]]+),\s*(\{[^}]*\}|[A-Z_]+)\s*,/.exec(body);
-    if (!m) return false;
-    const opts = /^[A-Z_]+$/.test(m[2]!) ? (new RegExp(`^const ${m[2]} = (\\{[^}]*\\});`, 'm').exec(src)?.[1] ?? '') : m[2]!;
-    return /['"]@thirdparty['"]/.test(opts);
+function outsideIsolatedTests(src: string): string {
+  const optsOf = (call: string) => {
+    const m = /^test\(\s*(?:(['"`]).*?\1|[\w.[\]]+),\s*(\{[^}]*\}|[A-Z_]+)\s*,/.exec(call);
+    if (!m) return '';
+    return /^[A-Z_]+$/.test(m[2]!) ? (new RegExp(`^const ${m[2]} = (\\{[^}]*\\});`, 'm').exec(src)?.[1] ?? '') : m[2]!;
   };
-  return starts.map((at, i) => src.slice(at, starts[i + 1] ?? src.length)).filter((body) => !isolated(body));
+  let rest = '';
+  let at = 0;
+  for (const m of src.matchAll(/^test\(/gm)) {
+    if (m.index! < at) continue;
+    const end = src.indexOf('\n});', m.index!);
+    if (end < 0) throw new Error(`a test( call with no closing \`});\` at the start of a line: ${src.slice(m.index!, m.index! + 80)}`);
+    if (!/['"]@thirdparty['"]/.test(optsOf(src.slice(m.index!)))) continue;
+    rest += src.slice(at, m.index!);
+    at = end + '\n});'.length;
+  }
+  // The tag constants the isolated tests name (`const ISOLATED = { tag: [...] };`) are theirs too.
+  return (rest + src.slice(at)).replace(/^const [A-Z_]+ = \{ tag: \[[^\]]*\] \};$/gm, '');
 }
 
 /** `test(` calls of a test file and the options text before their body. */
@@ -168,15 +179,14 @@ test('every test of an isolated suite carries @thirdparty and its own suite tag'
 test('no other listed test touches the registry or claims an isolated tag', () => {
   const isolated = new Set<string>(Object.values(ISOLATED_SUITES).map((s) => s.file));
   // A per-test isolated suite's directory (the adversarial layer, BT-5319) mixes isolated and
-  // gated tests in one file: there each TEST that is not tagged @thirdparty is checked, its
-  // source from its `test(` call to the next one.
+  // gated tests in one file: there everything but the @thirdparty tests' own bodies is checked.
   const perTest = new Set<string>(Object.values(ISOLATED_TEST_SUITES).map((s) => s.dir));
   for (const project of LISTED_PROJECTS) {
     for (const f of readdirSync(join(ROOT, 'tests', project)).filter((n) => n.endsWith('.test.ts'))) {
       const rel = `${project}/${f}`;
       if (isolated.has(rel)) continue;
       const file = readFileSync(join(ROOT, 'tests', rel), 'utf8');
-      for (const src of perTest.has(project) ? gatedTestSources(file) : [file]) {
+      for (const src of perTest.has(project) ? [outsideIsolatedTests(file)] : [file]) {
         // registry code is fetched by `deps add` (or the registry/canary helpers); a test that
         // does that belongs in ISOLATED_SUITES (or is an isolated member), run only by j9.yml.
         expect(src, rel).not.toMatch(/['"]deps['"],\s*['"](add|update)['"]|lib\/(registry|canary)\.ts/);

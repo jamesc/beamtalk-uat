@@ -70,6 +70,8 @@ test('launcher rpc and eval pass shell and cmd.exe metacharacters through verbat
   }, BUILD);
   const p = await payload(uat, 'launcher');
   const args = hostileArgs(p.command.replace(/^node /, ''), p.marker);
+  // Every launcher verb below, eval included, on this test's own epmd port (lib/node.ts).
+  Object.assign(rel.env, epmdPortEnv(await uat.privateEpmd()));
 
   await uat.step('eval (no node): each hostile argument is an argument, and runs nothing', async () => {
     for (const [what, arg] of Object.entries(args)) {
@@ -79,7 +81,6 @@ test('launcher rpc and eval pass shell and cmd.exe metacharacters through verbat
     }
   }, { timeoutMs: 180_000 });
 
-  Object.assign(rel.env, epmdPortEnv(await uat.privateEpmd()));
   // Ready is "rpc reaches Echo", not "ping answers": ping answers before the release's own
   // classes are loaded (BT-5406), and this test is about the argument, not that window.
   const node = await uat.step('start the node, until rpc reaches Echo', async () => {

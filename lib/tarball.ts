@@ -93,7 +93,7 @@ export function listTar(tar: Buffer): TarEntry[] {
     if (h.every((b) => b === 0)) break;
     const str = (a: number, b: number) => h.subarray(a, b).toString('utf8').replace(/\0.*$/s, '');
     const size = parseInt(str(124, 136).trim() || '0', 8);
-    const type = String.fromCharCode(h[156]!) || '0';
+    const type = h[156] ? String.fromCharCode(h[156]) : '0'; // NUL: an old-style regular file
     const body = tar.subarray(off + BLOCK, off + BLOCK + size);
     off += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
     if (type === 'L') longName = body.toString('utf8').replace(/\0.*$/s, '');

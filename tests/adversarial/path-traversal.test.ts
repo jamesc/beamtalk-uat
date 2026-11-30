@@ -23,7 +23,7 @@
 // toolchain ever stopped refusing it, a developer's machine is not where to find out.
 
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative } from 'node:path';
 import { bareRemote, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
@@ -134,21 +134,22 @@ test('a fetched package cannot pull in a path dependency from outside its own ch
     { file: 'evilrel.toml', toml: indexEntry('evilrel', { git: relPkg.url, tag: relPkg.tag }) },
   ]);
   const env = registryEnv(uat, index);
-  await uat.step('a consumer project', async () => {
-    const r = await uat.bt(['new', 'consumer']);
-    expect(r.code, out(r)).toBe(0);
-  });
+  // One fresh consumer per case, at the path the relative form was computed for, so one
+  // case's dependency never answers for the other's.
   for (const name of ['evilabs', 'evilrel']) {
-    await uat.step(`deps add ${name}, build: refused, naming the escaping path dependency`, async () => {
+    await uat.step(`a fresh consumer; deps add ${name}, build: refused, naming the escaping path dependency`, async () => {
+      await rm(project, { recursive: true, force: true });
+      const created = await uat.bt(['new', 'consumer']);
+      expect(created.code, out(created)).toBe(0);
       const add = await uat.bt(['deps', 'add', name], { cwd: project, env, timeoutMs: 60_000 });
       const build = add.code === 0 ? await uat.bt(['build'], { cwd: project, env, timeoutMs: 120_000 }) : add;
       expect(build.code, `deps add:\n${out(add)}\nbuild:\n${out(build)}`).not.toBe(0);
       expect(build.stderr, out(build)).toContain('victim');
-      // The victim's code was not compiled into the consumer.
-      const compiled = (await listFiles(join(project, '_build'))).filter((f) => /victim/i.test(f) && !f.startsWith(`deps/${name}/`));
+      // The victim's code was not compiled into the consumer (a refusal may leave no _build at all).
+      const built = existsSync(join(project, '_build')) ? await listFiles(join(project, '_build')) : [];
+      const compiled = built.filter((f) => /victim/i.test(f) && !f.startsWith(`deps/${name}/`));
       expect(compiled, 'the outside package was built into the consumer').toEqual([]);
     }, BUILD);
-    await uat.bt(['deps', 'list'], { cwd: project, env }); // transcript only: what the consumer resolved
   }
   await uat.step('the package outside was not touched', async () => {
     expect(await snapshot(victim)).toEqual(before);
@@ -166,7 +167,7 @@ test('deps add --path refuses what is not a package (/, ~, an ancestor, itself),
   });
   const neighbour = await snapshot(outside);
   await writeFile(join(uat.env.home, 'precious.txt'), 'the user\'s own file\n');
-  const home = await snapshot(uat.env.home);
+  const home = await snapshot(uat.env.home, HOME_STATE);
   const manifest = await readFile(join(project, 'beamtalk.toml'), 'utf8');
   // An empty local index: nothing here may reach a real registry.
   const env = registryEnv(uat, await localRegistry(uat, []));
@@ -193,7 +194,7 @@ test('deps add --path refuses what is not a package (/, ~, an ancestor, itself),
     const r = await uat.bt(['build'], { cwd: project, env, timeoutMs: 120_000 });
     expect(r.code, out(r)).toBe(0);
     expect(await snapshot(outside), 'files written into the outside package').toEqual(neighbour);
-    expect(await snapshot(uat.env.home, ['.cache', '.config', '.local', 'AppData', '.beamtalk']), 'files written into HOME').toEqual(home);
+    expect(await snapshot(uat.env.home, HOME_STATE), 'files written into HOME').toEqual(home);
   }, BUILD);
 });
 
@@ -256,16 +257,19 @@ test('--upgrade-from a release tarball with ../, absolute or symlinked members i
   });
 });
 
+/** What a toolchain may write under HOME on its own (caches, config): not the user's files. */
+const HOME_STATE = ['.cache', '.config', '.local', 'AppData', '.beamtalk'];
+
 /** `release --output <dir>` (and with --force-output): refused, and the directory is untouched. */
-async function refusesOutput(uat: Uat, project: string, label: string, dir: string, watch?: string): Promise<void> {
-  const before = watch ? await snapshot(watch) : undefined;
+async function refusesOutput(uat: Uat, project: string, label: string, dir: string, watch?: string, skip: string[] = []): Promise<void> {
+  const before = watch ? await snapshot(watch, skip) : undefined;
   for (const force of [[], ['--force-output']]) {
     await uat.step(`release --output ${label} ${force.join(' ')}: refused`.trim(), async () => {
       const r = await uat.bt(['release', '--output', dir, ...force], { cwd: project, timeoutMs: 150_000 });
       expect(r.code, out(r)).toBe(1);
       expect(r.stderr, out(r)).toMatch(/refusing to use it/);
       expect(r.stderr, out(r)).toMatch(/--output/);
-      if (watch) expect(await snapshot(watch), `${label} after a refused --output`).toEqual(before);
+      if (watch) expect(await snapshot(watch, skip), `${label} after a refused --output`).toEqual(before);
     }, BUILD);
   }
 }
@@ -280,7 +284,7 @@ test('release --output refuses ~, /, the project root and src/, and leaves them 
   // The project with its sources, without _build (which a refused release may still build into).
   const sources = async () => snapshot(project, ['_build']);
   const src = await sources();
-  await refusesOutput(uat, project, '~', uat.env.home, uat.env.home);
+  await refusesOutput(uat, project, '~', uat.env.home, uat.env.home, HOME_STATE);
   await refusesOutput(uat, project, '<project root>', project);
   await refusesOutput(uat, project, '.', '.');
   await refusesOutput(uat, project, 'src', 'src', join(project, 'src'));

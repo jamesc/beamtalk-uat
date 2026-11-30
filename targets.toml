@@ -114,8 +114,9 @@ cadences = ["edge-hourly", "nightly", "weekly"]
 # The adversarial tests that point the toolchain at a malicious registry or index entry
 # (`isolated = "adv"` below, tagged @thirdparty @adv) run in j9.yml's isolated jobs like J9
 # and J3, never in a gate leg. Their fixtures are local (a local-directory index, a bare-git
-# remote); nothing is sent to a real service. Linux on every cadence (edge-hourly carries
-# the fast ones); macOS and Windows nightly and weekly.
+# remote); nothing is sent to a real service. Linux on every cadence (edge-hourly runs every
+# isolated test: none is in the fast set, which excludes @thirdparty); macOS and Windows on
+# nightly, release and weekly.
 
 [[adv.leg]]
 target = "linux-x86_64"
@@ -134,7 +135,7 @@ cadences = ["nightly", "release", "weekly"]
 
 # ── Gated tests (ADR 0154 § 10) ──────────────────────────────────────────
 # One [[test]] per test in the gated projects (lib/targets.ts GATED_PROJECTS: `smoke`,
-# `cli`, `journeys`) and nothing else: the
+# `cli`, `journeys`, `adversarial`) and `promotion`, and nothing else: the
 # `harness` project tests the harness itself and is not gated here. The runner
 # (scripts/governance/gate-result.ts) reads this file, and a test that runs but is not
 # listed fails its leg, so a new test cannot slip in un-classified.
