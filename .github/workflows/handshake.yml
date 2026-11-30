@@ -72,7 +72,7 @@ jobs:
       # The newest `handshake-input-<n>` with n <= this attempt, across EVERY page of the run's
       # artifacts (BT-5385: a single page of 100 silently missed it): a re-run of failed jobs
       # that did not re-run the `result` job (only the legacy `report` failed, say) keeps the
-      # earlier attempt's input. A `beamtalk-release` (legacy) dispatch has none: nothing to
+      # earlier attempt's input. A run that was not a `beamtalk-artifact` dispatch has none: nothing to
       # send. A listing that cannot be read fails the run.
       - name: Find the run's handshake input
         id: lookup

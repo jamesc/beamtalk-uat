@@ -6,8 +6,8 @@
  *
  * `beamtalk-artifact` is the new `repository_dispatch` payload sent by beamtalk's
  * edge.yml / nightly.yml / release.yml (built by scripts/ci/uat-dispatch-payload.sh).
- * `beamtalk-release` is the legacy `{version, tag}` payload, accepted until the
- * release after Phase 0 ships.
+ * It is the only dispatch type gate.yml accepts: the legacy `beamtalk-release` payload is
+ * gone (BT-5335; beamtalk stopped sending it in BT-5313).
  */
 import { z } from 'zod';
 
@@ -50,13 +50,6 @@ export const ArtifactPayload = z.object({
     .optional(),
 });
 export type ArtifactPayload = z.infer<typeof ArtifactPayload>;
-
-/** Legacy `beamtalk-release` payload: `{ "version": "0.4.0", "tag": "v0.4.0" }`. */
-export const LegacyReleasePayload = z.object({
-  version: z.string().min(1),
-  tag: z.string().regex(/^v\d/, 'release tag must look like vX.Y.Z'),
-});
-export type LegacyReleasePayload = z.infer<typeof LegacyReleasePayload>;
 
 /**
  * `uat-gate`: the repository_dispatch uat sends BACK to jamesc/beamtalk when a release

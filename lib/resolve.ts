@@ -17,7 +17,6 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   ArtifactPayload,
-  LegacyReleasePayload,
   Manifest,
   OtpWindow,
   TargetName,
@@ -115,7 +114,6 @@ export class ReleaseIntegrityError extends Error {
 
 export type ResolveInput =
   | { kind: 'payload'; payload: ArtifactPayload }
-  | { kind: 'legacy'; payload: LegacyReleasePayload }
   | { kind: 'selector'; selector: Selector };
 
 const TOOLCHAIN_RE = /^beamtalk-(?!ide-)([^/]+)-(linux-x86_64|macos-arm64|macos-x86_64|windows-x86_64)\.(tar\.gz|zip)$/;
@@ -144,9 +142,6 @@ export function inputFromEvent(ev: {
   if (ev.eventName === 'repository_dispatch') {
     if (ev.eventAction === 'beamtalk-artifact') {
       return { kind: 'payload', payload: ArtifactPayload.parse(ev.payload) };
-    }
-    if (ev.eventAction === 'beamtalk-release') {
-      return { kind: 'legacy', payload: LegacyReleasePayload.parse(ev.payload) };
     }
     throw new Error(`unsupported repository_dispatch type: ${ev.eventAction ?? '(none)'}`);
   }
@@ -209,25 +204,13 @@ async function plan(input: ResolveInput, src: ReleaseSource, scratch: string): P
     };
   }
 
-  let tag: string;
-  let channel: Channel;
-  let version: string;
-  let source: Plan['source'];
-  if (input.kind === 'legacy') {
-    tag = input.payload.tag;
-    channel = 'release';
-    version = input.payload.version;
-    source = 'legacy';
-  } else {
-    const sel = input.selector;
-    if (sel.kind === 'local') throw new Error('a local: selector has nothing to resolve');
-    tag = sel.kind === 'latest' ? await src.latestTag() : sel.tag;
-    channel = sel.kind === 'edge' ? 'edge' : sel.kind === 'nightly' ? 'nightly' : 'release';
-    version = tag.replace(/^v/, '');
-    source = 'selector';
-  }
+  const sel = input.selector;
+  if (sel.kind === 'local') throw new Error('a local: selector has nothing to resolve');
+  const tag = sel.kind === 'latest' ? await src.latestTag() : sel.tag;
+  const channel: Channel = sel.kind === 'edge' ? 'edge' : sel.kind === 'nightly' ? 'nightly' : 'release';
+  const version = tag.replace(/^v/, '');
 
-  // No payload `assets` map: take the toolchain archives from the release listing
+  // A selector has no payload `assets` map: take the toolchain archives from the release listing
   // and verify them against GitHub's digest, else the published `.sha256` sidecar.
   const listed = await src.listAssets(tag);
   const expected = new Map<string, string | null>();
@@ -244,7 +227,7 @@ async function plan(input: ResolveInput, src: ReleaseSource, scratch: string): P
     throw new Error(`release ${tag} has no toolchain archives; its assets are: ${listed.map((a) => a.name).join(', ') || '(none)'}`);
   }
 
-  return { source, channel, version, tag, otp: await otpFor(src, channel === 'release' ? tag : 'main'), expected };
+  return { source: 'selector', channel, version, tag, otp: await otpFor(src, channel === 'release' ? tag : 'main'), expected };
 }
 
 /**
