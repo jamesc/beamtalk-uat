@@ -1413,6 +1413,12 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
+id = "journeys/j6-live-dev.test.ts::J6: the LSP without a workspace (AST mode) hovers, completes, outlines and goes to a dependency's definition"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
 id = "journeys/j6-live-dev.test.ts::J6: the LSP exits on the exit notification after shutdown, as the protocol says"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]

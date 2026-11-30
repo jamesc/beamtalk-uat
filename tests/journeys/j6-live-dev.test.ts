@@ -123,6 +123,12 @@ test('J6: an agent evaluates, saves a method, tests it and flushes it to disk ov
     agent = await uat.step('the SDK client connects to beamtalk-mcp --start', async () => McpAgent.connect(uat, dir, { timeoutMs: 150_000 }), SLOW);
     const a = agent;
 
+    await uat.step('the workspace --start booted already has the project\'s classes', async () => {
+      const r = await a.call('evaluate', { code: 'Counter spawn increment' });
+      expect(r.isError, toolText(r)).not.toBe(true);
+      expect(toolText(r).trim()).toBe('1');
+    }, SLOW);
+
     await uat.step('the agent writes a test, then load_project loads sources and tests', async () => {
       await writeSource(dir, 'test/decrement_test.bt', DECREMENT_TEST);
       const r = await a.call('load_project', { path: '.', include_tests: true });
@@ -245,6 +251,60 @@ test('J6: MCP test on a test file that does not exist is an error, not a green r
 
 const isProblem = (d: Diagnostic) => d.severity === Severity.Error || d.severity === Severity.Warning;
 
+type Location = { uri: string; range: { start: Position } };
+const firstLocation = (res: Location | Location[] | null) => (Array.isArray(res) ? res[0] : res);
+
+/**
+ * Hover, completion, documentSymbol and go-to-definition on fixtures/j6_app's geometry.bt
+ * (open in `l` as `uri`, content `text`), in whichever mode the server is in. These carry
+ * the contracts of j6-interim's four LSP tests (hover says what a class extends, completion
+ * offers `self`, definition lands in the defining file, the outline lists the methods), and
+ * add the dependency: its class in hover and completion, definition into its source.
+ */
+async function editorFeatures(uat: Uat, l: LspClient, uri: string, text: string): Promise<void> {
+  const dep = await readFile(join(uat.env.work, 'j6_shapes', 'src', 'square.bt'), 'utf8');
+
+  await uat.step('hover on the dependency\'s class says what it extends and lists its methods', async () => {
+    const res = await l.request<{ contents: { value?: string } | string } | null>('textDocument/hover', { textDocument: { uri }, position: positionOf(text, 'Square side:', 2) });
+    const value = typeof res?.contents === 'string' ? res.contents : (res?.contents?.value ?? '');
+    expect(value, JSON.stringify(res)).toContain('Square');
+    expect(value, JSON.stringify(res)).toMatch(/Extends:.*Value/);
+    expect(value, JSON.stringify(res)).toContain('area');
+  });
+
+  await uat.step('completion offers self and the dependency\'s class', async () => {
+    const res = await l.request<{ label: string }[] | { items: { label: string }[] } | null>('textDocument/completion', { textDocument: { uri }, position: positionOf(text, '(Square side:', 1) });
+    const labels = (Array.isArray(res) ? res : (res?.items ?? [])).map((i) => i.label);
+    expect(labels).toContain('self');
+    expect(labels).toContain('Square');
+  });
+
+  await uat.step('documentSymbol outlines the class and its method', async () => {
+    const res = await l.request<{ name: string; children?: { name: string }[] }[] | null>('textDocument/documentSymbol', { textDocument: { uri } });
+    const geo = (res ?? []).find((s) => s.name.startsWith('Geometry'));
+    expect(geo, JSON.stringify(res)).toBeDefined();
+    expect((geo!.children ?? []).map((c) => c.name)).toContain('area');
+  });
+
+  await uat.step('go to definition of the project\'s own class lands in its file', async () => {
+    const loc = firstLocation(await l.request<Location | Location[] | null>('textDocument/definition', { textDocument: { uri }, position: positionOf(text, 'subclass: Geometry', 12) }));
+    expect(loc?.uri, JSON.stringify(loc)).toMatch(/\/j6_app\/src\/geometry\.bt$/);
+    expect(loc!.range.start.line).toBe(positionOf(text, 'subclass: Geometry').line);
+  });
+
+  await uat.step('go to definition of the dependency\'s class lands in its source', async () => {
+    const loc = firstLocation(await l.request<Location | Location[] | null>('textDocument/definition', { textDocument: { uri }, position: positionOf(text, 'Square side:', 2) }));
+    expect(loc?.uri, JSON.stringify(loc)).toMatch(/\/j6_shapes\/src\/square\.bt$/);
+    expect(loc!.range.start.line).toBe(positionOf(dep, 'Value subclass: Square').line);
+  });
+
+  await uat.step('go to definition of a dependency\'s method lands on it', async () => {
+    const loc = firstLocation(await l.request<Location | Location[] | null>('textDocument/definition', { textDocument: { uri }, position: positionOf(text, ') area', 3) }));
+    expect(loc?.uri, JSON.stringify(loc)).toMatch(/\/j6_shapes\/src\/square\.bt$/);
+    expect(loc!.range.start.line).toBe(positionOf(dep, 'area -> Integer').line);
+  });
+}
+
 test('J6: the LSP in workspace mode reports a type error, hovers, completes, outlines and goes to a dependency\'s definition', { tag: TAGS }, async ({ uat }) => {
   await stageFixture('j6_shapes', join(uat.env.work, 'j6_shapes'));
   const dir = await stageFixture('j6_app', join(uat.env.work, 'j6_app'));
@@ -299,41 +359,7 @@ test('J6: the LSP in workspace mode reports a type error, hovers, completes, out
       await l.waitForDiagnostics(uri, at, (d) => !d.some(isProblem));
     });
 
-    await uat.step('hover on the dependency\'s class shows its methods', async () => {
-      const res = await l.request<{ contents: { value?: string } | string } | null>('textDocument/hover', { textDocument: { uri }, position: positionOf(text, 'Square side:', 2) });
-      const value = typeof res?.contents === 'string' ? res.contents : (res?.contents?.value ?? '');
-      expect(value, JSON.stringify(res)).toContain('Square');
-      expect(value, JSON.stringify(res)).toContain('area');
-    });
-
-    await uat.step('completion offers the dependency\'s class', async () => {
-      const res = await l.request<{ label: string }[] | { items: { label: string }[] } | null>('textDocument/completion', { textDocument: { uri }, position: positionOf(text, '(Square side:', 1) });
-      const labels = (Array.isArray(res) ? res : (res?.items ?? [])).map((i) => i.label);
-      expect(labels).toContain('Square');
-    });
-
-    await uat.step('documentSymbol outlines the class and its method', async () => {
-      const res = await l.request<{ name: string; children?: { name: string }[] }[] | null>('textDocument/documentSymbol', { textDocument: { uri } });
-      const geo = (res ?? []).find((s) => s.name.startsWith('Geometry'));
-      expect(geo, JSON.stringify(res)).toBeDefined();
-      expect((geo!.children ?? []).map((c) => c.name)).toContain('area');
-    });
-
-    await uat.step('go to definition of the dependency\'s class lands in its source', async () => {
-      const res = await l.request<{ uri: string; range: { start: Position } } | { uri: string; range: { start: Position } }[] | null>('textDocument/definition', { textDocument: { uri }, position: positionOf(text, 'Square side:', 2) });
-      const loc = Array.isArray(res) ? res[0] : res;
-      expect(loc?.uri, JSON.stringify(res)).toMatch(/\/j6_shapes\/src\/square\.bt$/);
-      const dep = await readFile(join(uat.env.work, 'j6_shapes', 'src', 'square.bt'), 'utf8');
-      expect(loc!.range.start.line).toBe(positionOf(dep, 'Value subclass: Square').line);
-    });
-
-    await uat.step('go to definition of a dependency\'s method lands on it', async () => {
-      const res = await l.request<{ uri: string; range: { start: Position } } | { uri: string; range: { start: Position } }[] | null>('textDocument/definition', { textDocument: { uri }, position: positionOf(text, ') area', 3) });
-      const loc = Array.isArray(res) ? res[0] : res;
-      expect(loc?.uri, JSON.stringify(res)).toMatch(/\/j6_shapes\/src\/square\.bt$/);
-      const dep = await readFile(join(uat.env.work, 'j6_shapes', 'src', 'square.bt'), 'utf8');
-      expect(loc!.range.start.line).toBe(positionOf(dep, 'area -> Integer').line);
-    });
+    await editorFeatures(uat, l, uri, text);
 
     await uat.step('shutdown, exit and the end of its input stop the server with code 0 (as an editor stops it)', async () => {
       expect(await l.shutdown({ endInput: true })).toBe(0);
@@ -347,6 +373,30 @@ test('J6: the LSP in workspace mode reports a type error, hovers, completes, out
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
     }
+  }
+});
+
+test('J6: the LSP without a workspace (AST mode) hovers, completes, outlines and goes to a dependency\'s definition', { tag: TAGS }, async ({ uat }) => {
+  // What an editor gets before any workspace runs: j6-interim's LSP contracts (which run in
+  // this mode), on a project with a dependency.
+  await stageFixture('j6_shapes', join(uat.env.work, 'j6_shapes'));
+  const dir = await stageFixture('j6_app', join(uat.env.work, 'j6_app'));
+  const lsp = await LspClient.spawn(uat, dir);
+  try {
+    await uat.step('initialize', async () => {
+      await lsp.initialize(dir);
+    });
+    const since = lsp.published.length;
+    const { uri, text } = await lsp.open(join(dir, 'src', 'geometry.bt'));
+    await uat.step('the clean file publishes no problems', async () => {
+      await lsp.waitForDiagnostics(uri, since, (d) => !d.some(isProblem));
+    });
+    await editorFeatures(uat, lsp, uri, text);
+    await uat.step('shutdown, exit and the end of its input stop the server with code 0', async () => {
+      expect(await lsp.shutdown({ endInput: true })).toBe(0);
+    });
+  } finally {
+    await lsp.stop();
   }
 });
 
