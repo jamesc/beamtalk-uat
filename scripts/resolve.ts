@@ -20,6 +20,14 @@
  *   FAST_OTP_ROLE   min | max
  *   FAST_SHARDS     shard count
  *
+ * Local artifact (pr-gate.yml, BT-5327): with LOCAL_ARTIFACT_DIR set (the caller's bundle,
+ * already downloaded there), nothing is fetched from a release: the FAST_TARGET archive in that
+ * directory is verified against LOCAL_SHA256 (or its `.sha256` sidecar) and the fast matrix is
+ * built from it. LAYERS, when set, must be `edge-fast`: the only set a PR build runs.
+ *   LOCAL_ARTIFACT_DIR  directory holding beamtalk-<version>-<target>.<ext> [+ .sha256, otp-support.toml]
+ *   LOCAL_SHA256        the archive's sha256 (wins over a sidecar)
+ *   LAYERS              edge-fast
+ *
  * Post-promotion (post-promotion.yml, BT-5314): with POST_PROMOTION=true, the matrix is
  * one leg per target (J1 unflagged), and there are no J9 legs.
  */
@@ -40,6 +48,7 @@ import {
   inputFromEvent,
   j9Cadence,
   resolve,
+  resolveLocalArtifact,
   type FastSet,
 } from '../lib/resolve.ts';
 
@@ -50,6 +59,10 @@ function output(k: string, v: string): void {
 
 async function main(): Promise<void> {
   const outDir = process.env.OUT_DIR || 'resolved';
+  const layers = process.env.LAYERS;
+  if (layers !== undefined && layers !== '' && layers !== 'edge-fast') {
+    throw new Error(`unsupported layers ${JSON.stringify(layers)}: a PR build runs only the edge-fast set`);
+  }
   const input = inputFromEvent({
     eventName: process.env.EVENT_NAME || 'workflow_dispatch',
     eventAction: process.env.EVENT_ACTION,
@@ -58,7 +71,11 @@ async function main(): Promise<void> {
   });
   const fast = fastSet();
   try {
-    const manifest = await resolve(input, githubSource, outDir);
+    const localDir = process.env.LOCAL_ARTIFACT_DIR;
+    if (localDir && !fast) throw new Error('LOCAL_ARTIFACT_DIR needs FAST_TARGET: a caller-built bundle runs the fast set only');
+    const manifest = localDir
+      ? await resolveLocalArtifact({ dir: localDir, target: fast!.target, sha256: process.env.LOCAL_SHA256, otpSource: githubSource }, outDir)
+      : await resolve(input, githubSource, outDir);
     const postPromotion = process.env.POST_PROMOTION === 'true';
     if (fast && postPromotion) throw new Error('FAST_TARGET and POST_PROMOTION are exclusive');
     const matrix = fast ? buildFastMatrix(manifest, fast) : postPromotion ? buildPostPromotionMatrix(manifest) : buildMatrix(manifest);

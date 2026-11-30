@@ -5,7 +5,7 @@
 // vanished asset must end the run `superseded`, never green and never red.
 
 import { expect, test } from '@playwright/test';
-import { mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -17,6 +17,7 @@ import {
   buildMatrix,
   inputFromEvent,
   resolve,
+  resolveLocalArtifact,
 } from '../../lib/resolve.ts';
 import { loadTargets } from '../../lib/targets.ts';
 import { ArtifactPayload } from '../../schemas/index.ts';
@@ -237,5 +238,78 @@ test.describe('matrix', () => {
     expect(() => buildFastMatrix(m, { target: 'linux-x86_64', otp: 'min', shards: 2 }, loadTargets())).toThrow(/requires a windows-x86_64/);
     const e = await manifestFor('edge', ['linux-x86_64']);
     expect(() => buildFastMatrix(e, { target: 'linux-x86_64', otp: 'min', shards: 0 }, loadTargets())).toThrow(/shards/);
+  });
+});
+
+// ── `local:<artifact>`: a bundle the CALLER built in its own run (BT-5327) ────
+// pr-gate.yml downloads the caller's artifact into a directory; resolve verifies the target's
+// archive against a sha256 the caller passes or uploads beside it, and writes the same manifest.
+
+test.describe('local artifact (a caller-built bundle, pr-gate.yml)', () => {
+  const NAME = archiveName('linux-x86_64', '0.9.0-pr.7');
+  const BYTES = Buffer.from('a pr bundle');
+  const stage = async (files: Record<string, Buffer | string>) => {
+    const dir = await mkdtemp(join(tmpdir(), 'btuat-local-in-'));
+    for (const [n, b] of Object.entries(files)) await writeFile(join(dir, n), b);
+    return dir;
+  };
+  const run = async (files: Record<string, Buffer | string>, sha256?: string, src = new FakeSource({})) => {
+    const dir = await stage(files);
+    const outDir = await out();
+    return { m: await resolveLocalArtifact({ dir, target: 'linux-x86_64', sha256, otpSource: src }, outDir), outDir, src };
+  };
+
+  test('verifies the archive against the input sha256 and writes the manifest', async () => {
+    const { m, outDir } = await run({ [NAME]: BYTES }, sha(BYTES));
+    expect(m).toMatchObject({ source: 'selector', channel: 'edge', version: '0.9.0-pr.7', tag: 'local', unverified: [] });
+    expect(m.toolchains).toEqual({ 'linux-x86_64': NAME });
+    expect(m.assets[NAME]).toEqual({ sha256: sha(BYTES), size: BYTES.length });
+    expect(await readFile(join(outDir, 'assets', NAME))).toEqual(BYTES);
+    expect(JSON.parse(await readFile(join(outDir, 'manifest.json'), 'utf8')).tag).toBe('local');
+  });
+
+  test('takes the checksum from a `.sha256` sidecar the caller uploaded, and accepts upper case', async () => {
+    const { m } = await run({ [NAME]: BYTES, [`${NAME}.sha256`]: `${sha(BYTES).toUpperCase()}  ${NAME}\n` });
+    expect(m.assets[NAME]!.sha256).toBe(sha(BYTES));
+  });
+
+  test('the input sha256 wins over a sidecar', async () => {
+    await expect(run({ [NAME]: BYTES, [`${NAME}.sha256`]: sha(BYTES) }, sha('other'))).rejects.toThrow(ReleaseIntegrityError);
+  });
+
+  test('a mismatch is an integrity failure, never superseded', async () => {
+    const err = await run({ [NAME]: BYTES }, sha('tampered')).catch((e) => e);
+    expect(err).toBeInstanceOf(ReleaseIntegrityError);
+    expect(err).not.toBeInstanceOf(SupersededError);
+    expect(err.message).toContain(NAME);
+  });
+
+  test('no checksum at all is an error: there is no unverified path', async () => {
+    await expect(run({ [NAME]: BYTES })).rejects.toThrow(/sha256/);
+  });
+
+  test('a malformed input sha256 is rejected', async () => {
+    await expect(run({ [NAME]: BYTES }, 'abc123')).rejects.toThrow(/sha256/);
+  });
+
+  test('needs exactly one archive for the target; other targets are ignored', async () => {
+    await expect(run({}, sha(BYTES))).rejects.toThrow(/no linux-x86_64/);
+    await expect(run({ [NAME]: BYTES, [archiveName('linux-x86_64', '1.0.0')]: BYTES }, sha(BYTES))).rejects.toThrow(/more than one/);
+    const { m } = await run({ [NAME]: BYTES, [archiveName('macos-arm64', '0.9.0-pr.7')]: Buffer.from('mac') }, sha(BYTES));
+    expect(Object.keys(m.assets)).toEqual([NAME]);
+  });
+
+  test('the OTP window is the artifact\'s otp-support.toml when it carries one, else main\'s', async () => {
+    const src = new FakeSource({}, 'v1.0.0', { 'min-major': 27, 'max-major': 28 });
+    const spy = await run({ [NAME]: BYTES }, sha(BYTES), src);
+    expect(spy.m.otp).toEqual({ 'min-major': 27, 'max-major': 28 });
+    const own = await run({ [NAME]: BYTES, 'otp-support.toml': 'min-major = 28\nmax-major = 29\n' }, sha(BYTES), src);
+    expect(own.m.otp).toEqual({ 'min-major': 28, 'max-major': 29 });
+  });
+
+  test('is not a tagged release: a fast matrix is built from it like an edge publish', async () => {
+    const { m } = await run({ [NAME]: BYTES }, sha(BYTES));
+    const legs = buildFastMatrix(m, { target: 'linux-x86_64', otp: 'min', shards: 2 }, loadTargets());
+    expect(legs.map((l) => `${l.runner}@${l.otp} ${l.grep} ${l.shard}/${l.shards}`)).toEqual([`ubuntu-24.04@28 ${FAST_GREP} 1/2`, `ubuntu-24.04@28 ${FAST_GREP} 2/2`]);
   });
 });

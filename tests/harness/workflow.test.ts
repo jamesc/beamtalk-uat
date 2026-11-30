@@ -60,7 +60,7 @@ test('the gate, the fast set and `npm run uat` run every gated project', () => {
   const config = readFileSync(join(ROOT, 'playwright.config.ts'), 'utf8');
   const projects = [...config.matchAll(/^\s{6}name: '([^']+)'/gm)].map((m) => m[1]).sort();
   expect(projects).toEqual(['harness', PROMOTION_PROJECT, ...GATED_PROJECTS].sort());
-  for (const f of ['gate.yml', 'fast-set.yml', 'j9.yml']) expect(wf(f), f).not.toContain(`--project=${PROMOTION_PROJECT}`);
+  for (const f of ['gate.yml', 'fast-set.yml', 'pr-gate.yml', 'j9.yml']) expect(wf(f), f).not.toContain(`--project=${PROMOTION_PROJECT}`);
   for (const s of Object.values(pkg.scripts)) expect(s).not.toContain(`--project=${PROMOTION_PROJECT}`);
 });
 
@@ -108,10 +108,81 @@ test('edge-hourly macOS fast set: hourly, only if edge moved, macos-arm64 max-ma
 });
 
 test('every workflow that runs the journeys project excludes the third-party tests (@thirdparty: J9, J3; ADR 0154 § 7)', () => {
-  for (const f of ['gate.yml', 'fast-set.yml', 'ci.yml']) {
+  for (const f of ['gate.yml', 'fast-set.yml', 'pr-gate.yml', 'ci.yml']) {
     const lines = wf(f).split('\n').map((l, i, a) => (l.trimEnd().endsWith('\\') ? l + a[i + 1] : l));
     for (const l of lines.filter((x) => /playwright test/.test(x) || /args=\(/.test(x))) {
       if (/--project=journeys/.test(l)) expect(l, `${f}: ${l.trim()}`).toContain('--grep-invert @thirdparty');
     }
   }
+});
+
+// ── pr-gate.yml: the edge-fast set against a bundle a CALLER built (BT-5327) ──
+
+test.describe('pr-gate.yml (called from a beamtalk PR labelled ci:uat)', () => {
+  const raw = wf('pr-gate.yml');
+  const pg = raw.replace(/^\s*#.*$/gm, ''); // what runs, not what the comments say
+
+  test('is a workflow_call with the documented inputs and no secrets', () => {
+    expect(pg).toMatch(/on:\s*\n\s*workflow_call:/);
+    expect(pg).not.toMatch(/\n\s*(push|pull_request|repository_dispatch|workflow_dispatch|schedule):/);
+    const inputs = /workflow_call:\s*\n\s*inputs:\n([\s\S]*?)\n\npermissions:/.exec(pg)![1]!;
+    expect([...inputs.matchAll(/^ {6}(\w+):/gm)].map((m) => m[1])).toEqual(['version', 'layers', 'sha256', 'uat_ref']);
+    expect(pg).not.toMatch(/\n\s+secrets:/); // a called workflow takes no secrets it was not given: it declares none
+    expect(pg).not.toMatch(/secrets\.(?!GITHUB_TOKEN)/);
+  });
+
+  test('every job holds contents: read and nothing else (a called workflow runs with the caller\'s token)', () => {
+    for (const [, block] of pg.matchAll(/permissions:\s*\n((?:\s+[\w-]+: \w+\s*\n)+)/g)) {
+      expect(block!.trim().split('\n').map((l) => l.trim())).toEqual(['contents: read']);
+    }
+    expect(pg).not.toMatch(/: write\b/);
+    expect(pg).not.toContain('gh run cancel');
+    // Every job states its permissions explicitly (none inherits a wider default).
+    const jobs = pg.slice(pg.indexOf('\njobs:'));
+    expect([...jobs.matchAll(/^ {4}permissions:/gm)]).toHaveLength([...jobs.matchAll(/^ {2}\w[\w-]*:\n {4}name:/gm)].length);
+  });
+
+  test('checks out the UAT repo explicitly: github.repository in a called workflow is the CALLER', () => {
+    const checkouts = pg.split('actions/checkout@').slice(1);
+    expect(checkouts.length).toBeGreaterThanOrEqual(2);
+    for (const c of checkouts) {
+      expect(c.slice(0, 400)).toContain('repository: jamesc/beamtalk-uat');
+      expect(c.slice(0, 400)).toContain('ref: ${{ inputs.uat_ref }}');
+      expect(c.slice(0, 400)).toContain('persist-credentials: false');
+    }
+  });
+
+  test('the caller\'s artifact comes from the same run, by a validated name, and is hash-checked by resolve', () => {
+    expect(pg).toContain('actions/download-artifact');
+    expect(pg).not.toMatch(/run-id:/); // the caller's run IS this run
+    expect(pg).toMatch(/\^\[A-Za-z0-9\._-\]\+\$/); // the name is checked before it reaches `with:`
+    expect(pg).toContain('LOCAL_ARTIFACT_DIR');
+    expect(pg).toContain('LOCAL_SHA256: ${{ inputs.sha256 }}');
+    expect(pg).toContain('LAYERS: ${{ inputs.layers }}');
+  });
+
+  test('runs exactly the fast set on linux min-major, 2 shards, projects as gate.yml, third-party code never', () => {
+    expect(pg).toContain(projectArgs);
+    expect(pg).toContain('--grep "${{ matrix.grep }}" --grep-invert @thirdparty');
+    expect(pg).toContain('--shard="${{ matrix.shard }}/${{ matrix.shards }}"');
+    expect(pg).toContain('FAST_TARGET: linux-x86_64');
+    expect(pg).toContain('FAST_OTP_ROLE: min');
+    expect(pg).toContain('FAST_SHARDS: 2');
+    expect(pg).toContain("BEAMTALK_UAT_COMPLETE: 'false'");
+    expect(pg).toContain('scripts/governance/gate-result.ts');
+    expect(pg).not.toContain(`--project=${PROMOTION_PROJECT}`);
+    expect(pg).not.toMatch(/runs-on:.*-latest/);
+    expect(pg).not.toMatch(/uses: \.\/\.github\/workflows\/j9\.yml/);
+  });
+
+  test('no caches (a called job writes the caller\'s cache scope) and its artifacts cannot clash with the caller\'s', () => {
+    expect(pg).not.toMatch(/actions\/cache|cache: npm/);
+    for (const [, n] of pg.matchAll(/^\s+name: (uat-[^\n]+)$/gm)) expect(n).toContain('${{ github.run_attempt }}');
+    expect(pg).toContain('artifact: uat-pr-artifact-${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(pg).not.toMatch(/name: (report|beamtalk-artifact)-/);
+  });
+
+  test('a red blocking test fails the call, an incubating one does not (targets.toml decides, as in fast-set)', () => {
+    expect(pg).toMatch(/\[ "\$RESOLVE" = "success" \] && \[ "\$GATE" = "success" \]/);
+  });
 });
