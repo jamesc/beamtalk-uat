@@ -1,0 +1,257 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * J9, downstream canaries (ADR 0154 § 6, § 7, § 10): every registry package, at its
+ * latest tag and its default branch, built and tested by the candidate toolchain.
+ *
+ *   consumer  `beamtalk build` + `beamtalk test`. A red on the latest tag is
+ *             blocking-class: a user who depends on the package sees it.
+ *   werror    the same with `--warnings-as-errors` (the satellites' own CI). A red that
+ *             appears ONLY here is a new-warning finding: filed, never blocking.
+ *
+ * Each pass runs in a fresh copy of the checkout, so the second pass can never be
+ * a cache hit that hides a warning. Results are written per (package, ref) as a
+ * {@link CanaryRecord}, which is both the cache the four J9 tests share and the data
+ * the isolated report job reads (it never runs this code's output, only parses it).
+ *
+ * This code runs third-party code. It runs only in jobs with no secrets and no token
+ * permissions (§ 7); see .github/workflows/j9.yml.
+ */
+import { existsSync } from 'node:fs';
+import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  CanaryRecord,
+  type Diagnostic,
+  type IndexPackage,
+  type PassKind,
+  type PassResult,
+  type RefKind,
+} from '../schemas/index.ts';
+import type { RunResult } from './proc.ts';
+import { latestVersion, minBeamtalkSkip } from './registry.ts';
+
+export const BUILD_TIMEOUT_MS = 10 * 60_000;
+export const TEST_TIMEOUT_MS = 15 * 60_000;
+export const GIT_TIMEOUT_MS = 3 * 60_000;
+const TAIL = 4000;
+
+/** How the canary reaches git and the toolchain: `uat.run`/`uat.bt` in a test, fakes in self-tests. */
+export interface CanaryExec {
+  git(args: string[], cwd: string): Promise<RunResult>;
+  bt(args: string[], cwd: string, timeoutMs: number): Promise<RunResult>;
+}
+
+/**
+ * Git options for cloning third-party URLs: https only (an index entry cannot smuggle
+ * `ext::` or `file://`), no submodules, no prompts.
+ */
+export const GIT_SAFE = ['-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'submodule.recurse=false', '-c', 'credential.helper='];
+
+// ── diagnostics ──────────────────────────────────────────────────────────
+
+const strip = (s: string) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+const SUMMARY = /^(Failed to compile\b|\d+ test\(s\) failed|\d+ error\(s\)|Build failed\b)/i;
+
+/**
+ * The first real diagnostic in a failed `build`/`test`: a compile error
+ * (`× message` + `╭─[./src/x.bt:72:32]`) or a BUnit failure (`FAIL Class selector: "..."`
+ * + `at Class>>selector (test/x.bt)`), whichever comes first. Summary lines
+ * (`× Failed to compile`, `× 1 test(s) failed`) are used only when nothing better exists.
+ */
+export function firstDiagnostic(command: 'build' | 'test', r: Pick<RunResult, 'stdout' | 'stderr' | 'timedOut' | 'code'>, root?: string): Diagnostic {
+  if (r.timedOut) return { command, message: `beamtalk ${command} timed out` };
+  // Project-relative: the toolchain sometimes prints an absolute path into the pass copy.
+  const rel = (f: string): string => {
+    const p = f.replace(/\\/g, '/').replace(/^\.\//, '');
+    const base = root?.replace(/\\/g, '/').split('/').filter(Boolean).at(-1);
+    const at = base ? p.lastIndexOf(`/${base}/`) : -1;
+    return at >= 0 ? p.slice(at + base!.length + 2) : p;
+  };
+  const lines = strip(`${r.stderr}\n${r.stdout}`).split(/\r?\n/);
+  let summary: Diagnostic | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const fail = /^\s*FAIL\s+(\S+)\s+(\S+?):?\s+(.*)$/.exec(line);
+    if (fail) {
+      let file: string | undefined;
+      let lineNo: number | undefined;
+      for (let j = i + 1; j < Math.min(lines.length, i + 12) && /^\s*(at |\()/.test(lines[j]!); j++) {
+        const at = /\(([^()]*\/[^():]+)(?::(\d+))?\)\s*$/.exec(lines[j]!);
+        if (at) {
+          file = rel(at[1]!);
+          lineNo = at[2] ? Number(at[2]) : undefined;
+          break;
+        }
+      }
+      return { command, file, line: lineNo, message: `${fail[1]} ${fail[2]}: ${fail[3]}`.slice(0, 2000) };
+    }
+    const x = /^\s*×\s+(.*)$/.exec(line);
+    if (!x) continue;
+    let message = x[1]!.trim();
+    let j = i + 1;
+    for (; j < lines.length && /^\s*│/.test(lines[j]!); j++) message += ' ' + lines[j]!.replace(/^\s*│\s?/, '').trim();
+    let file: string | undefined;
+    let lineNo: number | undefined;
+    for (let k = j; k < Math.min(lines.length, j + 4); k++) {
+      const loc = /╭─\[(.+?):(\d+):(\d+)\]/.exec(lines[k]!);
+      if (loc) {
+        file = rel(loc[1]!);
+        lineNo = Number(loc[2]);
+        break;
+      }
+    }
+    if (!file) {
+      const named = /Failed to compile '([^']+)'/.exec(message);
+      if (named) file = rel(named[1]!);
+    }
+    const d: Diagnostic = { command, file, line: lineNo, message: message.slice(0, 2000) };
+    if (SUMMARY.test(message)) {
+      summary ??= d;
+      continue;
+    }
+    return d;
+  }
+  if (summary) return summary;
+  const last = lines.map((l) => l.trim()).filter(Boolean).at(-1);
+  return { command, message: (last ?? `beamtalk ${command} exited ${r.code}`).slice(0, 2000) };
+}
+
+/** `package@ref (commit): file:line: message`, the line triage reads first. */
+export function describeFinding(rec: CanaryRecord, pass: PassKind): string {
+  const p = rec[pass];
+  const d = p?.first;
+  const where = d?.file ? `${d.file}${d.line ? `:${d.line}` : ''}` : '(no file)';
+  const at = `${rec.package}@${rec.refName}${rec.commit ? ` (${rec.commit.slice(0, 12)})` : ''}`;
+  const cmd = `beamtalk ${d?.command ?? 'build'}${pass === 'werror' ? ' --warnings-as-errors' : ''}`;
+  return `${at}: ${cmd}: ${where}: ${d?.message ?? 'failed'}`;
+}
+
+// ── checkout and passes ──────────────────────────────────────────────────
+
+const tail = (r: RunResult) => strip(`${r.stderr}\n${r.stdout}`).slice(-TAIL);
+
+async function git(exec: CanaryExec, args: string[], cwd: string): Promise<string> {
+  const r = await exec.git([...GIT_SAFE, ...args], cwd);
+  if (r.code !== 0) throw new Error(`git ${args.join(' ')} failed (${r.code}${r.timedOut ? ', timed out' : ''}): ${r.stderr.trim().slice(-500)}`);
+  return r.stdout.trim();
+}
+
+/** Shallow-clone `url` at `tag` (or its default branch) into `dest`; returns the resolved commit. */
+export async function checkout(exec: CanaryExec, url: string, tag: string | undefined, dest: string, cwd: string): Promise<string> {
+  await git(exec, ['clone', '--quiet', '--depth', '1', '--no-tags', '--single-branch', ...(tag ? ['--branch', tag] : []), '--', url, dest], cwd);
+  const commit = await git(exec, ['-C', dest, 'rev-parse', 'HEAD^{commit}'], cwd);
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`git rev-parse in ${dest} printed ${JSON.stringify(commit)}`);
+  return commit;
+}
+
+/**
+ * One pass over a pristine copy of `src`: `build`, then `test` if the build passed and
+ * the package has tests. `werror` adds `--warnings-as-errors` to both.
+ */
+export async function runPass(exec: CanaryExec, src: string, dir: string, pass: PassKind): Promise<PassResult> {
+  await cp(src, dir, { recursive: true, filter: (s) => !/[\\/]\.git$/.test(s) });
+  const flags = pass === 'werror' ? ['--warnings-as-errors'] : [];
+  const b = await exec.bt(['build', ...flags], dir, BUILD_TIMEOUT_MS);
+  if (b.code !== 0 || b.timedOut) {
+    return { ok: false, build: b.timedOut ? null : b.code, test: null, noTests: false, first: firstDiagnostic('build', b, dir), tail: tail(b) };
+  }
+  if (!existsSync(join(dir, 'test'))) return { ok: true, build: 0, test: null, noTests: true };
+  const t = await exec.bt(['test', ...flags], dir, TEST_TIMEOUT_MS);
+  if (t.code !== 0 || t.timedOut) {
+    return { ok: false, build: 0, test: t.timedOut ? null : t.code, noTests: false, first: firstDiagnostic('test', t, dir), tail: tail(t) };
+  }
+  return { ok: true, build: 0, test: 0, noTests: false };
+}
+
+// ── records: one per (package, ref), shared by the four J9 tests ─────────
+
+export interface CanaryContext {
+  exec: CanaryExec;
+  /** `beamtalk --version` of the candidate. */
+  toolchain: string;
+  /** Its semver, for `min-beamtalk`. */
+  candidate: string;
+  indexCommit?: string;
+  /** Where records go (uploaded as data). */
+  recordsDir: string;
+  /** Checkouts, reused across the four tests (never uploaded). */
+  cacheDir: string;
+  /** A scratch directory for this test's pass copies. */
+  workDir: string;
+}
+
+export const recordPath = (recordsDir: string, pkg: string, ref: RefKind) => join(recordsDir, `${pkg}-${ref}.json`);
+
+async function readRecord(path: string): Promise<CanaryRecord | undefined> {
+  if (!existsSync(path)) return undefined;
+  return CanaryRecord.parse(JSON.parse(await readFile(path, 'utf8')));
+}
+
+async function writeRecord(path: string, rec: CanaryRecord): Promise<void> {
+  await writeFile(`${path}.tmp`, JSON.stringify(CanaryRecord.parse(rec), null, 2) + '\n');
+  await rename(`${path}.tmp`, path);
+}
+
+/**
+ * The record for `pkg` at `ref` with at least the `needed` passes, computing (and
+ * persisting) whatever is missing. A skipped ref computes nothing.
+ */
+export async function canaryRecord(ctx: CanaryContext, pkg: IndexPackage, ref: RefKind, needed: PassKind[]): Promise<CanaryRecord> {
+  await mkdir(ctx.recordsDir, { recursive: true });
+  const path = recordPath(ctx.recordsDir, pkg.name, ref);
+  const latest = latestVersion(pkg);
+  let rec = await readRecord(path);
+  if (!rec) {
+    rec = {
+      schemaVersion: 1,
+      package: pkg.name,
+      ref,
+      git: latest.git,
+      version: ref === 'tag' ? latest.version : undefined,
+      refName: ref === 'tag' ? latest.tag : 'HEAD',
+      indexCommit: ctx.indexCommit,
+      toolchain: ctx.toolchain,
+      skipped: ref === 'tag' ? minBeamtalkSkip(latest, ctx.candidate) : undefined,
+    };
+    await writeRecord(path, rec);
+  }
+  if (rec.skipped) return rec;
+
+  const src = join(ctx.cacheDir, 'src', `${pkg.name}-${ref}`);
+  if (!rec.commit || !existsSync(src)) {
+    await mkdir(join(ctx.cacheDir, 'src'), { recursive: true });
+    rec.commit = await checkout(ctx.exec, latest.git, ref === 'tag' ? latest.tag : undefined, src, ctx.cacheDir);
+    await writeRecord(path, rec);
+  }
+  for (const pass of needed) {
+    if (rec[pass]) continue;
+    rec[pass] = await runPass(ctx.exec, src, join(ctx.workDir, `${pkg.name}-${ref}-${pass}`), pass);
+    await writeRecord(path, rec);
+  }
+  return rec;
+}
+
+/**
+ * What a test asserts for one record. `consumer`: the consumer pass is green.
+ * `werror`: no red that appears ONLY under `--warnings-as-errors` (a red in both passes
+ * is the consumer test's finding, not a new warning). Returns the finding, or undefined.
+ */
+export function findingFor(rec: CanaryRecord, pass: PassKind): string | undefined {
+  if (rec.skipped) return undefined;
+  if (pass === 'consumer') return rec.consumer && !rec.consumer.ok ? describeFinding(rec, 'consumer') : undefined;
+  if (!rec.werror || rec.werror.ok) return undefined;
+  if (!rec.consumer) throw new Error(`${rec.package}@${rec.refName}: werror is red but the consumer pass was never run`);
+  return rec.consumer.ok ? `new warning: ${describeFinding(rec, 'werror')}` : undefined;
+}
+
+/**
+ * One test's verdict on one (package, ref): runs the pass the test is about and, when a
+ * `--warnings-as-errors` pass is red, the consumer pass too, so the red can be classified.
+ */
+export async function evaluateCanary(ctx: CanaryContext, pkg: IndexPackage, ref: RefKind, pass: PassKind): Promise<{ rec: CanaryRecord; finding?: string }> {
+  let rec = await canaryRecord(ctx, pkg, ref, [pass]);
+  if (pass === 'werror' && rec.werror && !rec.werror.ok) rec = await canaryRecord(ctx, pkg, ref, ['consumer']);
+  return { rec, finding: findingFor(rec, pass) };
+}

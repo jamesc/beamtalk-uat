@@ -1,0 +1,137 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# edge-hourly (ADR 0154 § 10, § 12; BT-5310)
+# ===========================================
+# At most once an hour, and only if `edge` moved since the last complete run: resolve the
+# latest edge once, run J9 (downstream canaries) on it in 4 isolated shards, and post a
+# `uat/edge/<version>` commit status on the merged commit in jamesc/beamtalk.
+# Blocks nothing; a red files a Bug within the hour. J3 and J6 (linux) and the macOS
+# fast set join this workflow in their own issues.
+#
+#   resolve  downloads edge once (sha256-verified), asks the toolchain for its version
+#            (0.6.0-edge+<sha>), and skips the run if a marker artifact says that
+#            version was already tested.
+#   j9       .github/workflows/j9.yml: `permissions: {}`, no secrets (§ 7).
+#   report   .github/workflows/report.yml: reads the J9 artifacts as data, posts the
+#            status, and uploads the "tested" marker once every shard reported.
+#
+# Secrets: BEAMTALK_STATUS_TOKEN (optional, commit statuses: write on jamesc/beamtalk),
+# passed to the report job only.
+
+name: edge-hourly
+
+on:
+  schedule:
+    - cron: '41 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Run even if this edge was already tested'
+        type: boolean
+        default: false
+
+# One at a time; an hourly tick that lands while a run is going waits (or is replaced
+# by the next tick), it never cancels the run in progress.
+concurrency:
+  group: edge-hourly
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  resolve:
+    name: Resolve edge (download once) and check it moved
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # look up the "tested" marker artifact
+    outputs:
+      run: ${{ steps.moved.outputs.run }}
+      j9_matrix: ${{ steps.resolve.outputs.j9_matrix }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      version: ${{ steps.identity.outputs.version }}
+      commit: ${{ steps.identity.outputs.commit }}
+      marker: ${{ steps.identity.outputs.marker }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Resolve edge (download once, verify sha256)
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTOR: edge
+          J9_CADENCE: edge-hourly
+          OUT_DIR: resolved
+        run: npx tsx scripts/resolve.ts
+
+      - name: Which edge is this?
+        id: identity
+        if: steps.resolve.outputs.skipped != 'true' && steps.resolve.outputs.superseded != 'true'
+        run: npx tsx scripts/edge-identity.ts resolved
+
+      - name: Did edge move since the last complete run?
+        id: moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SKIPPED: ${{ steps.resolve.outputs.skipped }}
+          SUPERSEDED: ${{ steps.resolve.outputs.superseded }}
+          MARKER: ${{ steps.identity.outputs.marker }}
+          VERSION: ${{ steps.identity.outputs.version }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "$SKIPPED" = "true" ] || [ "$SUPERSEDED" = "true" ]; then
+            echo "::notice title=edge-hourly::edge is not published or moved while resolving; next hour"
+            echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          n="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${MARKER}&per_page=5" --jq '[.artifacts[] | select(.expired | not)] | length')"
+          if [ "$n" != "0" ] && [ "$FORCE" != "true" ]; then
+            echo "::notice title=edge-hourly::edge ${VERSION} was already tested; nothing to do"
+            echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "edge ${VERSION}: testing"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the run's artifact
+        if: steps.moved.outputs.run == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          path: resolved
+          retention-days: 3
+          if-no-files-found: error
+
+  j9:
+    name: J9
+    needs: resolve
+    if: needs.resolve.outputs.run == 'true'
+    permissions: {}
+    uses: ./.github/workflows/j9.yml
+    with:
+      matrix: ${{ needs.resolve.outputs.j9_matrix }}
+      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+
+  report:
+    name: Report
+    needs: [resolve, j9]
+    if: always() && needs.resolve.outputs.run == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/report.yml
+    with:
+      matrix: ${{ needs.resolve.outputs.j9_matrix }}
+      channel: edge
+      status-context: uat/edge/${{ needs.resolve.outputs.version }}
+      status-ref: ${{ needs.resolve.outputs.commit }}
+      marker: ${{ needs.resolve.outputs.marker }}
+    secrets:
+      BEAMTALK_STATUS_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}

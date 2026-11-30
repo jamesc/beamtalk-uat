@@ -11,10 +11,11 @@
  *   PAYLOAD_JSON    toJSON(github.event.client_payload)
  *   SELECTOR        workflow_dispatch version input (default: latest)
  *   OUT_DIR         where to write assets/ + manifest.json (default: resolved)
+ *   J9_CADENCE      edge-hourly|nightly|release|weekly: force the J9 cadence (else derived)
  */
 import { appendFileSync } from 'node:fs';
 import { githubSource } from '../lib/github.ts';
-import { NotPublishedError, SupersededError, buildMatrix, inputFromEvent, resolve } from '../lib/resolve.ts';
+import { NotPublishedError, SupersededError, buildJ9Matrix, buildMatrix, inputFromEvent, j9Cadence, resolve } from '../lib/resolve.ts';
 
 function output(k: string, v: string): void {
   console.log(`${k}=${v}`);
@@ -38,6 +39,11 @@ async function main(): Promise<void> {
     output('version', manifest.version);
     output('tag', manifest.tag);
     output('matrix', JSON.stringify({ include: matrix }));
+    const cadence = j9Cadence({ eventName: process.env.EVENT_NAME || 'workflow_dispatch', channel: manifest.channel, explicit: process.env.J9_CADENCE || undefined });
+    const j9 = buildJ9Matrix(manifest, cadence);
+    output('j9_cadence', cadence ?? '');
+    output('j9_matrix', JSON.stringify({ include: j9 }));
+    output('j9', j9.length ? 'true' : 'false');
     if (manifest.unverified.length) {
       console.log(`::warning::no independent sha256 for: ${manifest.unverified.join(', ')}`);
     }
@@ -47,6 +53,7 @@ async function main(): Promise<void> {
       output('superseded', 'false');
       output('skipped', 'true');
       output('matrix', JSON.stringify({ include: [] }));
+      output('j9', 'false');
       return;
     }
     if (e instanceof SupersededError) {
@@ -54,6 +61,7 @@ async function main(): Promise<void> {
       output('superseded', 'true');
       output('skipped', 'false');
       output('matrix', JSON.stringify({ include: [] }));
+      output('j9', 'false');
       return; // exit 0: the workflow cancels the run; nothing is filed
     }
     throw e;

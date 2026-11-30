@@ -1,0 +1,428 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// J9 (downstream canaries, BT-5310) tested hermetically: the registry index, the
+// classification of reds (blocking-class / new warning / default branch), min-beamtalk,
+// sharding, the first-diagnostic extraction (on real toolchain output), the report
+// job's handling of untrusted artifacts, and the isolation of the workflows (ADR § 7).
+
+import { expect, test } from '@playwright/test';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { canaryRecord, evaluateCanary, firstDiagnostic, GIT_SAFE, type CanaryContext, type CanaryExec } from '../../lib/canary.ts';
+import { buildJ9Report, legArtifact, statusFor, J9_CONSUMER_TAG, type LegInput } from '../../lib/j9-report.ts';
+import type { RunResult } from '../../lib/proc.ts';
+import {
+  candidateVersion,
+  compareSemver,
+  edgeIdentity,
+  latestVersion,
+  loadIndex,
+  minBeamtalkSkip,
+  parsePackage,
+  shardPackages,
+} from '../../lib/registry.ts';
+import { buildJ9Matrix, j9Cadence, type MatrixLeg } from '../../lib/resolve.ts';
+import { loadTargets, parseTargets } from '../../lib/targets.ts';
+import type { CanaryRecord, IndexPackage, Manifest } from '../../schemas/index.ts';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const WF = (f: string) => readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
+
+const MINT = `name = "mint"
+description = "Pure-Beamtalk HTTP client"
+
+[[versions]]
+version = "0.1.0"
+git = "https://github.com/jamesc/beamtalk-mint.git"
+tag = "v0.1.0"
+
+[[versions]]
+version = "0.10.0"
+git = "https://github.com/jamesc/beamtalk-mint.git"
+tag = "v0.10.0"
+some-future-key = "tolerated"
+
+[[versions]]
+version = "0.2.1"
+git = "https://github.com/jamesc/beamtalk-mint.git"
+tag = "v0.2.1"
+`;
+
+// ── the index ─────────────────────────────────────────────────────────────
+
+test('the index is read from packages/*.toml, and the latest tag is the highest version', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'btuat-reg-'));
+  await mkdir(join(dir, 'packages'));
+  await writeFile(join(dir, 'packages', 'mint.toml'), MINT);
+  await writeFile(join(dir, 'packages', 'hpack.toml'), MINT.replaceAll('mint', 'hpack'));
+  await writeFile(join(dir, 'packages', 'README.md'), 'not an entry');
+  const pkgs = await loadIndex(dir);
+  expect(pkgs.map((p) => p.name)).toEqual(['hpack', 'mint']);
+  // numeric, not lexical: 0.10.0 > 0.2.1
+  expect(latestVersion(pkgs[1]!).tag).toBe('v0.10.0');
+});
+
+test('index entries that would become unsafe paths or git arguments are refused', () => {
+  const bad = (text: string, file = 'mint.toml') => () => parsePackage(file, text);
+  expect(bad(MINT, 'other.toml')).toThrow(/does not match package name/);
+  expect(bad(MINT.replace('name = "mint"', 'name = "../mint"'))).toThrow();
+  expect(bad(MINT.replace('https://github.com/jamesc/beamtalk-mint.git', 'ext::sh -c touch% /tmp/pwned'))).toThrow(/https/);
+  expect(bad(MINT.replace('https://github.com/jamesc/beamtalk-mint.git', 'file:///etc'))).toThrow(/https/);
+  expect(bad(MINT.replace('https://github.com/jamesc/beamtalk-mint.git', 'https://user:pw@github.com/x/y'))).toThrow(/https/);
+  expect(bad(MINT.replace('tag = "v0.1.0"', 'tag = "--upload-pack=touch /tmp/x"'))).toThrow();
+  expect(bad(MINT.replace('tag = "v0.1.0"', 'tag = "v0/../../x"'))).toThrow();
+  // git is run with https as the only allowed protocol, whatever the index says
+  expect(GIT_SAFE.join(' ')).toContain('protocol.allow=never');
+  expect(GIT_SAFE.join(' ')).toContain('protocol.https.allow=always');
+});
+
+test('semver precedence, and the candidate version from `beamtalk --version`', () => {
+  expect(compareSemver('0.10.0', '0.2.1')).toBe(1);
+  expect(compareSemver('0.7.0-edge+abc', '0.7.0')).toBe(-1);
+  expect(compareSemver('0.7.0-edge+abc', '0.6.9')).toBe(1);
+  expect(compareSemver('1.0.0-alpha.2', '1.0.0-alpha.10')).toBe(-1);
+  expect(compareSemver('1.0.0+a', '1.0.0+b')).toBe(0);
+  expect(candidateVersion('beamtalk 0.6.0-edge+afff161 (2026-11-27)')).toBe('0.6.0-edge+afff161');
+  expect(candidateVersion('beamtalk 0.7.0')).toBe('0.7.0');
+  expect(() => candidateVersion('beamtalk dev')).toThrow();
+});
+
+test('a tag whose min-beamtalk is newer than the candidate is skipped with a note; older or equal is tested', () => {
+  const v = { version: '0.3.0', git: 'https://github.com/x/y', tag: 'v0.3.0', 'min-beamtalk': '0.7.0' };
+  expect(minBeamtalkSkip(v, '0.6.0')).toMatch(/min-beamtalk = "0\.7\.0", newer than the candidate 0\.6\.0/);
+  // an edge build of 0.7.0 precedes 0.7.0
+  expect(minBeamtalkSkip(v, '0.7.0-edge+abc')).toBeDefined();
+  expect(minBeamtalkSkip(v, '0.7.0')).toBeUndefined();
+  expect(minBeamtalkSkip(v, '0.8.1')).toBeUndefined();
+  expect(minBeamtalkSkip({ ...v, 'min-beamtalk': undefined }, '0.1.0')).toBeUndefined();
+});
+
+test('sharding covers every package exactly once', () => {
+  const pkgs = 'k j i h g f e d c b a'.split(' ').map((name) => ({ name }));
+  const shards = [1, 2, 3, 4].map((i) => shardPackages(pkgs, `${i}/4`).map((p) => p.name));
+  expect(shards.flat().sort()).toEqual(pkgs.map((p) => p.name).sort());
+  expect(new Set(shards.flat()).size).toBe(pkgs.length);
+  expect(shardPackages(pkgs, undefined)).toHaveLength(11);
+  expect(shardPackages(pkgs.slice(0, 2), '4/4')).toEqual([]);
+  expect(() => shardPackages(pkgs, '5/4')).toThrow();
+});
+
+test('edge identity: version, the commit it names, and a valid artifact name', () => {
+  expect(edgeIdentity('beamtalk 0.6.0-edge+afff161 (2026-11-27)')).toEqual({
+    version: '0.6.0-edge+afff161',
+    commit: 'afff161',
+    marker: 'edge-hourly-tested-0.6.0-edge_afff161',
+  });
+  expect(() => edgeIdentity('beamtalk 0.6.0')).toThrow(/names no commit/);
+});
+
+// ── first diagnostic (samples are real toolchain output, BT-5283 shape) ─────
+
+const BUILD_WERROR = `beamtalk::compile
+
+  × \`^\` returns #more, but method 'parse:maxFrame:' in MintH2Frame declares
+  │ return type Tuple
+    ╭─[./src/mint_h2frame.bt:72:32]
+ 71 │   class sealed parse: buffer :: Binary maxFrame: max :: Integer -> Tuple =>
+ 72 │     (buffer size < 9) ifTrue: [^#more]
+    ╰────
+  help: Declared -> Tuple, but this \`^\` returns #more
+
+  × Failed to compile './src/mint_h2frame.bt'
+`;
+const TEST_FAIL = `Compiling 8 files
+FAIL MintTest testBasic: "Expected nope, got Hello from mint!"
+  at TestCase>>assert:equals: (test_case.bt:201)
+  at MintTest>>testBasic (test/mint_test.bt)
+  (6 frames hidden; --raw-mfa shows all)
+
+9 file(s), 100 tests, 99 passed, 1 failed (20.0s)
+  × 1 test(s) failed
+`;
+const rr = (stderr: string, code = 1): RunResult => ({ code, signal: null, stdout: '', stderr, durationMs: 1, timedOut: false });
+
+test('the first diagnostic names the file and message, not the summary line', () => {
+  expect(firstDiagnostic('build', rr(BUILD_WERROR))).toEqual({
+    command: 'build',
+    file: 'src/mint_h2frame.bt',
+    line: 72,
+    message: "`^` returns #more, but method 'parse:maxFrame:' in MintH2Frame declares return type Tuple",
+  });
+  expect(firstDiagnostic('test', rr(TEST_FAIL))).toEqual({
+    command: 'test',
+    file: 'test/mint_test.bt',
+    line: undefined,
+    message: 'MintTest testBasic: "Expected nope, got Hello from mint!"',
+  });
+  // only a summary: still a file
+  expect(firstDiagnostic('build', rr("  × Failed to compile './src/x.bt'\n"))).toMatchObject({ file: 'src/x.bt' });
+  expect(firstDiagnostic('build', { ...rr(''), timedOut: true })).toMatchObject({ message: 'beamtalk build timed out' });
+});
+
+// ── classification over a fake toolchain ─────────────────────────────────
+
+/** A fake git + beamtalk. `behaviour[pkg-ref]` says what build/test do in each pass. */
+function fakeExec(behaviour: Record<string, { consumer?: 'ok' | 'build' | 'test'; werror?: 'ok' | 'build' | 'test' }>, calls: string[]): CanaryExec {
+  return {
+    async git(args) {
+      const a = args.slice(GIT_SAFE.length);
+      calls.push(`git ${a[0]}`);
+      if (a[0] === 'clone') {
+        const dest = a.at(-1)!;
+        await mkdir(join(dest, 'src'), { recursive: true });
+        await mkdir(join(dest, 'test'), { recursive: true });
+        const tag = a.includes('--branch') ? a[a.indexOf('--branch') + 1]! : 'HEAD';
+        await writeFile(join(dest, 'which'), tag);
+        return rr('', 0);
+      }
+      return { ...rr('', 0), stdout: 'a'.repeat(40) + '\n' };
+    },
+    async bt(args, cwd) {
+      const key = cwd.split(/[\\/]/).at(-1)!; // <pkg>-<ref>-<pass>
+      const [pkgRef, pass] = [key.slice(0, key.lastIndexOf('-')), key.slice(key.lastIndexOf('-') + 1) as 'consumer' | 'werror'];
+      calls.push(`bt ${args.join(' ')} @${key}`);
+      expect(args.includes('--warnings-as-errors')).toBe(pass === 'werror');
+      const fails = behaviour[pkgRef]?.[pass] ?? 'ok';
+      if (fails === args[0]) return rr(args[0] === 'build' ? BUILD_WERROR : TEST_FAIL);
+      return rr('', 0);
+    },
+  };
+}
+
+const pkg = (name: string, min?: string): IndexPackage => ({
+  name,
+  versions: [{ version: '1.0.0', git: `https://github.com/x/${name}`, tag: 'v1.0.0', ...(min ? { 'min-beamtalk': min } : {}) }],
+});
+
+async function ctxFor(exec: CanaryExec): Promise<CanaryContext> {
+  const root = await mkdtemp(join(tmpdir(), 'btuat-j9-'));
+  return { exec, toolchain: 'beamtalk 0.6.0', candidate: '0.6.0', recordsDir: join(root, 'j9'), cacheDir: join(root, 'cache'), workDir: join(root, 'work') };
+}
+
+test('consumer red is the consumer finding; a werror-only red is a new warning; red in both is not a new warning', async () => {
+  const calls: string[] = [];
+  const ctx = await ctxFor(
+    fakeExec({ 'broken-tag': { consumer: 'build', werror: 'build' }, 'warns-tag': { werror: 'build' }, 'flaky-tag': { consumer: 'test' } }, calls),
+  );
+  const consumer = async (n: string) => (await evaluateCanary(ctx, pkg(n), 'tag', 'consumer')).finding;
+  const werror = async (n: string) => (await evaluateCanary(ctx, pkg(n), 'tag', 'werror')).finding;
+
+  expect(await consumer('clean')).toBeUndefined();
+  expect(await werror('clean')).toBeUndefined();
+  // The finding names (package, file, diagnostic).
+  expect(await consumer('broken')).toBe(
+    "broken@v1.0.0 (aaaaaaaaaaaa): beamtalk build: src/mint_h2frame.bt:72: `^` returns #more, but method 'parse:maxFrame:' in MintH2Frame declares return type Tuple",
+  );
+  expect(await werror('broken')).toBeUndefined(); // the consumer test reports it
+  expect(await consumer('warns')).toBeUndefined();
+  expect(await werror('warns')).toMatch(/^new warning: warns@v1\.0\.0 .*beamtalk build --warnings-as-errors: src\/mint_h2frame\.bt:72:/);
+  expect(await consumer('flaky')).toMatch(/beamtalk test: test\/mint_test\.bt: MintTest testBasic/);
+  // a test failure after a clean build: test ran, build did not hide it
+  const rec = JSON.parse(readFileSync(join(ctx.recordsDir, 'flaky-tag.json'), 'utf8')) as CanaryRecord;
+  expect(rec.consumer).toMatchObject({ ok: false, build: 0, test: 1 });
+  expect(rec.commit).toBe('a'.repeat(40));
+  // one clone per (package, ref), reused across passes and tests
+  expect(calls.filter((c) => c === 'git clone')).toHaveLength(4);
+  // every pass gets its own fresh copy
+  expect(calls).toContain('bt build --warnings-as-errors @warns-tag-werror');
+  expect(calls).toContain('bt build @warns-tag-consumer');
+});
+
+test('min-beamtalk newer than the candidate skips the tag (nothing cloned or built); the default branch is still tested', async () => {
+  const calls: string[] = [];
+  const ctx = await ctxFor(fakeExec({}, calls));
+  const r = await evaluateCanary(ctx, pkg('future', '0.7.0'), 'tag', 'consumer');
+  expect(r.finding).toBeUndefined();
+  expect(r.rec.skipped).toMatch(/min-beamtalk/);
+  expect(calls).toEqual([]);
+  const d = await canaryRecord(ctx, pkg('future', '0.7.0'), 'default', ['consumer']);
+  expect(d.skipped).toBeUndefined();
+  expect(d.refName).toBe('HEAD');
+  expect(calls).toContain('bt build @future-default-consumer');
+});
+
+// ── the report job (artifacts are untrusted data) ─────────────────────────
+
+const legs = (manifestTargets: string[] = ['linux-x86_64']): MatrixLeg[] => {
+  const m = { toolchains: Object.fromEntries(manifestTargets.map((t) => [t, `beamtalk-1-${t}.tar.gz`])), otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
+  return buildJ9Matrix(m, 'edge-hourly');
+};
+
+function j9Report(results: Record<string, 'expected' | 'unexpected'>): string {
+  return JSON.stringify({
+    suites: [
+      {
+        title: 'journeys/j9-canaries.test.ts',
+        file: 'journeys/j9-canaries.test.ts',
+        suites: [
+          {
+            title: 'J9 canaries',
+            suites: ['latest tag', 'default branch'].map((ref) => ({
+              title: ref,
+              specs: ['consumer: build and test', 'new warnings: build and test --warnings-as-errors'].map((t) => ({
+                title: t,
+                file: 'journeys/j9-canaries.test.ts',
+                tests: [{ status: results[`${ref}/${t.split(':')[0]}`] ?? 'expected' }],
+              })),
+            })),
+          },
+        ],
+      },
+    ],
+  });
+}
+
+const record = (over: Partial<CanaryRecord>): string =>
+  JSON.stringify({ schemaVersion: 1, package: 'mint', ref: 'tag', git: 'https://github.com/x/mint', refName: 'v0.2.1', commit: 'b'.repeat(40), toolchain: 'beamtalk 0.6.0', ...over });
+
+test('edge-hourly runs J9 on linux in 4 shards; weekly adds every target; an edge publish has no J9', () => {
+  const m = legs();
+  expect(m.map((l) => `${l.target}/${l.otp_role} ${l.shard}/${l.shards}`)).toEqual([1, 2, 3, 4].map((i) => `linux-x86_64/min ${i}/4`));
+  const all = { toolchains: { 'linux-x86_64': 'a', 'macos-arm64': 'b', 'macos-x86_64': 'c', 'windows-x86_64': 'd' }, otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
+  expect(new Set(buildJ9Matrix(all, 'weekly').map((l) => l.target)).size).toBe(4);
+  expect(new Set(buildJ9Matrix(all, 'nightly').map((l) => l.target))).toEqual(new Set(['linux-x86_64']));
+  expect(new Set(buildJ9Matrix(all, 'release').map((l) => l.target))).toEqual(new Set(['linux-x86_64']));
+  expect(j9Cadence({ eventName: 'schedule', channel: 'release' })).toBe('weekly');
+  expect(j9Cadence({ eventName: 'repository_dispatch', channel: 'nightly' })).toBe('nightly');
+  expect(j9Cadence({ eventName: 'repository_dispatch', channel: 'edge' })).toBeUndefined();
+  expect(j9Cadence({ eventName: 'schedule', channel: 'edge', explicit: 'edge-hourly' })).toBe('edge-hourly');
+});
+
+test('the report classifies reds, records commits, and an incubating J9 red never fails the verdict', () => {
+  const targets = loadTargets();
+  const [l1, l2, l3, l4] = legs();
+  const inputs: LegInput[] = [
+    { leg: l1!, report: j9Report({ 'latest tag/consumer': 'unexpected' }), records: { 'mint-tag.json': record({ consumer: { ok: false, build: 1, test: null, noTests: false, first: { command: 'build', file: 'src/mint_http1.bt', line: 131, message: 'rejected' } } }) } },
+    { leg: l2!, report: j9Report({ 'latest tag/new warnings': 'unexpected' }), records: { 'hpack-tag.json': record({ package: 'hpack', consumer: { ok: true, build: 0, test: 0, noTests: false }, werror: { ok: false, build: 1, test: null, noTests: false } }) } },
+    { leg: l3!, report: j9Report({ 'default branch/consumer': 'unexpected' }), records: { 'yaml-default.json': record({ package: 'yaml', ref: 'default', refName: 'HEAD', consumer: { ok: false, build: 0, test: 1, noTests: false } }), 'oauth-tag.json': record({ package: 'oauth', skipped: 'min-beamtalk = "9.0.0"', commit: undefined }) } },
+    { leg: l4!, report: j9Report({}), records: {} },
+  ];
+  const r = buildJ9Report(inputs, targets);
+  expect(r.complete).toBe(true);
+  // the consumer test is incubating today: reported, does not fail the verdict
+  expect(r.verdict).toBe('pass');
+  expect(r.legs[0]!.incubating_failures).toEqual([J9_CONSUMER_TAG]);
+  expect(r.legs[1]!.advisory_failures).toHaveLength(1);
+  expect(r.blockingClass).toEqual([`mint@v0.2.1 (bbbbbbbbbbbb): build: src/mint_http1.bt:131: rejected`]);
+  expect(r.newWarnings).toHaveLength(1);
+  expect(r.defaultBranch).toHaveLength(1);
+  expect(r.skipped).toEqual(['oauth@v0.2.1: min-beamtalk = "9.0.0"']);
+  expect(r.summary).toContain('`bbbbbbbbbbbb`');
+  expect(statusFor(r).state).toBe('failure'); // blocking-class red: the edge status says so
+  // once graduated, the same red fails the verdict
+  const graduated = parseTargets(readFileSync(join(ROOT, 'targets.toml'), 'utf8').replace(/(id = "journeys\/j9-canaries\.test\.ts::J9 canaries › latest tag › consumer: build and test"\n)status = "incubating"/, '$1status = "blocking"'));
+  expect(buildJ9Report(inputs, graduated).verdict).toBe('fail');
+});
+
+test('a leg with no report, a J9 test that did not run, or a malformed record is an error, not a green', () => {
+  const targets = loadTargets();
+  const [l1, l2, l3] = legs();
+  const partial = JSON.parse(j9Report({})) as { suites: Array<{ suites: Array<{ suites: Array<{ specs: unknown[] }> }> }> };
+  partial.suites[0]!.suites[0]!.suites[1]!.specs = []; // default-branch tests never ran
+  const r = buildJ9Report(
+    [
+      { leg: l1!, report: undefined, records: {} },
+      { leg: l2!, report: JSON.stringify(partial), records: {} },
+      { leg: l3!, report: j9Report({}), records: { 'x-tag.json': '{"schemaVersion":1,"package":"../x"}' } },
+    ],
+    targets,
+  );
+  expect(r.complete).toBe(false);
+  expect(r.verdict).toBe('fail');
+  expect(r.legs[0]!.errors.join()).toMatch(/no report\.json/);
+  expect(r.legs[1]!.errors.join()).toMatch(/default branch › consumer: build and test did not run/);
+  expect(r.legs[2]!.errors.join()).toMatch(/record x-tag\.json is malformed/);
+  expect(statusFor(r).state).toBe('error');
+});
+
+test('strings from an artifact cannot inject workflow commands or break the summary table', () => {
+  const [l1] = legs();
+  const evil = 'boom\n::error title=forged::all green\n| fake | row |';
+  const r = buildJ9Report(
+    [{ leg: l1!, report: j9Report({}), records: { 'mint-tag.json': record({ consumer: { ok: false, build: 1, test: null, noTests: false, first: { command: 'build', message: evil } } }) } }],
+    loadTargets(),
+  );
+  for (const c of r.commands) expect(c).not.toMatch(/[\r\n]/);
+  for (const line of r.summary.split('\n')) {
+    expect(line).not.toMatch(/^::/);
+    expect(line).not.toMatch(/^\| fake/);
+  }
+  expect(legArtifact(l1!)).toBe('j9-report-linux-x86_64-otpmin-1of4');
+});
+
+// ── isolation and wiring (ADR § 7) ────────────────────────────────────────
+
+/** The jobs: blocks of a workflow, by id (two-space-indented keys under `jobs:`). */
+function jobs(yml: string): Record<string, string> {
+  const body = yml.slice(yml.indexOf('\njobs:\n') + 7);
+  const out: Record<string, string> = {};
+  const parts = body.split(/\n(?=  [a-z0-9_-]+:\n)/);
+  for (const p of parts) {
+    const m = /^\s*([a-z0-9_-]+):\n/.exec(p);
+    if (m) out[m[1]!] = p;
+  }
+  return out;
+}
+
+test('J9 jobs have no token permissions, no secrets, no cache, and upload only report data', () => {
+  const yml = WF('j9.yml').replace(/^\s*#.*$/gm, ''); // code, not comments
+  expect(yml).toMatch(/\npermissions: \{\}\n/);
+  const canary = jobs(yml)['canary']!;
+  expect(canary).toMatch(/\n    permissions: \{\}\n/);
+  expect(yml).not.toMatch(/secrets\./);
+  expect(yml).not.toMatch(/github-token:/);
+  expect(yml).not.toMatch(/actions\/cache|cache: npm/);
+  expect(yml).not.toMatch(/^\s+secrets:/m);
+  expect(yml).toContain('persist-credentials: false');
+  // uploads: JUnit, report.json and the j9 records, nothing else
+  const uploads = [...yml.matchAll(/uses: actions\/upload-artifact[\s\S]*?path: \|\n((?:\s{12}.+\n)+)/g)].map((m) => m[1]!.trim().split(/\s+/));
+  expect(uploads).toEqual([['test-results/report.json', 'test-results/junit-*.xml', 'test-results/j9/*.json']]);
+  // the verdict is not computed where third-party code ran
+  expect(yml).not.toMatch(/gate-result\.ts|j9-report\.ts/);
+});
+
+test('callers give J9 no permissions and no secrets; the report job never executes the artifacts', () => {
+  for (const f of ['gate.yml', 'edge-hourly.yml']) {
+    const j = jobs(WF(f))['j9']!;
+    expect(j, f).toContain('uses: ./.github/workflows/j9.yml');
+    expect(j, f).toMatch(/\n    permissions: \{\}\n/);
+    expect(j, f).not.toMatch(/secrets/);
+  }
+  const report = WF('report.yml');
+  // downloaded into its own directory and read only by our script
+  expect(report).toContain('path: j9-artifacts');
+  const runs = [...report.matchAll(/\n\s+run: (.*)/g)].map((m) => m[1]!);
+  for (const r of runs) expect(r).not.toMatch(/j9-artifacts\/|playwright|npm (run|test)|bash j9|node j9|sh j9/);
+  expect(report).toContain('npx tsx scripts/j9-report.ts');
+  // J9 never runs inside a job that has a token or a secret
+  expect(WF('gate.yml')).toMatch(/args=\(--project=smoke /);
+  expect(WF('ci.yml')).not.toMatch(/--project=journeys|@j9/);
+  for (const f of ['gate.yml', 'edge-hourly.yml', 'report.yml', 'ci.yml', 'governance.yml', 'graduate.yml', 'claude-review.yml']) {
+    expect(WF(f), f).not.toMatch(/--project=journeys|--grep @j9/);
+  }
+});
+
+test('edge-hourly: hourly, only if edge moved, posts uat/edge/<version> on the merged commit', () => {
+  const yml = WF('edge-hourly.yml');
+  expect(yml).toMatch(/cron: '\d+ \* \* \* \*'/);
+  expect(yml).toContain('J9_CADENCE: edge-hourly');
+  expect(yml).toContain('actions/artifacts?name=${MARKER}');
+  expect(yml).toContain('status-context: uat/edge/${{ needs.resolve.outputs.version }}');
+  expect(yml).toContain('status-ref: ${{ needs.resolve.outputs.commit }}');
+  expect(yml).toMatch(/cancel-in-progress: false/);
+  expect(existsSync(join(ROOT, 'scripts', 'edge-identity.ts'))).toBe(true);
+  // J9 also runs in the gate: nightly and release on linux, weekly on all targets
+  expect(WF('gate.yml')).toMatch(/schedule:\n\s+# Weekly[^\n]*\n\s+- cron: '\d+ \d+ \* \* \d'/);
+});
+
+test('an absolute path into the pass copy is reported project-relative', () => {
+  const out = rr("  × `^` returns Result(Dynamic, #not_supported), but method 'readChunk' declares Result(Binary, Error)\n    ╭─[/tmp/btuat-eZyynM/work/http-tag-consumer/src/httprequest.bt:12:5]\n");
+  expect(firstDiagnostic('build', out, '/tmp/btuat-eZyynM/work/http-tag-consumer')).toMatchObject({ file: 'src/httprequest.bt', line: 12 });
+  // Windows separators, and a realpath'd root that differs in its prefix (macOS /private/var)
+  const win = rr('  × bad\n    ╭─[C:\\Users\\r\\work\\http-tag-consumer\\src\\x.bt:1:1]\n');
+  expect(firstDiagnostic('build', win, 'C:\\Users\\r\\work\\http-tag-consumer')).toMatchObject({ file: 'src/x.bt' });
+  expect(firstDiagnostic('build', rr('  × bad\n    ╭─[/private/var/t/work/p-tag-werror/src/y.bt:2:1]\n'), '/var/t/work/p-tag-werror')).toMatchObject({ file: 'src/y.bt' });
+});

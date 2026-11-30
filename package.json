@@ -12,7 +12,8 @@
     "test:smoke": "playwright test --project=smoke",
     "install-toolchain": "tsx scripts/prepare-toolchain.ts",
     "uat": "npm run install-toolchain && playwright test --project=smoke",
-    "resolve": "tsx scripts/resolve.ts"
+    "resolve": "tsx scripts/resolve.ts",
+    "uat:j9": "npm run install-toolchain && playwright test --project=journeys"
   },
   "devDependencies": {
     "@playwright/test": "1.57.0",

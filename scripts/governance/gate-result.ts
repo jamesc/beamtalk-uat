@@ -9,7 +9,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { TargetName } from '../../schemas/index.ts';
-import { evaluateLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
+import { evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
 import { loadTargets } from '../../lib/targets.ts';
 
 const reportPath = process.argv[2] ?? 'test-results/report.json';
@@ -29,22 +29,14 @@ try {
 }
 
 // BEAMTALK_UAT_COMPLETE=true: the leg ran the whole project (no grep, one shard).
-const res = evaluateLeg(report, loadTargets(), { target, otp }, { complete: process.env.BEAMTALK_UAT_COMPLETE === 'true' });
+// BEAMTALK_UAT_TEST_DIRS=smoke,...: the test directories the leg ran (default: all listed tests).
+const dirs = process.env.BEAMTALK_UAT_TEST_DIRS?.split(',').map((d) => d.trim()).filter(Boolean);
+const res = evaluateLeg(report, loadTargets(), { target, otp }, { complete: process.env.BEAMTALK_UAT_COMPLETE === 'true', dirs: dirs?.length ? dirs : undefined });
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, ...res }, null, 2));
 
-const summary = [
-  `**${target} · OTP ${otp}: ${res.verdict.toUpperCase()}**`,
-  ...res.blocking_failures.map((id) => `- ❌ blocking: \`${id}\``),
-  ...res.incubating_failures.map((id) => `- ⚠️ incubating (does not block; file a Bug): \`${id}\``),
-  ...res.blocking_not_run.map((id) => `- ❌ blocking test did not run: \`${id}\``),
-  ...res.unlisted.map((id) => `- ❌ not listed in targets.toml: \`${id}\``),
-  ...res.errors.map((m) => `- ❌ report error: ${m.split('\n')[0]}`),
-].join('\n');
+const { summary, commands } = renderLeg(res);
 console.log(summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
-for (const id of res.incubating_failures) console.log(`::warning title=incubating red::${id}`);
-for (const id of res.blocking_failures) console.log(`::error title=blocking red::${id}`);
-for (const id of res.blocking_not_run) console.log(`::error title=blocking test did not run::${id}`);
-for (const id of res.unlisted) console.log(`::error title=unlisted test::${id} is not in targets.toml`);
+for (const c of commands) console.log(c);
 process.exit(res.verdict === 'pass' ? 0 : 1);

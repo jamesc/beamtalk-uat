@@ -8,8 +8,11 @@ import { parse } from 'smol-toml';
 import { z } from 'zod';
 import { Channel, TargetName } from '../schemas/index.ts';
 
-export const Status = z.enum(['incubating', 'blocking']);
+export const Status = z.enum(['incubating', 'blocking', 'advisory']);
 export type Status = z.infer<typeof Status>;
+
+/** What `status_by_target` may say: graduation is per target; `advisory` is per test. */
+const TargetStatus = z.enum(['incubating', 'blocking']);
 
 /**
  * One gated test (ADR 0154 § 10). `id` is `<file under tests/>::<title path>`, e.g.
@@ -17,13 +20,22 @@ export type Status = z.infer<typeof Status>;
  * A test is declared for `targets` x `otp` (the leg's role, min or max); a leg outside
  * that set does not gate it. `status_by_target` overrides `status` for one target,
  * which is how a test graduates on one target before the others.
+ *
+ * `advisory` is for a test the ADR says must NEVER block (J9's new-warning and
+ * default-branch passes, § 6 and § 10): its red is reported and filed like an incubating
+ * one, and it never graduates. It needs an `advisory` reason. Moving a test from
+ * `incubating` or `blocking` to `advisory` is weakening (CLAUDE.md rule 2) and needs the owner.
  */
 export const TestEntry = z.object({
   id: z.string().min(1),
   status: Status,
   targets: z.array(TargetName).min(1),
   otp: z.array(z.enum(['min', 'max'])).min(1),
-  status_by_target: z.partialRecord(TargetName, Status).default({}),
+  status_by_target: z.partialRecord(TargetName, TargetStatus).default({}),
+  /** Why an `advisory` test never blocks (an ADR section or owner decision). */
+  advisory: z.string().min(10).optional(),
+  /** Free-form notes: the Bug a red is filed as, the regression it guards. */
+  notes: z.array(z.string()).default([]),
   // An exclusion is a (target, otp) the test does not run on, and the PRODUCT reason.
   // "CI is flaky" is not a reason; adding one is weakening and needs the owner.
   exclude: z
@@ -37,6 +49,10 @@ export const TestEntry = z.object({
     .default([]),
 });
 export type TestEntry = z.infer<typeof TestEntry>;
+
+/** The runs J9 belongs to (ADR § 10): edge-hourly, nightly, a release candidate, weekly on latest. */
+export const Cadence = z.enum(['edge-hourly', 'nightly', 'release', 'weekly']);
+export type Cadence = z.infer<typeof Cadence>;
 
 const TargetsFile = z.object({
   targets: z.partialRecord(
@@ -53,11 +69,33 @@ const TargetsFile = z.object({
     }),
   ),
   test: z.array(TestEntry).default([]),
+  // J9 (downstream canaries) legs: they run in isolated jobs (j9.yml), so they are not
+  // [[leg]]s of the gate job. `cadences` says which runs include the leg (ADR § 10, § 12).
+  j9: z
+    .object({
+      leg: z
+        .array(
+          z.object({
+            target: TargetName,
+            otp: z.enum(['min', 'max']),
+            cadences: z.array(Cadence).min(1),
+            shards: z.number().int().min(1).default(1),
+          }),
+        )
+        .default([]),
+    })
+    .default({ leg: [] }),
 }).superRefine((f, ctx) => {
   const seen = new Set<string>();
   for (const t of f.test) {
     if (seen.has(t.id)) ctx.addIssue({ code: 'custom', message: `duplicate test id: ${t.id}` });
     seen.add(t.id);
+    if ((t.status === 'advisory') !== (t.advisory !== undefined)) {
+      ctx.addIssue({ code: 'custom', message: `${t.id}: status "advisory" and an \`advisory\` reason go together` });
+    }
+    if (t.status === 'advisory' && Object.keys(t.status_by_target).length) {
+      ctx.addIssue({ code: 'custom', message: `${t.id}: an advisory test has no per-target status` });
+    }
     for (const x of t.exclude) {
       if (!t.targets.includes(x.target)) {
         ctx.addIssue({ code: 'custom', message: `${t.id}: exclusion for undeclared target ${x.target}` });

@@ -69,6 +69,37 @@ otp = "max"
 channels = ["nightly", "release"]
 shards = 1
 
+# ── J9 downstream canaries (ADR 0154 § 6, § 7, § 12) ────────────────────────
+# J9 builds and tests every registry package, i.e. it runs THIRD-PARTY code, so it never
+# runs in a gate leg above: these legs run in .github/workflows/j9.yml (permissions: {},
+# no secrets), and the report job reads their output as data. `cadences`: edge-hourly
+# (edge-hourly.yml), nightly, release (a release candidate) and weekly (gate.yml's
+# schedule on `latest`). `shards` splits the index round-robin (BEAMTALK_UAT_J9_SHARD).
+
+[[j9.leg]]
+target = "linux-x86_64"
+otp = "min"
+cadences = ["edge-hourly", "nightly", "release", "weekly"]
+shards = 4
+
+[[j9.leg]]
+target = "macos-arm64"
+otp = "max"
+cadences = ["weekly"]
+shards = 4
+
+[[j9.leg]]
+target = "macos-x86_64"
+otp = "min"
+cadences = ["weekly"]
+shards = 4
+
+[[j9.leg]]
+target = "windows-x86_64"
+otp = "max"
+cadences = ["weekly"]
+shards = 4
+
 # ── Gated tests (ADR 0154 § 10) ──────────────────────────────────────────
 # One [[test]] per test in the gated project (`smoke` today) and nothing else: the
 # `harness` project tests the harness itself and is not gated here. The runner
@@ -76,11 +107,15 @@ shards = 1
 # listed fails its leg, so a new test cannot slip in un-classified.
 #
 #   id      <file under tests/>::<title>  (nested describes joined with " › ")
-#   status  "incubating" | "blocking". EVERY new test starts incubating: it runs
+#   status  "incubating" | "blocking" | "advisory". EVERY new test starts incubating: it runs
 #           everywhere and a red files a Bug, but a red incubating test never fails the
 #           gate. It graduates to blocking after 10 consecutive green nightlies on a
 #           target; graduate.yml opens that PR and it needs no owner review.
 #           Demotion back to incubating is weakening and needs the owner.
+#           "advisory" is only for a test the ADR says must NEVER block (J9's new-warning
+#           and default-branch passes): reds are filed, it never graduates, and it needs an
+#           `advisory` reason. Moving any other test to advisory is weakening (owner).
+#   notes   free-form: the Bug a red is filed as, the regression the test guards.
 #   status_by_target  per-target override of `status`, written by the graduation bot
 #           when a test graduates on one target before the others.
 #   targets / otp  the legs the test is declared for (otp is the min or max major role
@@ -103,5 +138,41 @@ otp = ["min", "max"]
 [[test]]
 id = "smoke/plumbing.test.ts::beamtalk new scaffolds a project that builds"
 status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# J9 downstream canaries (BT-5310). One test per (ref, pass); each walks its shard of the
+# registry index, so a newly published package is covered with no edit here.
+#
+# Permanent regression test for BT-5283 / BT-5290 (CLAUDE.md rule 4): mint's latest tag
+# (v0.2.1) uses the `x isError ifTrue: [^x]` error-propagation idiom in
+# src/mint_http1.bt that BT-5283's return-type check rejected; "latest tag › consumer"
+# (and "new warnings") go red on mint if a toolchain rejects it again.
+[[test]]
+id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › consumer: build and test"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] (src/mint_http1.bt) must build and test"]
+
+[[test]]
+id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › new warnings: build and test --warnings-as-errors"
+status = "advisory"
+advisory = "ADR 0154 § 10, owner decision 1 (amended): a red only under --warnings-as-errors is a new-warning finding, filed and never blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] must not warn either"]
+
+[[test]]
+id = "journeys/j9-canaries.test.ts::J9 canaries › default branch › consumer: build and test"
+status = "advisory"
+advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking (only the latest tag is what users depend on)"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j9-canaries.test.ts::J9 canaries › default branch › new warnings: build and test --warnings-as-errors"
+status = "advisory"
+advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking, and a new warning never blocks"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
