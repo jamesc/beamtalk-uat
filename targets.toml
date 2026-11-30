@@ -1787,6 +1787,53 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# ── J7 LiveView IDE (ADR 0154 § 6 J7, § 13; BT-5326) ───────────────────────────
+# The published IDE archive (bin/server <workspace-id>) and, on Linux for a release candidate,
+# the candidate image ghcr.io/jamesc/beamtalk-ide@<ide_image digest>, against a workspace of
+# the installed bundle, driven in a browser. A channel with no IDE archive (edge) or no image
+# (nightly, a selector run) skips with that reason. Every new test lands incubating (BT-5314).
+
+[[test]]
+id = "journeys/j7-liveview.test.ts::J7: the published IDE archive attaches to a workspace of the same release; eval, the System Browser and a method edited in the IDE are live in the workspace"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test.exclude]]
+target = "windows-x86_64"
+reason = "no IDE host build (ADR 0091)"
+
+[[test]]
+id = "journeys/j7-liveview.test.ts::J7: a class-side method edited and compiled in the published IDE is live on the class side of the workspace"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5421: the IDE compiles a class-side edit onto the instance side.
+issues = ["BT-5421"]
+
+[[test.exclude]]
+target = "windows-x86_64"
+reason = "no IDE host build (ADR 0091)"
+
+[[test]]
+id = "journeys/j7-liveview.test.ts::J7: bin/server <workspace-id> attaches straight after beamtalk run . reports the workspace started"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5422: bin/server reads metadata.json, which names the node ~2s after `run .` returns.
+issues = ["BT-5422"]
+
+[[test.exclude]]
+target = "windows-x86_64"
+reason = "no IDE host build (ADR 0091)"
+
+[[test]]
+id = "journeys/j7-liveview.test.ts::J7: the candidate IDE image (Linux, --network host) attaches to the installed workspace; eval, the System Browser and a method edited in the IDE are live in the workspace"
+status = "incubating"
+# The candidate image runs on a Linux host only (--network host): the Linux variant of J7.
+targets = ["linux-x86_64"]
+otp = ["min", "max"]
+
 # ── Adversarial (BT-5319, ADR 0154 § 7) ──────────────────────────────────────
 # One file per category under tests/adversarial/. Every test lands incubating (BT-5314).
 # `fast = true` puts a test in the fast set (edge-fast; tag `@fast`, which must agree:

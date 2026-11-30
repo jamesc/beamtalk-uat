@@ -121,6 +121,21 @@ const TOOLCHAIN_RE = /^beamtalk-(?!ide-)([^/]+)-(linux-x86_64|macos-arm64|macos-
 /** A VS Code extension package (BT-5323); resolve carries it with the toolchain archives. */
 export const isVsix = (name: string): boolean => /\.vsix$/i.test(name);
 
+const IDE_ARCHIVE_RE = /^beamtalk-ide-(.+)-(linux-x86_64|macos-arm64|macos-x86_64|windows-x86_64)\.tar\.gz$/;
+
+/**
+ * A LiveView IDE archive (BT-5326): `beamtalk-ide-<version>-<target>.tar.gz` on a tagged release,
+ * `beamtalk-ide-nightly-<target>.tar.gz` on nightly. `label` is the middle part, the name of the
+ * archive's top-level `beamtalk-ide-<label>/` directory. Null for anything else.
+ */
+export function parseIdeArchiveName(name: string): { label: string; target: TargetName } | null {
+  const m = IDE_ARCHIVE_RE.exec(name);
+  return m ? { label: m[1]!, target: TargetName.parse(m[2]) } : null;
+}
+
+/** Resolve carries the IDE archives with the toolchain archives (J7). */
+export const isIdeArchive = (name: string): boolean => parseIdeArchiveName(name) !== null;
+
 /** Which target a toolchain archive is for, or null (IDE archives, .vsix, ...). */
 export function toolchainTarget(name: string): TargetName | null {
   const m = TOOLCHAIN_RE.exec(name);
@@ -160,6 +175,8 @@ interface Plan {
   otp: OtpWindow;
   /** asset -> expected sha256 (null = nothing independent to check against) */
   expected: Map<string, string | null>;
+  /** The payload's candidate IDE image (digest-pinned), carried into the manifest for J7. */
+  ideImage?: string;
 }
 
 /** Hash from a `.sha256` sidecar: first whitespace-separated token. */
@@ -204,6 +221,7 @@ async function plan(input: ResolveInput, src: ReleaseSource, scratch: string): P
       sha: p.sha,
       otp: p.otp,
       expected: new Map(Object.entries(p.assets)),
+      ideImage: p.ide_image,
     };
   }
 
@@ -218,8 +236,9 @@ async function plan(input: ResolveInput, src: ReleaseSource, scratch: string): P
   const listed = await src.listAssets(tag);
   const expected = new Map<string, string | null>();
   for (const a of listed) {
-    // The toolchain archives, plus the extension package when the release carries one (BT-5323).
-    if (toolchainTarget(a.name) === null && !isVsix(a.name)) continue;
+    // The toolchain archives, plus the extension package (BT-5323) and the LiveView IDE archives
+    // (BT-5326) when the release carries them.
+    if (toolchainTarget(a.name) === null && !isVsix(a.name) && !isIdeArchive(a.name)) continue;
     const digest = a.digest?.startsWith('sha256:') ? a.digest.slice(7).toLowerCase() : null;
     if (digest && /^[0-9a-f]{64}$/.test(digest)) {
       expected.set(a.name, digest);
@@ -327,6 +346,7 @@ export async function resolve(input: ResolveInput, src: ReleaseSource, outDir: s
     assets,
     toolchains,
     unverified,
+    ide_image: pl.ideImage,
   });
   await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
