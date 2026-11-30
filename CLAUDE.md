@@ -82,6 +82,22 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
   with the issue linked (`issues = ["BT-n"]`).
 - A test that runs but is **not listed** in `targets.toml` fails its leg: add it
   (as `incubating`) in the same PR.
+- `advisory` is only for a test the ADR says must **never** block (J9's new-warning
+  and default-branch passes, ADR § 10): its red is filed like an incubating one, it
+  never graduates, and it carries an `advisory` reason. Moving any other test to
+  `advisory` is weakening (rule 2) and needs the owner.
+
+## Third-party code (J9, ADR § 7)
+
+`tests/journeys/j9-canaries.test.ts` builds and tests every registry package, which is
+code its authors control. It runs **only** in `.github/workflows/j9.yml`: jobs with
+`permissions: {}`, no secrets, no cache, uploading only JUnit and report data. The
+verdict is computed by `report.yml`, a separate job that reads those artifacts as data
+(`scripts/j9-report.ts`) and never executes them. Never run J9 (or any other
+third-party code) in a job that holds a token permission or a secret, and never pass
+`secrets:` to `j9.yml`. A J9 red names its first `(package, file, diagnostic)`; file
+the Bug with the package's tag and commit, and say whether it looks `toolchain` or
+`downstream` (ADR § 11).
 
 ## Filing a Bug
 

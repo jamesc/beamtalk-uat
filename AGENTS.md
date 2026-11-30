@@ -52,7 +52,12 @@ meant to compound. Making it weaker does, and it is enforced (next section).
   an author cannot approve their own PR, so the owner could not review it. (Agent sessions may currently only have the owner's identity: say so in the PR.)
 - Every new test lands `incubating` in `targets.toml` (a red files a Bug but does not
   fail the gate) and graduates to `blocking` after 10 consecutive green nightlies.
-  Demotion needs the owner.
+  Demotion needs the owner. `advisory` (never blocks, never graduates) is only for what
+  the ADR says must never block (J9's new-warning and default-branch passes); moving
+  any other test to it is weakening.
+- **Third-party code (J9, ADR § 7)** runs only in `.github/workflows/j9.yml`
+  (`permissions: {}`, no secrets, no cache, only JUnit/report uploads); `report.yml`
+  reads those artifacts as data and never executes them. Never run it anywhere else.
 - Branch protection is a repo setting only the owner changes. Do not try it.
 
 ## Filing a Bug

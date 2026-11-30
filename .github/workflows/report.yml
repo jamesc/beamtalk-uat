@@ -1,0 +1,196 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# J9 report (ADR 0154 § 7; BT-5310)
+# =================================
+# Reads the isolated J9 jobs' artifacts AS DATA and never executes anything from them:
+# it runs this repository's own code (checked out here, not taken from an artifact),
+# which parses report.json and the j9/*.json records with Zod, computes each leg's gate
+# result from targets.toml, writes the job summary and the gate-result files the
+# graduation bot reads, and (edge-hourly only) posts a commit status on jamesc/beamtalk.
+#
+# Secrets: BEAMTALK_STATUS_TOKEN (optional; commit statuses: write on jamesc/beamtalk).
+# Without it the status step is skipped with a notice.
+
+name: J9 report
+
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: 'The j9 matrix the J9 jobs ran ({"include": [...]})'
+        required: true
+        type: string
+      channel:
+        required: false
+        type: string
+        default: ''
+      version:
+        description: 'The version under test (for the Bugs triage.yml files)'
+        required: false
+        type: string
+        default: ''
+      tag:
+        required: false
+        type: string
+        default: ''
+      status-context:
+        description: 'Post a commit status with this context (e.g. uat/edge/<version>); empty: none'
+        required: false
+        type: string
+        default: ''
+      status-ref:
+        description: 'The jamesc/beamtalk commit (full or short sha) the status goes on'
+        required: false
+        type: string
+        default: ''
+      marker:
+        description: 'Upload an artifact with this name once every leg reported cleanly (edge-hourly "tested"); also records an attempt'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      BEAMTALK_STATUS_TOKEN:
+        required: false
+    outputs:
+      verdict:
+        description: 'pass | fail'
+        value: ${{ jobs.report.outputs.verdict }}
+      complete:
+        value: ${{ jobs.report.outputs.complete }}
+
+permissions: {}
+
+jobs:
+  report:
+    name: J9 report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      verdict: ${{ steps.report.outputs.verdict }}
+      complete: ${{ steps.report.outputs.complete }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+
+      # Data only: unpacked into its own directory, read by scripts/j9-report.ts, never run.
+      - name: Download the J9 legs' artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: j9-report-*
+          path: j9-artifacts
+
+      - name: Compute the J9 result (artifacts as data)
+        id: report
+        env:
+          J9_MATRIX: ${{ inputs.matrix }}
+          ARTIFACTS_DIR: j9-artifacts
+          OUT_DIR: j9-out
+          BEAMTALK_UAT_CHANNEL: ${{ inputs.channel }}
+          BEAMTALK_UAT_VERSION_LABEL: ${{ inputs.version }}
+          BEAMTALK_UAT_TAG: ${{ inputs.tag }}
+        run: npx tsx scripts/j9-report.ts
+
+      # triage.yml (BT-5309) files Bugs from `report-*` artifacts: one per J9 target, shaped
+      # like a gate leg's, with the gate result THIS job computed. A fixed step per target,
+      # because an upload step cannot loop.
+      - if: steps.report.outputs.triage_linux_x86_64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_linux_x86_64 }}-${{ github.run_attempt }}
+          path: j9-out/triage/${{ steps.report.outputs.triage_linux_x86_64 }}
+          retention-days: 14
+          overwrite: true
+      - if: steps.report.outputs.triage_macos_arm64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_macos_arm64 }}-${{ github.run_attempt }}
+          path: j9-out/triage/${{ steps.report.outputs.triage_macos_arm64 }}
+          retention-days: 14
+          overwrite: true
+      - if: steps.report.outputs.triage_macos_x86_64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_macos_x86_64 }}-${{ github.run_attempt }}
+          path: j9-out/triage/${{ steps.report.outputs.triage_macos_x86_64 }}
+          retention-days: 14
+          overwrite: true
+      - if: steps.report.outputs.triage_windows_x86_64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_windows_x86_64 }}-${{ github.run_attempt }}
+          path: j9-out/triage/${{ steps.report.outputs.triage_windows_x86_64 }}
+          retention-days: 14
+          overwrite: true
+
+      - name: Upload the J9 gate results (read by graduate.yml)
+        uses: actions/upload-artifact@v5
+        with:
+          name: gate-result-j9
+          path: j9-out/gate-result-j9-*.json
+          retention-days: 30
+          if-no-files-found: ignore
+          overwrite: true
+
+      - name: Upload the J9 summary
+        uses: actions/upload-artifact@v5
+        with:
+          name: j9-summary
+          path: j9-out/j9-report.json
+          retention-days: 30
+          overwrite: true
+
+      - name: Post the commit status
+        if: inputs.status-context != '' && inputs.status-ref != ''
+        env:
+          GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+          CONTEXT: ${{ inputs.status-context }}
+          REF: ${{ inputs.status-ref }}
+          STATE: ${{ steps.report.outputs.state }}
+          DESCRIPTION: ${{ steps.report.outputs.description }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice title=no status token::BEAMTALK_STATUS_TOKEN is not set; not posting $CONTEXT ($STATE: $DESCRIPTION)"
+            exit 0
+          fi
+          sha="$(gh api "repos/jamesc/beamtalk/commits/${REF}" --jq .sha)"
+          gh api -X POST "repos/jamesc/beamtalk/statuses/${sha}" \
+            -f state="$STATE" -f context="$CONTEXT" -f description="$DESCRIPTION" -f target_url="$TARGET_URL" >/dev/null
+          echo "posted $CONTEXT=$STATE on jamesc/beamtalk@${sha}"
+
+      # Every attempt is recorded, so edge-hourly gives up on an edge that never reports
+      # cleanly (a leg that always crashes) instead of re-running it every hour.
+      - name: Record this attempt
+        if: inputs.marker != ''
+        run: echo attempt > attempt.txt
+      - if: inputs.marker != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ inputs.marker }}-attempt-${{ github.run_id }}
+          path: attempt.txt
+          retention-days: 7
+          overwrite: true
+
+      # `complete`: every leg reported and no leg has errors (a leg cut off by its global
+      # timeout is not a full observation, so the edge is retried next hour).
+      - name: Record this edge as tested
+        if: inputs.marker != '' && steps.report.outputs.complete == 'true'
+        env:
+          CONTEXT: ${{ inputs.status-context }}
+          VERDICT: ${{ steps.report.outputs.verdict }}
+        run: printf '%s %s\n' "$CONTEXT" "$VERDICT" > tested.txt
+      - if: inputs.marker != '' && steps.report.outputs.complete == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ inputs.marker }}
+          path: tested.txt
+          retention-days: 7
+          overwrite: true

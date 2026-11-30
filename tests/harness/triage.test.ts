@@ -450,3 +450,14 @@ test('triage.yml reads the secrets by name, only in step env, and the agent sees
 test('every failure class the issue names is documented in the workflow header', () => {
   for (const c of FAILURE_CLASSES) expect(yml).toContain(c);
 });
+
+test('an advisory red (J9 new warning / default branch) is filed, says it never blocks, and is linked like an incubating one', () => {
+  const adv = { ...targets, test: targets.test.map((t) => (t.id === TEST_ID ? { ...t, status: 'advisory' as const, advisory: 'ADR 0154 § 10: never blocks' } : t)) };
+  const [red] = extractReds(fixture('in', 'report-linux-x86_64-otp28-1-1'), adv, LEG, 1);
+  expect(red).toMatchObject({ test: TEST_ID, status: 'advisory' });
+  const body = bodyFor({ ...red!, flaky: false }, ctx(), 'file');
+  expect(body).toContain('This test is `advisory`');
+  expect(body).toContain('never blocks');
+  const run = readFileSync(join(ROOT, 'scripts', 'triage', 'run.ts'), 'utf8');
+  expect(run).toMatch(/o\.red\.status === 'incubating' \|\| o\.red\.status === 'advisory'/);
+});

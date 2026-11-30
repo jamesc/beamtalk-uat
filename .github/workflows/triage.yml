@@ -3,8 +3,9 @@
 #
 # Triage (ADR 0154 § 11, BT-5309)
 # ===============================
-# After every Gate run (release, edge and nightly alike), and every fast-set run (Edge fast,
-# Edge hourly (macOS fast set): same `report-*` artifacts), file each red as a Linear Bug
+# After every Gate run (release, edge and nightly alike), every fast-set run (Edge fast,
+# Edge hourly (macOS fast set): same `report-*` artifacts) and every edge-hourly run (J9:
+# `report-j9-*` artifacts shaped like a gate leg's), file each red as a Linear Bug
 # against team BT, once per fingerprint
 #   (layer, test, step, target, otp, normalised first error line)
 # so a re-run, or the same defect on the next night, comments on the open Bug instead of
@@ -40,7 +41,9 @@ name: Triage
 
 on:
   workflow_run:
-    workflows: [Gate, Edge fast, Edge hourly (macOS fast set)]
+    # edge-hourly (BT-5310) runs J9 on edge; its report job uploads `report-j9-*` artifacts
+    # shaped like a gate leg's, so its reds are filed the same way.
+    workflows: [Gate, Edge fast, Edge hourly (macOS fast set), Edge hourly (J9)]
     types: [completed]
   workflow_dispatch:
     inputs:

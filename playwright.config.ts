@@ -51,8 +51,8 @@ export default defineConfig({
       testDir: 'tests/cli',
       testMatch: '*.test.ts',
     },
-    // Layer 2: journeys. Any run of this project must carry `--grep-invert @j9`: J9 runs
-    // only in j9.yml (ADR § 7). lib/targets.ts GATED_PROJECTS is the list gate.yml runs.
+    // Layer 2: journeys. J9 (tagged @j9) runs THIRD-PARTY code: any run of this project
+    // other than j9.yml (permissions: {}, no secrets) must carry `--grep-invert @j9` (ADR § 7). lib/targets.ts GATED_PROJECTS is the list gate.yml runs.
     {
       name: 'journeys',
       testDir: 'tests/journeys',

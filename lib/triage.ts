@@ -61,7 +61,7 @@ export interface ToolchainFacts {
   sha256?: string;
 }
 
-export type RedStatus = 'blocking' | 'incubating' | 'unlisted' | 'leg';
+export type RedStatus = 'blocking' | 'incubating' | 'advisory' | 'unlisted' | 'leg';
 
 export interface Red extends Leg {
   fingerprint: string;
@@ -323,6 +323,7 @@ export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'f
   for (const r of related) lines.push(`- Related: ${r}`);
   if (kind === 'notify') lines.push(``, `An \`infra\` red survived its one re-run, so the owner is notified here.`);
   if (red.status === 'incubating') lines.push(``, `This test is \`incubating\`, so it does not fail the gate; the Bug is linked from targets.toml.`);
+  if (red.status === 'advisory') lines.push(``, `This test is \`advisory\` (ADR 0154 § 10: it never blocks and never graduates); the Bug is linked from targets.toml.`);
   return lines.join('\n');
 }
 

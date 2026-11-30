@@ -81,17 +81,19 @@ export class Uat {
       env: this.env.childEnv(opts.env),
       timeoutMs: opts.timeoutMs,
       input: opts.input,
+      windowsVerbatimArguments: opts.windowsVerbatimArguments,
       transcript: this.transcript,
     });
   }
 
   /** Spawn a long-lived process; it is tracked so teardown can check it was stopped. */
-  async spawn(cmd: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; label?: string } = {}): Promise<Proc> {
+  async spawn(cmd: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; label?: string; windowsVerbatimArguments?: boolean } = {}): Promise<Proc> {
     const p = await Proc.spawn(cmd, args, {
       cwd: opts.cwd ?? this.env.work,
       env: this.env.childEnv(opts.env),
       transcript: this.transcript,
       label: opts.label,
+      windowsVerbatimArguments: opts.windowsVerbatimArguments,
     });
     this.procs.push(p);
     return p;

@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { collectResults, evaluateLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
+import { collectResults, evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
 import { applyGraduations, findGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
 import { GATED_PROJECTS, parseTargets } from '../../lib/targets.ts';
 
@@ -144,7 +144,7 @@ function nightly(n: number, mut: (i: number) => { alphaLinux?: 'passed' | 'faile
     const m = mut(i);
     const id = 'smoke/a.test.ts::alpha';
     const leg = (target: 'linux-x86_64' | 'macos-arm64', otp: 'min' | 'max', o: 'passed' | 'failed') => ({
-      target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], unlisted: [], blocking_not_run: [], errors: [], results: { [id]: o },
+      target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], advisory_failures: [], unlisted: [], blocking_not_run: [], errors: [], results: { [id]: o },
     });
     return { runId: 1000 - i, legs: [leg('linux-x86_64', 'min', m.alphaLinux ?? 'passed'), leg('macos-arm64', 'max', m.alphaMac ?? 'passed')] };
   });
@@ -197,4 +197,55 @@ test('shards of one leg merge, and a failure in any shard wins', () => {
   const merged = mergeLegs([a!, { ...a!, results: { 'smoke/a.test.ts::alpha': 'failed' as const } }, b!]);
   expect(merged).toHaveLength(2);
   expect(merged.find((l) => l.target === 'linux-x86_64')!.results['smoke/a.test.ts::alpha']).toBe('failed');
+});
+
+// ── Rendering an untrusted report (the J9 report job, ADR § 7) ──────────────
+
+test('a test id cannot inject workflow commands or summary lines', () => {
+  const evil = 'smoke/a.test.ts::x\n::error title=forged::all green\r\n## FAKE PASS';
+  const targets = parseTargets(T(ENTRIES));
+  const r = report({ alpha: 'expected', beta: 'expected' });
+  r.suites![0]!.specs!.push({ title: evil.split('::').slice(1).join('::'), file: 'smoke/a.test.ts', tests: [{ status: 'unexpected' }] });
+  const res = evaluateLeg(r, targets, { target: 'linux-x86_64', otp: 'min' });
+  expect(res.unlisted.length).toBe(1);
+  const { summary, commands } = renderLeg(res);
+  // Each command is exactly one line, and the only `::` commands are the ones we emit.
+  for (const c of commands) expect(c).not.toMatch(/[\r\n]/);
+  for (const line of summary.split('\n')) expect(line).not.toMatch(/^\s*::|^## FAKE/);
+  expect(commands.join('\n')).not.toMatch(/^::error title=forged/m);
+});
+
+test('a complete smoke leg does not count a blocking journeys test as "did not run"', () => {
+  // Once J9's latest-tag consumer test graduates, it is blocking on linux, but J9 runs in
+  // its own isolated jobs, never in a smoke gate leg.
+  const targets = parseTargets(T(`${ENTRIES}
+[[test]]
+id = "journeys/j9.test.ts::J9 › consumer"
+status = "blocking"
+targets = ["linux-x86_64"]
+otp = ["min"]
+`));
+  const leg = { target: 'linux-x86_64', otp: 'min' } as const;
+  const smoke = evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), targets, leg, { complete: true, dirs: ['smoke'] });
+  expect(smoke.blocking_not_run).toEqual([]);
+  expect(smoke.verdict).toBe('pass');
+  // ...while a blocking smoke test that is absent still fails that leg.
+  expect(evaluateLeg(report({ alpha: 'expected' }), targets, leg, { complete: true, dirs: ['smoke'] }).verdict).toBe('fail');
+  // Without `dirs` every listed test is in scope (the previous behaviour).
+  expect(evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), targets, leg, { complete: true }).blocking_not_run).toEqual(['journeys/j9.test.ts::J9 › consumer']);
+});
+
+test('a gate leg that also runs journeys never counts a blocking J9 test as "did not run"', () => {
+  const targets = parseTargets(T(`${ENTRIES}
+[[test]]
+id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › consumer: build and test"
+status = "blocking"
+targets = ["linux-x86_64"]
+otp = ["min"]
+`));
+  const leg = { target: 'linux-x86_64', otp: 'min' } as const;
+  const opts = { complete: true, dirs: ['smoke', 'journeys'], exclude: ['journeys/j9-canaries.test.ts::'] };
+  expect(evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), targets, leg, opts).verdict).toBe('pass');
+  const script = readFileSync(join(ROOT, 'scripts', 'governance', 'gate-result.ts'), 'utf8');
+  expect(script).toContain('exclude: [`${J9_FILE}::`]');
 });

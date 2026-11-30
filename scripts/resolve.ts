@@ -11,6 +11,7 @@
  *   PAYLOAD_JSON    toJSON(github.event.client_payload)
  *   SELECTOR        workflow_dispatch version input (default: latest)
  *   OUT_DIR         where to write assets/ + manifest.json (default: resolved)
+ *   J9_CADENCE      edge-hourly|nightly|release|weekly: force the J9 cadence (else derived)
  *
  * Fast set (fast-set.yml): with FAST_TARGET set, the matrix is the `@fast` tests on
  * that one target instead of targets.toml's legs, and `toolchain_sha256` (the
@@ -19,10 +20,14 @@
  *   FAST_OTP_ROLE   min | max
  *   FAST_SHARDS     shard count
  */
+import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
+import { promisify } from 'node:util';
+import { GIT_SAFE } from '../lib/canary.ts';
+import { lsRemoteHead, registrySource } from '../lib/registry.ts';
 import { githubSource } from '../lib/github.ts';
 import { TargetName } from '../schemas/index.ts';
-import { NotPublishedError, SupersededError, buildFastMatrix, buildMatrix, inputFromEvent, resolve, type FastSet } from '../lib/resolve.ts';
+import { NotPublishedError, SupersededError, buildFastMatrix, buildJ9Matrix, buildMatrix, inputFromEvent, j9Cadence, resolve, type FastSet } from '../lib/resolve.ts';
 
 function output(k: string, v: string): void {
   console.log(`${k}=${v}`);
@@ -57,6 +62,20 @@ async function main(): Promise<void> {
     output('version', manifest.version);
     output('tag', manifest.tag);
     output('matrix', JSON.stringify({ include: matrix }));
+    const cadence = j9Cadence({ eventName: process.env.EVENT_NAME || 'workflow_dispatch', channel: manifest.channel, explicit: process.env.J9_CADENCE || undefined });
+    const j9 = buildJ9Matrix(manifest, cadence);
+    output('j9_cadence', cadence ?? '');
+    output('j9_matrix', JSON.stringify({ include: j9 }));
+    output('j9', j9.length ? 'true' : 'false');
+    // Every J9 shard tests the same index commit (read once, here). The registry being
+    // unreachable must not stop the toolchain legs: shards then resolve it themselves.
+    if (j9.length) {
+      const ref = await registryHead().catch((e) => {
+        console.log(`::warning title=J9 registry unreachable::${(e as Error).message.split('\n')[0]}; shards resolve the index independently this run`);
+        return '';
+      });
+      output('j9_registry_ref', ref);
+    }
     if (manifest.unverified.length) {
       console.log(`::warning::no independent sha256 for: ${manifest.unverified.join(', ')}`);
     }
@@ -66,6 +85,7 @@ async function main(): Promise<void> {
       output('superseded', 'false');
       output('skipped', 'true');
       output('matrix', JSON.stringify({ include: [] }));
+      output('j9', 'false');
       return;
     }
     if (e instanceof SupersededError) {
@@ -73,10 +93,16 @@ async function main(): Promise<void> {
       output('superseded', 'true');
       output('skipped', 'false');
       output('matrix', JSON.stringify({ include: [] }));
+      output('j9', 'false');
       return; // exit 0: the workflow cancels the run; nothing is filed
     }
     throw e;
   }
+}
+
+async function registryHead(): Promise<string> {
+  const { stdout } = await promisify(execFile)('git', [...GIT_SAFE, 'ls-remote', '--', registrySource(), 'HEAD'], { timeout: 120_000 });
+  return lsRemoteHead(stdout);
 }
 
 function fastSet(): FastSet | undefined {
