@@ -67,6 +67,7 @@ on `PATH` is that major.
 | `lib/gate-result.ts`, `scripts/gate-verdict.ts` | A leg's gate result from its report and `targets.toml`, and the run's result from every leg (`runVerdict`). |
 | `lib/handshake.ts`, `scripts/handshake.ts` | What a decided run sends back to beamtalk: the `uat/<channel>/<version>` status and the `uat-gate` dispatch. |
 | `.github/workflows/fast-set.yml` | Reusable: the `@fast` tests on one target and OTP role over N shards, with the gate's resolve/superseded/verdict rules. Called by `edge-fast.yml` and `edge-hourly-macos.yml`. |
+| `.github/workflows/pr-gate.yml` | Reusable, for beamtalk PRs (`ci:uat`, BT-5327): the edge-fast set against a bundle the caller built and uploaded in its own run (`version: local:<artifact>`). `contents: read` only, no secrets. See [PR gate](#pr-gate-called-from-a-beamtalk-pr). |
 | `.github/workflows/j9.yml`, `report.yml` | J9's isolated jobs (`permissions: {}`, no secrets) and the report job that reads their artifacts as data (ADR § 7). |
 | `.github/workflows/edge-hourly.yml` | Hourly, if edge moved: J9 on the latest edge (4 shards), J3 (one isolated leg) and a `uat/edge/<version>` status on the merged commit. |
 
@@ -368,6 +369,60 @@ The fast set (ADR § 10, through `fast-set.yml`): `edge-fast.yml` runs on every
 (macos-arm64, OTP max-major, 2 shards) and only when edge moved: it remembers the
 sha256 of the macOS archive it last ran (an Actions cache marker) and skips the same
 build. Both also take `workflow_dispatch` (against `edge`).
+
+## PR gate (called from a beamtalk PR)
+
+`pr-gate.yml` (BT-5327, ADR 0154 § 10 Phase 8) runs the **edge-fast set** (contracts, J2, J4:
+the `@fast` tests, `--grep-invert '@thirdparty|@install'`) on **linux-x86_64, OTP min-major,
+2 shards** against a bundle a beamtalk PR built itself. The result is informational: beamtalk
+decides whether to require it. **J1 does not run here:** it drives `install.sh` against a
+*published* release (`lib/install.ts`), which a local bundle is not; J1 is covered by the
+release gate and post-promotion. It is a separate reusable workflow, not `fast-set.yml` or
+`gate.yml`: a called workflow gets at most the caller's token, and fast-set's resolve job holds
+`actions: write` (to cancel a superseded rolling release), so a caller granting only
+`contents: read` could not start it. A local bundle is never superseded, so this one needs no write
+permission. (`github.repository` in a called workflow is also the *caller's*, so every checkout
+here names `jamesc/beamtalk-uat` and a ref.)
+
+**The call** (from a beamtalk job, after the job that uploaded the artifact):
+
+```yaml
+uat:
+  needs: build-bundle
+  permissions:
+    contents: read          # all pr-gate asks for; it cannot take more than the caller grants
+  uses: jamesc/beamtalk-uat/.github/workflows/pr-gate.yml@<uat-sha>   # pin a sha of uat's main
+  with:
+    version: local:beamtalk-pr-bundle     # local:<name of the artifact uploaded in THIS run>
+    layers: edge-fast                     # the only value (default); anything else fails resolve
+    sha256: ${{ needs.build-bundle.outputs.sha256 }}   # of the archive; empty: use a .sha256 file
+    uat_ref: <uat-sha>                    # required: the SAME sha as in `uses:`
+  # no `secrets:`: pr-gate declares none, and never pass it any
+```
+
+| Input | Required | Meaning |
+|---|---|---|
+| `version` | yes | `local:<artifact>`: the Actions artifact (a name of letters, digits, `.` `_` `-`) the caller uploaded **earlier in the same run**. A called workflow runs inside the caller's run, so `download-artifact` finds it with no `run-id`. |
+| `layers` | no | `edge-fast` (default). The only supported set. |
+| `sha256` | no | Hex sha256 of the `linux-x86_64` archive. It wins over a sidecar. |
+| `uat_ref` | yes | The beamtalk-uat ref the tests are taken from. Pass the same sha as in `uses:`, so a re-run of a PR tests with the rules it started with. |
+
+**The artifact** holds, at its top level: `beamtalk-<version>-linux-x86_64.tar.gz` (exactly one;
+the name and layout `package-release.sh` gives a release archive), and optionally
+`beamtalk-<version>-linux-x86_64.tar.gz.sha256` (used only if the `sha256` input is empty) and
+`otp-support.toml` (the PR's own OTP window; else `main`'s is read). With neither a `sha256` input
+nor a sidecar, resolve fails: there is no unverified path. A sidecar travels in the same artifact as
+the archive, so it catches corruption, not tampering: pass `sha256` from the building job's output for that. A checksum mismatch is an integrity
+failure, never `superseded`.
+
+**What it leaves in the caller's run:** artifacts `uat-pr-artifact-<run>-<attempt>` (the verified
+bundle) and `uat-report-linux-x86_64-otp<N>-<shard>-<attempt>` (reports and failure bundles), jobs
+`Resolve the local bundle`, `linux-x86_64 · OTP <N> · <shard>/2` and `PR gate result`. `PR gate result`
+is red when resolve failed or a **blocking** test is red; a red `incubating` test does not fail it
+(`targets.toml` decides, as in every gate). It caches nothing in the caller's scope.
+
+Reds of a PR gate run are **not** filed by `triage.yml` (it only sees uat's own runs): the PR author
+reads the run.
 
 ## Requirements
 
