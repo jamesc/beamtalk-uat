@@ -28,7 +28,6 @@ exports.run = async function run() {
     // idempotent and surfaces an activation failure as an error rather than a timeout.
     await ext.activate();
     result.activated = ext.isActive;
-    const deadline = Date.now() + waitMs;
     // Keep the LAST snapshot until an error on the expected line shows up (BT_UAT_WANT_LINE), so
     // an early partial publish (a warning, another line) does not end the wait. The test
     // decides pass or fail from what is recorded.
