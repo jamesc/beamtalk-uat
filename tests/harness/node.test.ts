@@ -10,32 +10,52 @@ import { spawn } from 'node:child_process';
 import { hardKill } from '../../lib/node.ts';
 import { isAlive, sleep } from '../../lib/proc.ts';
 
-/** A child that ignores SIGTERM and SIGINT (as a busy node might), and says when it is ready. */
+/** A child that ignores SIGTERM and SIGINT (as a busy node might), once it says it is ready. */
 async function stubborn(): Promise<number> {
   const child = spawn(process.execPath, ['-e', "process.on('SIGTERM',()=>{});process.on('SIGINT',()=>{});console.log('ready');setInterval(()=>{},1000)"], {
     stdio: ['ignore', 'pipe', 'ignore'],
   });
-  await new Promise<void>((resolve) => child.stdout!.once('data', () => resolve()));
+  await new Promise<void>((resolve, reject) => {
+    child.stdout!.once('data', () => resolve());
+    child.once('error', reject);
+    child.once('exit', (code) => reject(new Error(`the stub exited (${code}) before it was ready`)));
+  });
   child.unref();
   return child.pid!;
 }
 
-test('hardKill ends a process that ignores SIGTERM, and returns only once it is gone', async () => {
+/** Run `body` with a stub, and SIGKILL it afterwards whatever happened, so a red never orphans it. */
+async function withStub(body: (pid: number) => Promise<void>): Promise<void> {
   const pid = await stubborn();
-  if (process.platform !== 'win32') {
-    process.kill(pid, 'SIGTERM');
-    await sleep(300);
-    expect(isAlive(pid), 'the stub must survive SIGTERM, or this test proves nothing').toBe(true);
+  try {
+    await body(pid);
+  } finally {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      /* already gone: the normal case */
+    }
   }
-  await hardKill(pid);
-  expect(isAlive(pid)).toBe(false);
+}
+
+test('hardKill ends a process that ignores SIGTERM, and returns only once it is gone', async () => {
+  await withStub(async (pid) => {
+    if (process.platform !== 'win32') {
+      process.kill(pid, 'SIGTERM');
+      await sleep(300);
+      expect(isAlive(pid), 'the stub must survive SIGTERM, or this test proves nothing').toBe(true);
+    }
+    await hardKill(pid);
+    expect(isAlive(pid)).toBe(false);
+  });
 });
 
 test('hardKill on a pid that already exited returns quietly', async () => {
-  const pid = await stubborn();
-  await hardKill(pid);
-  await hardKill(pid); // a second kill of the same, now dead, pid
-  expect(isAlive(pid)).toBe(false);
+  await withStub(async (pid) => {
+    await hardKill(pid);
+    await hardKill(pid); // a second kill of the same, now dead, pid
+    expect(isAlive(pid)).toBe(false);
+  });
 });
 
 test('hardKill refuses something that is not a process id', async () => {

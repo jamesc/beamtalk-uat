@@ -30,7 +30,11 @@ import { Release, buildRelease, stageFixture } from '../../lib/release.ts';
 
 const NAME = 'farm_cluster';
 const BUILD_STEP = { timeoutMs: 180_000 };
-const START_STEP = { timeoutMs: 120_000 };
+// A start waits at most 90 s for ping (+ one ping), 20 s for the soft rpc and 30 s (+ one rpc)
+// for the app: the step guard is above that sum, so the inner, more telling error comes first.
+const START_STEP = { timeoutMs: 270_000 };
+/** Per-call bound of the rpc probes while a node starts. */
+const PROBE = { timeoutMs: 20_000 };
 /** How long an announcement may take to reach the watchtower. Announcements are asynchronous. */
 const EVENT = { timeout: 20_000, intervals: [250, 500, 1_000] };
 
@@ -79,17 +83,20 @@ async function deploy(uat: Uat, project: string, dir: string, env: Record<string
  * (and BT-5408, the same window) is that it does not yet: `Unknown class: Farm` for about
  * 0.7 s after the first pong. That check is soft, so the cluster steps after it still run
  * and report; the journey stays red until the Bug is fixed. The node is then waited for
- * until `Farm whoami` answers.
+ * until `Farm whoami` answers. `started` gets the node's process as soon as it is spawned,
+ * so a failed start can still be stopped.
  */
-async function start(uat: Uat, label: string, rel: Release): Promise<FarmNode> {
+async function start(label: string, rel: Release, started: Proc[]): Promise<FarmNode> {
   const proc = await rel.foreground(`${label} foreground`);
+  started.push(proc);
   const pong = await waitForClient(() => rel.ping(), { proc, timeoutMs: 90_000, what: label });
   expect(pong.stdout).toMatch(/is running \(pong\)/);
 
-  const first = await rel.rpc('Farm whoami');
+  const whoami = () => rel.verb('rpc', ['Farm whoami'], PROBE);
+  const first = await whoami();
   expect.soft(first.code, `${label}: rpc "Farm whoami" straight after the first pong (BT-5406)\n${first.stdout}${first.stderr}`).toBe(0);
 
-  const who = await waitForClient(() => rel.rpc('Farm whoami'), { proc, timeoutMs: 30_000, what: `${label} Farm whoami` });
+  const who = await waitForClient(whoami, { proc, timeoutMs: 30_000, what: `${label} Farm whoami` });
   const name = String(parseErlTerm(who.stdout.trim()));
   expect(name, `${label} reports its node name`).toMatch(new RegExp(`^${rel.env.RELEASE_NODE}@`));
   return { label, rel, proc, name };
@@ -102,11 +109,27 @@ async function stop(node: FarmNode): Promise<void> {
   expect(await waitForExit(node.proc, 30_000), `${node.label} exit code`).toBe(0);
 }
 
-/** The cluster announcements `node`'s watchtower recorded, oldest first. */
-const events = (node: FarmNode) => farm(node, 'events');
+/**
+ * After a failed step: stop every node still running (`stop`, then a kill if it does not
+ * exit), so the red stays the step that failed, not also a teardown leak. Asserts nothing.
+ */
+async function cleanUp(rels: Release[], procs: Proc[]): Promise<void> {
+  for (const rel of rels) await rel.stop().catch(() => undefined);
+  for (const p of procs) {
+    if (!p.exited) await waitForExit(p, 30_000).catch(() => p.stop());
+    p.stopped = true;
+  }
+}
 
-test('J5: two farm_cluster releases: connect, named send, a class over the wire, skew on hot reload, NodeDown', async ({ uat }) => {
-  test.setTimeout(8 * 60_000); // two release builds, two nodes and a live compile: over the 5-minute default
+/** The cluster announcements `node`'s watchtower recorded, oldest first. */
+const events = async (node: FarmNode) => (await farm(node, 'events')) as ErlValue[];
+
+/** `node`'s NodeDown announcements for the node named `peer`. */
+const downsOf = async (node: FarmNode, peer: string) =>
+  (await events(node)).filter((e) => Array.isArray(e) && e[0] === 'down' && e[1] === peer);
+
+test('J5: two farm_cluster releases: connect, named send, a class over the wire, skew on hot reload, NodeDown', { tag: ['@max-otp'] }, async ({ uat }) => {
+  test.setTimeout(10 * 60_000); // two release builds, two nodes and a live compile: over the 5-minute default
   const project = await stageFixture(NAME, join(uat.env.work, NAME));
   const cookie = uat.env.cookie();
   const envA: Record<string, string> = { RELEASE_NODE: uat.env.nodeName('j5a'), RELEASE_COOKIE: cookie };
@@ -120,71 +143,77 @@ test('J5: two farm_cluster releases: connect, named send, a class over the wire,
   Object.assign(envA, epmdPortEnv(port));
   Object.assign(envB, epmdPortEnv(port));
 
-  const a = await uat.step('start node a', () => start(uat, 'node a', relA), START_STEP);
+  const started: Proc[] = [];
+  let a: FarmNode | undefined;
   let b: FarmNode | undefined;
-  let bKilled = false;
+  let ok = false;
   try {
-    b = await uat.step('start node b', () => start(uat, 'node b', relB), START_STEP);
+    a = await uat.step('start node a', () => start('node a', relA, started), START_STEP);
+    b = await uat.step('start node b', () => start('node b', relB, started), START_STEP);
+    const na = a;
     const nb = b;
 
     await uat.step('1. a connects to b; each node lists the other and announces NodeUp', async () => {
-      expect(await farm(a, `connect: ${nb.name}`)).toBe(true);
-      expect(await farm(a, 'connected')).toContain(nb.name);
-      expect(await farm(nb, 'connected')).toContain(a.name);
-      await expect.poll(() => events(a), EVENT).toContainEqual(['up', nb.name]);
-      await expect.poll(() => events(nb), EVENT).toContainEqual(['up', a.name]);
+      expect(await farm(na, `connect: ${nb.name}`)).toBe(true);
+      expect(await farm(na, 'connected')).toContain(nb.name);
+      expect(await farm(nb, 'connected')).toContain(na.name);
+      await expect.poll(() => events(na), EVENT).toContainEqual(['up', nb.name]);
+      await expect.poll(() => events(nb), EVENT).toContainEqual(['up', na.name]);
     });
 
     await uat.step("2. a named send crosses nodes: a houses an animal in b's #barn", async () => {
-      expect(await farm(a, `house: ${nb.name} cow`), "the remote barn's count, as b answered it").toBe(1);
-      expect(await farm(a, `house: ${nb.name} pig`)).toBe(2);
+      expect(await farm(na, `house: ${nb.name} cow`), "the remote barn's count, as b answered it").toBe(1);
+      expect(await farm(na, `house: ${nb.name} pig`)).toBe(2);
       // The state changed on b, not on a.
       const onB = await nb.rel.rpc('Farm localAnimals');
       expect(onB.code, onB.stdout + onB.stderr).toBe(0);
       expect(onB.stdout).toMatch(/cow[\s\S]*pig/);
-      const onA = await a.rel.rpc('Farm localAnimals');
+      const onA = await na.rel.rpc('Farm localAnimals');
       expect(onA.code, onA.stdout + onA.stderr).toBe(0);
       expect(onA.stdout.trim()).toBe('[]');
     });
 
     await uat.step("3. a class reference crosses the wire: Crop, sent to b's barn, runs as b's Crop", async () => {
-      expect(await farm(a, `plantOn: ${nb.name}`)).toBe(nb.name);
+      expect(await farm(na, `plantOn: ${nb.name}`)).toBe(nb.name);
     });
 
     await uat.step('4. a hot reload of Silo (shape v1 -> v2) on a: both nodes announce NodeShapeSkew', async () => {
       const src = join(uat.env.work, 'silo_v2.bt');
+      // `rpc` splits its argument on whitespace, so the path must have none.
+      expect(src, 'the reload path must contain no whitespace (rpc splits on it)').not.toMatch(/\s/);
       await writeFile(src, SILO_V2);
-      await farm(a, `reload: ${src}`);
-      await expect.poll(() => events(a), EVENT).toContainEqual(['skew', nb.name, 'Silo', 2, 1]);
-      await expect.poll(() => events(nb), EVENT).toContainEqual(['skew', a.name, 'Silo', 1, 2]);
+      const r = await na.rel.rpc(`Farm reload: ${src}`);
+      expect(r.code, `rpc "Farm reload: ${src}"\n${r.stdout}${r.stderr}`).toBe(0);
+      expect(r.stdout, 'Workspace load: answers the classes it loaded').toMatch(/#\(Silo\)/);
+      await expect.poll(() => events(na), EVENT).toContainEqual(['skew', nb.name, 'Silo', 2, 1]);
+      await expect.poll(() => events(nb), EVENT).toContainEqual(['skew', na.name, 'Silo', 1, 2]);
     }, { timeoutMs: 120_000 });
 
-    await uat.step('5. kill b (SIGKILL, no shutdown): a announces NodeDown and no longer lists b', async () => {
+    await uat.step('5. kill b (SIGKILL, no shutdown): a announces NodeDown for b and no longer lists it', async () => {
+      const before = (await downsOf(na, nb.name)).length;
       const pid = await farm(nb, 'osPid');
       expect(typeof pid, `b's OS pid: ${JSON.stringify(pid)}`).toBe('number');
       nb.proc.stopped = true; // killed on purpose: not a leak
-      bKilled = true;
       await hardKill(pid as number);
       await waitForExit(nb.proc, 30_000);
-      await expect.poll(async () => ((await events(a)) as ErlValue[]).find((e) => Array.isArray(e) && e[0] === 'down'), EVENT).toEqual([
-        'down',
-        nb.name,
-        expect.any(String),
-      ]);
-      expect(await farm(a, 'connected')).not.toContain(nb.name);
+      // A NodeDown for b that arrived after the kill (not one from earlier in the run).
+      await expect.poll(async () => (await downsOf(na, nb.name)).length, EVENT).toBe(before + 1);
+      expect((await downsOf(na, nb.name)).at(-1)).toEqual(['down', nb.name, expect.any(String)]);
+      expect(await farm(na, 'connected')).not.toContain(nb.name);
       const r = await nb.rel.ping();
       expect(r.code, r.stdout + r.stderr).not.toBe(0);
       expect(r.stdout + r.stderr).toMatch(/is not running/);
     });
+
+    await uat.step('stop a: it exits cleanly', () => stop(na));
+    ok = true;
   } finally {
-    // A step that failed before b was killed must not leave it to the teardown sweep.
-    if (b && !bKilled && !b.proc.exited) await b.rel.stop().catch(() => undefined);
+    if (!ok) await cleanUp([relA, relB], started);
   }
 
-  await uat.step('stop a: it exits cleanly', () => stop(a));
-
   await uat.step('6. nothing is left: no node process and no epmd registration', async () => {
-    expect(a.proc.exited && b!.proc.exited, 'both node processes have exited').toBe(true);
+    expect(started.length, 'both nodes were started').toBe(2);
+    expect(started.every((p) => p.exited), 'both node processes have exited').toBe(true);
     const found = await uat.epmd.names(uat.env.childEnv(epmdPortEnv(port)));
     expect(found.missing, found.raw).toBeFalsy(); // an epmd we could not ask proves nothing
     expect(found.names, 'epmd registrations left on the private port').toEqual([]);
