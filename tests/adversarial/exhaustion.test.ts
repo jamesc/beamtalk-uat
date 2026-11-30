@@ -17,7 +17,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { cp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { bareRemote, compiledOutput, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, test, type RunResult, type Uat } from '../../lib/index.ts';
@@ -164,7 +164,9 @@ test('a corrupt .beam in _build: the next build notices and rebuilds it, or refu
   await uat.step('build again: it rebuilds the .beam (the output is a clean build\'s), or fails with a hint', async () => {
     const r = await uat.bt(['build'], { cwd: project, timeoutMs: 120_000 });
     if (r.code === 0) expect(await compiledOutput(project), `build exited 0 but kept the corrupt ${beam}\n${out(r)}`).toEqual(clean);
-    else expectStructured(r, new RegExp(beam!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\.beam', '') + '|\\.beam'), project);
+    // The error must name the corrupt file itself (its module name, with or without `.beam`),
+    // not merely mention `.beam`.
+    else expectStructured(r, new RegExp(basename(beam!, '.beam').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), project);
   }, BUILD);
 });
 
