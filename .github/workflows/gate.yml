@@ -38,8 +38,9 @@
 # targets.toml (every target and OTP role) and the release-cadence J9 legs, all against
 # the payload's assets, which resolve downloads once and verifies.
 #
-# Legacy: the `uat-gate` COMMIT STATUS is still posted by uat.yml (the Rust harness) until
-# the BT-5305 Rust-removal PR moves it; handshake.yml does not post it.
+# Legacy (BT-5305 removed uat.yml): the `report` job below posts the old `uat-gate` commit
+# status, as uat.yml did, until beamtalk's promote.yml (BT-5315) consumes the `uat-gate`
+# dispatch that handshake.yml sends. Its only schedule is the weekly run on `latest`.
 
 name: Gate
 
@@ -350,3 +351,63 @@ jobs:
             success|superseded|skipped) echo "gate: $RESULT" ;;
             *) echo "::error title=gate::the gate result is ${RESULT:-unknown}"; exit 1 ;;
           esac
+
+  # ─── The `uat-gate` commit status on the beamtalk release (parity with uat.yml) ──
+  # Same context (`uat-gate`), same states (success / failure), same trigger condition
+  # as the legacy uat.yml `report` job it replaces: only a repository_dispatch of a
+  # RELEASE (a tagged version), never a manual run, nightly or edge. beamtalk's promotion
+  # flow keys off this status. Reads BEAMTALK_STATUS_TOKEN (a token with commit
+  # statuses: write on jamesc/beamtalk; GITHUB_TOKEN cannot write to another repo) by name
+  # and skips cleanly when it is absent.
+  # BT-5314: kept for backward compatibility until promote.yml (BT-5315) reads the
+  # `uat-gate` DISPATCH (handshake.yml), which supersedes this status; `needs.result.result`
+  # is `success` exactly when the gate result is `success`. A failure to POST is a warning
+  # (continue-on-error): inside the run it would otherwise turn a passed gate red, and
+  # promote.yml refuses a run that did not conclude successfully.
+  report:
+    name: Report uat-gate onto the beamtalk release
+    needs: [resolve, result]
+    # `resolve` writes no outputs when it fails outright (e.g. an integrity failure on a tagged
+    # release), so fall back to the payload: a legacy beamtalk-release payload has no channel
+    # and is always a release. A failed resolve must still report `failure`, as uat.yml did.
+    if: ${{ always() && github.event_name == 'repository_dispatch' && (needs.resolve.outputs.channel || github.event.client_payload.channel || 'release') == 'release' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Post the commit status on the beamtalk tag
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.tag || github.event.client_payload.tag }}
+          GATE_RESULT: ${{ needs.result.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::notice title=uat-gate not posted::the BEAMTALK_STATUS_TOKEN secret is not set"
+            exit 0
+          fi
+          if [ -z "${TAG:-}" ]; then
+            echo "::error::no release tag to report on" >&2
+            exit 1
+          fi
+          if [ "$GATE_RESULT" = "success" ]; then
+            state="success"
+            description="UAT acceptance gate passed"
+          else
+            state="failure"
+            description="UAT acceptance gate failed (result: ${GATE_RESULT})"
+          fi
+          ref="$(gh api "repos/jamesc/beamtalk/git/refs/tags/${TAG}")"
+          obj_type="$(jq -r '.object.type' <<<"$ref")"
+          sha="$(jq -r '.object.sha' <<<"$ref")"
+          if [ "$obj_type" = "tag" ]; then
+            sha="$(gh api "repos/jamesc/beamtalk/git/tags/${sha}" --jq '.object.sha')"
+          fi
+          gh api --method POST "repos/jamesc/beamtalk/statuses/${sha}" \
+            -f state="$state" \
+            -f context="uat-gate" \
+            -f description="$description" \
+            -f target_url="$RUN_URL"
+          echo "Posted '${state}' uat-gate status to jamesc/beamtalk@${sha}"
+

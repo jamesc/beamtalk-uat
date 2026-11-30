@@ -62,12 +62,24 @@ export function plain(s: string): string {
  * sandbox and every workspace epmd registration to be gone. Returns what is still there
  * (empty when clean), so a leak is a named red step, not a flaky teardown.
  */
+/**
+ * Workspace epmd registrations visible in `env`. When no epmd can be found at all it cannot
+ * say "nothing registered", so it returns one `cannot check epmd` entry that fails any
+ * "left nothing behind" assertion (as the teardown sweep treats a missing epmd), instead of
+ * a false clean.
+ */
+export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv): Promise<string[]> {
+  const found = await epmdNames(env);
+  if (found.missing) return [`cannot check epmd: ${found.raw}`];
+  return found.names.filter((n) => n.includes('beamtalk_workspace'));
+}
+
 export async function remainingWorkspaceProcs(uat: Uat, seconds = 15): Promise<{ procs: string[]; names: string[] }> {
   let procs: string[] = [];
   let names: string[] = [];
   for (let i = 0; i < seconds * 2; i++) {
     procs = (await findProcessesMentioning([uat.env.root])).map((p) => p.cmd.slice(0, 160));
-    names = (await epmdNames(uat.env.childEnv())).names.filter((n) => n.includes('beamtalk_workspace'));
+    names = await workspaceEpmdLeaks(uat.env.childEnv());
     if (procs.length === 0 && names.length === 0) break;
     await sleep(500);
   }

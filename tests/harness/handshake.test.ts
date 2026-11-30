@@ -19,7 +19,8 @@ const gate = readFileSync(join(ROOT, '.github', 'workflows', 'gate.yml'), 'utf8'
 
 /** One top-level job of gate.yml, as text (from `  <name>:` to the next job). */
 function job(name: string): string {
-  const m = new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|$)`).exec(gate);
+  // Up to the next job, or the comment block that heads it.
+  const m = new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|\\n  #|$)`).exec(gate);
   expect(m, `gate.yml has a ${name} job`).not.toBeNull();
   return m![1]!;
 }
@@ -150,13 +151,17 @@ test('gate.yml: the result job decides from every leg and J9, and is green only 
   expect(r).not.toContain('secrets.');
 });
 
-test('gate.yml hands the result to handshake.yml as data and holds no beamtalk token itself', () => {
+test('gate.yml hands the result to handshake.yml as data; only the legacy report job holds the beamtalk token', () => {
   const r = job('result');
   expect(r).toContain('name: handshake-input-${{ github.run_attempt }}');
   expect(r).toContain("if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact'");
   expect(r).toContain('RESULT: ${{ steps.verdict.outputs.result }}');
   expect(gate).not.toMatch(/\n  handshake:\n/);
-  expect(gate).not.toContain('BEAMTALK_STATUS_TOKEN');
+  // Only the legacy `report` job (the old `uat-gate` status, kept until promote.yml reads the
+  // dispatch) holds the beamtalk token, and its post cannot turn a passed run red.
+  for (const j of ['resolve', 'gate', 'j9', 'j9-report', 'result']) expect(job(j), j).not.toContain('BEAMTALK_STATUS_TOKEN');
+  expect(job('report')).toMatch(/- name: Post the commit status on the beamtalk tag\n\s+continue-on-error: true/);
+  expect(job('report')).toContain('needs: [resolve, result]');
   // No secret ever reaches a job that ran third-party code (ADR § 7).
   expect(job('j9')).not.toContain('secrets');
 });
@@ -169,7 +174,9 @@ test('handshake.yml: after the Gate run completes, main only, one token by name,
   expect(h).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
   // A cancelled run (superseded, a newer nightly) sends nothing.
   expect(h).toContain(`contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)`);
-  expect(h).toContain('--name "handshake-input-${ATTEMPT}"');
+  // The newest input at or before the completed attempt (a re-run may not re-run `result`).
+  expect(h).toContain('select(. <= ${ATTEMPT})] | max // empty');
+  expect(h).toContain('--name "handshake-input-${name}"');
   expect(h).toContain('RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}');
   expect(h).toMatch(/^permissions: \{\}$/m);
   // Owner decision: one token, BEAMTALK_STATUS_TOKEN, for the status and the dispatch.
@@ -180,7 +187,7 @@ test('handshake.yml: after the Gate run completes, main only, one token by name,
   expect(h).toContain('token lacks Contents: write on jamesc/beamtalk');
   // Display only: the status step cannot fail the job, so it cannot hold back a promotion.
   expect(/- name: Post uat\/<channel>\/<version>[^\n]*\n\s+if: [^\n]+\n\s+continue-on-error: true/.test(h)).toBe(true);
-  // The legacy `uat-gate` commit status stays with uat.yml until promote.yml reads the dispatch.
+  // The legacy `uat-gate` commit status stays with gate.yml's `report` job until promote.yml reads the dispatch.
   expect(h).not.toContain('context="uat-gate"');
 });
 

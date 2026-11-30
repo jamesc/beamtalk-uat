@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Decoder, frame, StdioRpc } from '../../lib/rpc.ts';
 import { runInPty, waitsMet } from '../../lib/pty.ts';
+import { workspaceEpmdLeaks } from '../../lib/project.ts';
 import { LintDiagnostic, parseLintOutput, TypeCoverageReport } from '../../schemas/index.ts';
 
 test('content-length framing round-trips and counts bytes, not characters', () => {
@@ -169,6 +170,12 @@ test('runInPty waits for a repeated prompt to appear again, not the first one', 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('workspaceEpmdLeaks says it cannot check, rather than reporting clean, when epmd is missing', async () => {
+  const leaks = await workspaceEpmdLeaks({ PATH: '' });
+  expect(leaks).toHaveLength(1);
+  expect(leaks[0]).toMatch(/^cannot check epmd: no epmd executable found/);
 });
 
 test('waitsMet is false when an expected prompt never appeared (the Windows piped fallback)', () => {
