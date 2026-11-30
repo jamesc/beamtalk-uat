@@ -5,9 +5,7 @@
   "description": "External acceptance gate for released Beamtalk artifacts (ADR 0154)",
   "license": "Apache-2.0",
   "type": "module",
-  "engines": {
-    "node": ">=22"
-  },
+  "engines": { "node": ">=22" },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test:harness": "playwright test --project=harness",

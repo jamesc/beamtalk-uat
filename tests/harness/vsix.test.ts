@@ -140,6 +140,7 @@ test.describe('reading the extension manifest', () => {
       expect(readZipEntry(z, 'extension/missing')).toBeNull();
     }
     expect(() => readZipEntry(Buffer.from('not a zip at all, just text'), 'x')).toThrow(/not a zip/);
+    expect(() => readZipEntry(Buffer.from('tiny'), 'x')).toThrow(/not a zip/);
   });
 
   test('the id is publisher.name and only languages that claim .bt count', async () => {

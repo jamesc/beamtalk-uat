@@ -29,6 +29,11 @@ exports.run = async function run() {
     await ext.activate();
     result.activated = ext.isActive;
     const deadline = Date.now() + waitMs;
+    // Keep the LAST snapshot until an error on the expected line shows up (BT_UAT_WANT_LINE), so
+    // an early partial publish (a warning, another line) does not end the wait. The test
+    // decides pass or fail from what is recorded.
+    const want = process.env.BT_UAT_WANT_LINE === undefined ? null : Number(process.env.BT_UAT_WANT_LINE);
+    const deadline = Date.now() + waitMs;
     for (;;) {
       const ds = vscode.languages.getDiagnostics(doc.uri);
       if (ds.length > 0) {
@@ -39,7 +44,8 @@ exports.run = async function run() {
           startLine: d.range.start.line,
           startCharacter: d.range.start.character,
         }));
-        break;
+        const hit = result.diagnostics.some((d) => d.severity === vscode.DiagnosticSeverity.Error && (want === null || d.startLine === want));
+        if (hit) break;
       }
       if (Date.now() > deadline) break;
       await sleep(500);

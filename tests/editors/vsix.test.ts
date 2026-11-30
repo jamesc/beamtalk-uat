@@ -26,6 +26,8 @@ import { REPO_ROOT, uatDir } from '../../lib/toolchain.ts';
 import { locateVsix, readVsixManifest } from '../../lib/vsix.ts';
 
 const exec = promisify(execFile);
+/** Arguments for a .cmd run through the shell on Windows must survive spaces in paths. */
+const q = (a: string): string => (process.platform === 'win32' ? `"${a}"` : a);
 
 /** Pinned so a VS Code release cannot turn this red; bump deliberately. */
 const VSCODE_VERSION = process.env.BEAMTALK_UAT_VSCODE_VERSION || '1.96.4';
@@ -73,7 +75,8 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
 
   // Linux has no display on a runner: a virtual one for this test only, stopped before teardown.
   let xvfb: Awaited<ReturnType<typeof uat.spawn>> | undefined;
-  const display = process.env.DISPLAY || `:${90 + Math.floor(Math.random() * 9)}`;
+  // Only Linux needs a display; the number is per process so parallel workers do not collide.
+  const display = process.env.DISPLAY || `:${100 + (process.pid % 800)}`;
   try {
     if (process.platform === 'linux' && !process.env.DISPLAY) {
       await uat.step('start Xvfb', async () => {
@@ -86,15 +89,15 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
     await uat.step('install the .vsix with VS Code\'s own CLI', async () => {
       await mkdir(extensionsDir, { recursive: true });
       const [cli, ...cliArgs] = resolveCliArgsFromVSCodeExecutablePath(code, { reuseMachineInstall: false });
-      const r = await exec(cli!, [...cliArgs, '--extensions-dir', extensionsDir, '--user-data-dir', userDataDir, '--install-extension', vsix.path], {
-        env: { ...uat.env.childEnv(), DISPLAY: display },
+      const r = await exec(q(cli!), [...cliArgs, '--extensions-dir', extensionsDir, '--user-data-dir', userDataDir, '--install-extension', vsix.path].map(q), {
+        env: { ...uat.env.childEnv(), ...(process.platform === 'linux' ? { DISPLAY: display } : {}) },
         shell: process.platform === 'win32',
         timeout: 5 * 60_000,
         maxBuffer: 16 * 1024 * 1024,
       });
       expect(r.stdout + r.stderr).toMatch(/successfully installed/i);
-      const listed = await exec(cli!, [...cliArgs, '--extensions-dir', extensionsDir, '--user-data-dir', userDataDir, '--list-extensions'], {
-        env: { ...uat.env.childEnv(), DISPLAY: display },
+      const listed = await exec(q(cli!), [...cliArgs, '--extensions-dir', extensionsDir, '--user-data-dir', userDataDir, '--list-extensions'].map(q), {
+        env: { ...uat.env.childEnv(), ...(process.platform === 'linux' ? { DISPLAY: display } : {}) },
         shell: process.platform === 'win32',
         timeout: 2 * 60_000,
       });
@@ -108,11 +111,11 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
       for (const [k, v] of Object.entries(uat.env.childEnv())) if (v !== undefined) env[k] = v;
       // Nothing from the runner's own BEAMTALK_/ERL_/token variables reaches the extension host.
       for (const k of Object.keys(process.env)) if (!(k in env) && process.env[k] !== undefined) env[k] = '';
-      Object.assign(env, {
-        DISPLAY: display,
+      Object.assign(env, process.platform === 'linux' ? { DISPLAY: display } : {}, {
         BT_UAT_EXTENSION_ID: pkg.id,
         BT_UAT_FILE: broken,
         BT_UAT_RESULT: resultFile,
+        BT_UAT_WANT_LINE: String(BROKEN_LINE),
       });
       let runError: unknown;
       try {

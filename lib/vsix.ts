@@ -53,6 +53,7 @@ export async function locateVsix(dir: string = artifactDir(), override = process
 
 /** Read one entry of a zip (a .vsix is one) without extracting it; null if absent. */
 export function readZipEntry(zip: Buffer, entry: string): Buffer | null {
+  if (zip.length < 22) throw new Error('not a zip file (shorter than an end-of-central-directory record)');
   // End of central directory: the last 22+ bytes, signature 0x06054b50.
   let eocd = -1;
   for (let i = zip.length - 22; i >= Math.max(0, zip.length - 22 - 65_535); i--) {
