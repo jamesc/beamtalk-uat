@@ -273,6 +273,10 @@ test('release --output / runs only on a GitHub-hosted runner (CI and RUNNER_ENVI
   const end = body.indexOf('\n});');
   const guard = body.indexOf('if (mayTargetFilesystemRoot())');
   expect(guard, 'the guard is in the test').toBeGreaterThan(0);
-  expect(body.slice(guard, end), 'nothing after the guarded / refusal').not.toMatch(/uat\.step\(|refusesOutput\(uat, project, '(?!\/)/);
-  expect(body.slice(0, guard), 'no unguarded / refusal').not.toMatch(/refusesOutput\(uat, project, '\/'/);
+  // The guarded block holds exactly one refusal (the root's) and nothing else after it.
+  const guarded = body.slice(guard, end);
+  expect(guarded.match(/refusesOutput\(/g)?.length, 'one refusal in the guarded block').toBe(1);
+  expect(guarded, 'the guarded refusal is the filesystem root').toMatch(/refusesOutput\(uat, project, '\/', parse\(project\)\.root\)/);
+  expect(guarded, 'nothing after the guarded / refusal').not.toMatch(/uat\.step\(/);
+  expect(body.slice(0, guard), 'no unguarded root refusal').not.toMatch(/refusesOutput\(uat, project, '\//);
 });
