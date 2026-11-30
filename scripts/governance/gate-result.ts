@@ -7,8 +7,8 @@
 //   BEAMTALK_UAT_TARGET=linux-x86_64 BEAMTALK_UAT_OTP_ROLE=min \
 //     tsx scripts/governance/gate-result.ts [report.json] [out.json]
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { TargetName } from '../../schemas/index.ts';
+import { dirname, join } from 'node:path';
+import { Manifest, TargetName } from '../../schemas/index.ts';
 import { evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
 import { loadTargets } from '../../lib/targets.ts';
 
@@ -29,11 +29,25 @@ try {
 }
 
 // BEAMTALK_UAT_COMPLETE=true: the leg ran the whole project (no grep, one shard).
+// What the leg installed (version, tag, the target's archive and its sha256), so a Bug can
+// name the exact artifact (triage.yml, BT-5309). Absent outside a workflow run.
+function toolchainFacts() {
+  const dir = process.env.BEAMTALK_UAT_ARTIFACT_DIR;
+  if (!dir) return undefined;
+  try {
+    const m = Manifest.parse(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')));
+    const asset = m.toolchains[target];
+    return { channel: m.channel, version: m.version, tag: m.tag, asset, sha256: asset ? m.assets[asset]?.sha256 : undefined };
+  } catch {
+    return undefined;
+  }
+}
+
 // BEAMTALK_UAT_TEST_DIRS=smoke,...: the test directories the leg ran (default: all listed tests).
 const dirs = process.env.BEAMTALK_UAT_TEST_DIRS?.split(',').map((d) => d.trim()).filter(Boolean);
 const res = evaluateLeg(report, loadTargets(), { target, otp }, { complete: process.env.BEAMTALK_UAT_COMPLETE === 'true', dirs: dirs?.length ? dirs : undefined });
 mkdirSync(dirname(outPath), { recursive: true });
-writeFileSync(outPath, JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, ...res }, null, 2));
+writeFileSync(outPath, JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, toolchain: toolchainFacts(), ...res }, null, 2));
 
 const { summary, commands } = renderLeg(res);
 console.log(summary);

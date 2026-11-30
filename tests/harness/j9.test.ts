@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canaryRecord, evaluateCanary, firstDiagnostic, GIT_SAFE, type CanaryContext, type CanaryExec } from '../../lib/canary.ts';
-import { buildJ9Report, legArtifact, statusFor, J9_CONSUMER_TAG, type LegInput } from '../../lib/j9-report.ts';
+import { buildJ9Report, legArtifact, statusFor, triageLegs, J9_CONSUMER_TAG, type LegInput } from '../../lib/j9-report.ts';
 import type { RunResult } from '../../lib/proc.ts';
 import {
   candidateVersion,
@@ -509,4 +509,24 @@ for (const r of ['tag', 'default']) test.describe(r, () => {
     'start tag/consumer', 'end tag/consumer', 'start tag/werror', 'end tag/werror',
     'start default/consumer', 'end default/consumer', 'start default/werror', 'end default/werror',
   ]);
+});
+
+test('triage gets one gate-leg-shaped report per J9 target, with the gate result this job computed', () => {
+  const [l1, l2] = legs();
+  const inputs: LegInput[] = [
+    { leg: l1!, report: j9Report({ 'latest tag/consumer': 'unexpected' }), records: {} },
+    { leg: l2!, report: j9Report({ 'default branch/consumer': 'unexpected' }), records: {} },
+  ];
+  const r = buildJ9Report(inputs, loadTargets());
+  const t = triageLegs(inputs, r, { channel: 'edge', version: '0.6.0-edge+afff161', tag: 'edge' });
+  expect(t.map((x) => x.dir)).toEqual(['report-j9-linux-x86_64-otpmin']);
+  // shards merged: both shards' suites, both reds
+  expect(t[0]!.report.suites).toHaveLength(2);
+  expect(t[0]!.gate.incubating_failures).toEqual([J9_CONSUMER_TAG]);
+  expect(t[0]!.gate.advisory_failures).toHaveLength(1);
+  expect(t[0]!.gate.toolchain).toEqual({ channel: 'edge', version: '0.6.0-edge+afff161', tag: 'edge' });
+  // what triage.yml downloads (`report-*`) and how its loader names a leg (`report-…-<attempt>`)
+  expect(`${t[0]!.dir}-1`).toMatch(/^report-.+-(\d+)$/);
+  expect(WF('triage.yml')).toMatch(/workflows: \[Gate, edge-hourly\]/);
+  expect(WF('report.yml')).toContain('name: ${{ steps.report.outputs.triage_linux_x86_64 }}-${{ github.run_attempt }}');
 });

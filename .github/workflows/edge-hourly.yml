@@ -138,6 +138,8 @@ jobs:
     with:
       matrix: ${{ needs.resolve.outputs.j9_matrix }}
       channel: edge
+      version: ${{ needs.resolve.outputs.version }}
+      tag: edge
       status-context: uat/edge/${{ needs.resolve.outputs.version }}
       status-ref: ${{ needs.resolve.outputs.commit }}
       marker: ${{ needs.resolve.outputs.marker }}

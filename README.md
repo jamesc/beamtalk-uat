@@ -113,6 +113,7 @@ what the **owner** has to switch on.
 | Tripwire | `.github/workflows/governance.yml` (required check `Governance`) | Diffs `tests/**` and `lib/**` against the base. Fails, pending an APPROVED review from the owner (read from the reviews API: the owner's login, `type: User` not an App, on the **head SHA**), when a PR deletes a line with `expect(` or `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or changes the constants in `lib/bench.ts`. `governance-rerun.yml` re-runs it for the head SHA when a review is submitted or dismissed. The checker runs from the **base** revision, and the owner login is read from the base's `CODEOWNERS`, so a PR cannot weaken the check that judges it. It is a **tripwire, not proof**: a re-indented or moved line is not a deletion, and a determined refactor can evade it. Together with the Claude review it is the enforced gate. Fixture tests: `tests/harness/governance.test.ts`. |
 | Incubating / blocking | `targets.toml`, `scripts/governance/gate-result.ts`, `gate.yml` | Each leg's result is computed from `targets.toml`, not from Playwright's exit code: a red `blocking` test (on a target and OTP role it declares), an unlisted test or a report error fails the leg; a red `incubating` test is a warning plus a Bug to file. |
 | Graduation bot | `.github/workflows/graduate.yml`, `scripts/governance/graduate.ts` | Daily. Reads the last 10 completed nightly gate runs (the `gate-result-*` artifacts) and opens one PR (`bot/graduation`) flipping a test to `blocking` on each target where it was green in all 10. It never demotes. |
+| Triage | `.github/workflows/triage.yml`, `lib/classify.ts`, `lib/triage.ts`, `scripts/triage/` | After every Gate run (and by `workflow_dispatch` with a run id). Files each red as a Linear Bug, deduplicated by fingerprint; failure classes, `infra` re-run, `flaky`, incubating links. Secrets `LINEAR_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (missing = dry run). |
 
 **Who opens PRs.** The policy (ADR 0154 § 2) is that agents open PRs as the **Claude
 GitHub App**, never under the owner's user account, because an author cannot approve
@@ -190,6 +191,12 @@ A tag whose index entry has `min-beamtalk` newer than the candidate (from
 and the `j9/*.json` records. `report.yml` is a separate job that parses those as data
 (Zod), computes each leg's result from `targets.toml`, escapes everything it prints, and
 never executes anything it downloaded.
+
+**Triage.** The report job also uploads one `report-j9-<target>-otp<role>-<attempt>`
+artifact per target, shaped like a gate leg's (the merged `report.json` and the gate result
+the report job computed), so `triage.yml` files J9 reds like any other, for Gate runs and
+for `edge-hourly` runs. A J9 red's message names its first `(package, file, diagnostic)`;
+triage decides `toolchain` or `downstream`.
 
 **When it runs.** `edge-hourly.yml`: hourly, only if edge moved (a marker artifact per
 edge version), linux, 4 shards, posting `uat/edge/<version>` on the merged commit.

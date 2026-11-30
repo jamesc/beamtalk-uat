@@ -101,7 +101,7 @@ cadences = ["weekly"]
 shards = 4
 
 # ── Gated tests (ADR 0154 § 10) ──────────────────────────────────────────
-# One [[test]] per test in the gated project (`smoke` today) and nothing else: the
+# One [[test]] per test in the gated projects (`smoke`, `journeys`) and nothing else: the
 # `harness` project tests the harness itself and is not gated here. The runner
 # (scripts/governance/gate-result.ts) reads this file, and a test that runs but is not
 # listed fails its leg, so a new test cannot slip in un-classified.
@@ -115,7 +115,8 @@ shards = 4
 #           "advisory" is only for a test the ADR says must NEVER block (J9's new-warning
 #           and default-branch passes): reds are filed, it never graduates, and it needs an
 #           `advisory` reason. Moving any other test to advisory is weakening (owner).
-#   notes   free-form: the Bug a red is filed as, the regression the test guards.
+#   notes   free-form: the regression a test guards, context for triage.
+#   issues  Linear Bugs filed for this test's reds (triage.yml links them, BT-5309).
 #   status_by_target  per-target override of `status`, written by the graduation bot
 #           when a test graduates on one target before the others.
 #   targets / otp  the legs the test is declared for (otp is the min or max major role
@@ -162,10 +163,9 @@ id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › consumer: bui
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-notes = [
-  "BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] (src/mint_http1.bt) must build and test",
-  "Red on 0.6.0-edge+afff161: catalina v0.2.7, http v0.3.6, oauth v0.2.1 (fixes on main, unreleased): BT-5379",
-]
+notes = ["BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] (src/mint_http1.bt) must build and test"]
+# Red on 0.6.0-edge+afff161: the latest tags of catalina, http and oauth (fixes on main, unreleased).
+issues = ["BT-5379"]
 
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › new warnings: build and test --warnings-as-errors"

@@ -252,6 +252,8 @@ jobs:
     with:
       matrix: ${{ needs.resolve.outputs.j9_matrix }}
       channel: ${{ needs.resolve.outputs.channel }}
+      version: ${{ needs.resolve.outputs.version }}
+      tag: ${{ needs.resolve.outputs.tag }}
 
   result:
     name: Gate result

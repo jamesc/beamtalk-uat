@@ -8,11 +8,12 @@
 //
 //   J9_MATRIX      the j9 matrix the resolve job built ({"include": [...]}); trusted
 //   ARTIFACTS_DIR  where the j9-report-* artifacts were downloaded (one dir per artifact)
-//   OUT_DIR        where to write gate-result-j9-*.json and j9-report.json
+//   OUT_DIR        where to write gate-result-j9-*.json, j9-report.json and triage/report-j9-*
+//   BEAMTALK_UAT_CHANNEL / _VERSION_LABEL / _TAG  what was tested (for the Bugs triage files)
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { buildJ9Report, legArtifact, statusFor, type LegInput } from '../lib/j9-report.ts';
+import { buildJ9Report, legArtifact, statusFor, triageLegs, type LegInput } from '../lib/j9-report.ts';
 import { loadTargets } from '../lib/targets.ts';
 import { TargetName } from '../schemas/index.ts';
 
@@ -73,6 +74,14 @@ writeFileSync(
   join(out, 'j9-report.json'),
   JSON.stringify({ verdict: r.verdict, complete: r.complete, blockingClass: r.blockingClass, newWarnings: r.newWarnings, defaultBranch: r.defaultBranch, untested: r.untested, skipped: r.skipped, records: r.records }, null, 2),
 );
+// Triage input (triage.yml reads `report-*` artifacts): one directory per target.
+for (const t of triageLegs(inputs, r, { channel: process.env.BEAMTALK_UAT_CHANNEL || null, version: process.env.BEAMTALK_UAT_VERSION_LABEL || undefined, tag: process.env.BEAMTALK_UAT_TAG || undefined })) {
+  const dir = join(out, 'triage', t.dir, 'test-results');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'report.json'), JSON.stringify(t.report));
+  writeFileSync(join(dir, 'gate-result.json'), JSON.stringify(t.gate, null, 2));
+  output(`triage_${t.target.replace(/-/g, '_')}`, t.dir);
+}
 console.log(r.summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${r.summary}\n`);
 for (const c of r.commands) console.log(c);

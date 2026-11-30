@@ -1,0 +1,21 @@
+{
+  "channel": "edge",
+  "toolchain": {
+    "channel": "edge",
+    "version": "0.9.1-edge.7",
+    "tag": "edge",
+    "asset": "beamtalk-linux-x86_64.tar.gz",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "target": "linux-x86_64",
+  "otp": "min",
+  "verdict": "pass",
+  "blocking_failures": [],
+  "incubating_failures": [],
+  "unlisted": [],
+  "blocking_not_run": [],
+  "errors": [],
+  "results": {
+    "smoke/plumbing.test.ts::beamtalk new scaffolds a project that builds": "passed"
+  }
+}

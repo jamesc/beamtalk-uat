@@ -25,6 +25,15 @@ on:
         required: false
         type: string
         default: ''
+      version:
+        description: 'The version under test (for the Bugs triage.yml files)'
+        required: false
+        type: string
+        default: ''
+      tag:
+        required: false
+        type: string
+        default: ''
       status-context:
         description: 'Post a commit status with this context (e.g. uat/edge/<version>); empty: none'
         required: false
@@ -85,7 +94,41 @@ jobs:
           ARTIFACTS_DIR: j9-artifacts
           OUT_DIR: j9-out
           BEAMTALK_UAT_CHANNEL: ${{ inputs.channel }}
+          BEAMTALK_UAT_VERSION_LABEL: ${{ inputs.version }}
+          BEAMTALK_UAT_TAG: ${{ inputs.tag }}
         run: npx tsx scripts/j9-report.ts
+
+      # triage.yml (BT-5309) files Bugs from `report-*` artifacts: one per J9 target, shaped
+      # like a gate leg's, with the gate result THIS job computed. A fixed step per target,
+      # because an upload step cannot loop.
+      - if: steps.report.outputs.triage_linux_x86_64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_linux_x86_64 }}-${{ github.run_attempt }}
+          path: j9-out/triage/${{ steps.report.outputs.triage_linux_x86_64 }}
+          retention-days: 14
+          overwrite: true
+      - if: steps.report.outputs.triage_macos_arm64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_macos_arm64 }}-${{ github.run_attempt }}
+          path: j9-out/triage/${{ steps.report.outputs.triage_macos_arm64 }}
+          retention-days: 14
+          overwrite: true
+      - if: steps.report.outputs.triage_macos_x86_64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_macos_x86_64 }}-${{ github.run_attempt }}
+          path: j9-out/triage/${{ steps.report.outputs.triage_macos_x86_64 }}
+          retention-days: 14
+          overwrite: true
+      - if: steps.report.outputs.triage_windows_x86_64 != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.report.outputs.triage_windows_x86_64 }}-${{ github.run_attempt }}
+          path: j9-out/triage/${{ steps.report.outputs.triage_windows_x86_64 }}
+          retention-days: 14
+          overwrite: true
 
       - name: Upload the J9 gate results (read by graduate.yml)
         uses: actions/upload-artifact@v5

@@ -11,6 +11,7 @@ import type { MatrixLeg } from './resolve.ts';
 import { CanaryRecord } from '../schemas/index.ts';
 import { classify, describeFinding } from './canary.ts';
 import { evaluateLeg, renderLeg, type GateResult, type PlaywrightReport } from './gate-result.ts';
+import { mergeLegs } from './graduation.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
 
 export const J9_FILE = 'journeys/j9-canaries.test.ts';
@@ -188,4 +189,44 @@ export function statusFor(r: J9Report): { state: 'success' | 'failure' | 'error'
     (r.skipped.length ? `, ${r.skipped.length} skipped` : '') +
     (r.complete ? '' : '; incomplete');
   return { state, description: description.slice(0, 140) };
+}
+
+/**
+ * What triage.yml (BT-5309) reads for J9: one `report-j9-<target>-otp<role>-<attempt>`
+ * directory per target, shaped like a gate leg's (`test-results/report.json` +
+ * `test-results/gate-result.json`). The shards of a target are merged. The report is
+ * re-serialised from parsed JSON (never copied as bytes), and the gate result is the one
+ * this trusted job computed, not anything the J9 job wrote.
+ */
+export function triageLegs(
+  inputs: LegInput[],
+  r: J9Report,
+  facts: { channel: string | null; version?: string; tag?: string },
+): Array<{ dir: string; target: string; report: PlaywrightReport; gate: GateResult & { channel: string | null; toolchain: object } }> {
+  const byTarget = new Map<string, { report: PlaywrightReport; legs: GateResult[] }>();
+  inputs.forEach((input, i) => {
+    const key = `${input.leg.target}|${input.leg.otp_role}`;
+    const cur = byTarget.get(key) ?? { report: { suites: [], errors: [] }, legs: [] };
+    if (input.report !== undefined) {
+      try {
+        const rep = JSON.parse(input.report) as PlaywrightReport;
+        cur.report.suites!.push(...(rep.suites ?? []));
+        cur.report.errors!.push(...(rep.errors ?? []));
+      } catch {
+        // already an error on the leg's gate result
+      }
+    }
+    cur.legs.push(r.legs[i]!);
+    byTarget.set(key, cur);
+  });
+  return [...byTarget.entries()].map(([key, v]) => {
+    const [target, otp] = key.split('|') as [string, 'min' | 'max'];
+    const [gate] = mergeLegs(v.legs);
+    return {
+      dir: `report-j9-${target}-otp${otp}`,
+      target,
+      report: v.report,
+      gate: { ...gate!, channel: facts.channel, toolchain: { channel: facts.channel ?? undefined, version: facts.version, tag: facts.tag } },
+    };
+  });
 }
