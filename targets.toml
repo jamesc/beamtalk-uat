@@ -1369,6 +1369,7 @@ otp = ["min", "max"]
 id = "journeys/j1-install.test.ts::J1: OTP 27 on PATH gives a structured error from doctor and build"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
 
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
 # The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel
