@@ -702,3 +702,278 @@ id = "promotion/j1-unflagged.test.ts::J1 unflagged: the plain installer installs
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+
+# ── Layer 1 contracts for the remaining leaf commands (BT-5316) ─────────────────
+# Every new test lands incubating (BT-5314); graduate.yml promotes it after 10 green nightlies.
+
+[[test]]
+id = "cli/agents.test.ts::agents accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/agents.test.ts::agents check exits 1 on a drifted region, naming the file on stdout and the fix on stderr, and changes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/agents.test.ts::agents check on a fresh project says both files are current and exits 0"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/agents.test.ts::agents outside a project exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/agents.test.ts::agents refresh on a current project changes nothing; a missing file is skipped, not created"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/agents.test.ts::agents refresh restores the generated region and keeps the project notes outside the markers"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/check.test.ts::check --no-warnings together with --warnings-as-errors is a usage error (exit 2)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/check.test.ts::check -v keeps stdout empty, logging to stderr (BT-5371)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5371"]
+
+[[test]]
+id = "cli/check.test.ts::check accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/check.test.ts::check fails on a syntax error: exit 1, the diagnostic on stderr, stdout empty"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/check.test.ts::check on a clean project reports on stderr only, exits 0 and emits no bytecode"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/check.test.ts::check reports a warning without failing; --no-warnings hides it; --warnings-as-errors fails on it"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/check.test.ts::check takes a single file; a missing path or an empty directory exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/clean.test.ts::clean --all removes the whole _build directory, never source"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/clean.test.ts::clean --deps also removes fetched dependency artifacts"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/clean.test.ts::clean --dry-run lists what it would remove and deletes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/clean.test.ts::clean accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/clean.test.ts::clean on a project with nothing built says so and exits 0"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/clean.test.ts::clean outside a project exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/clean.test.ts::clean removes the build output, reports it on stdout, and leaves every source alone"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doc.test.ts::doc --output writes to that directory instead"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doc.test.ts::doc --site builds the landing page and prose pages when the prose docs exist"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doc.test.ts::doc --site without the prose docs exits 1 naming what is missing, on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doc.test.ts::doc accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doc.test.ts::doc generates HTML under docs/api, reports on stdout, and leaves sources alone"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doc.test.ts::doc on a missing path exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doc.test.ts::doc takes a single source file"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doctor.test.ts::doctor --dev adds the developer toolchain checks; a missing tool exits 1 with a summary on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doctor.test.ts::doctor accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doctor.test.ts::doctor needs no project and leaves the directory untouched"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/doctor.test.ts::doctor on a healthy environment reports every check on stdout, nothing on stderr, and exits 0"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/release.test.ts::release --no-include-erts leaves the ERTS out and says what the host needs"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/release.test.ts::release --output refuses a non-empty directory it did not write: exit 1, nothing deleted"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/release.test.ts::release --upgrade-from a missing path exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/release.test.ts::release accepts -v, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/release.test.ts::release builds an OTP release and a tarball, summary on stdout, progress on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/release.test.ts::release of a library (no [application] supervisor) exits 1 saying a root supervisor is needed"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/release.test.ts::release outside a project exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/version.test.ts::version X.Y.Z sets the version in beamtalk.toml and nothing else"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/version.test.ts::version accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/version.test.ts::version bump patch, minor and major increment the right segment and reset the lower ones"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/version.test.ts::version bump with an unknown or missing part exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/version.test.ts::version outside a project exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/version.test.ts::version refuses a version that is not greater, or not X.Y.Z: exit 1, reason on stderr, file unchanged"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/version.test.ts::version with no arguments prints the current version on stdout and changes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
