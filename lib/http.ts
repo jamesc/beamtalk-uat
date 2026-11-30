@@ -55,12 +55,15 @@ export async function waitForHttp(url: string, opts: { timeoutMs?: number; inter
   throw new Error(`GET ${url}: nothing answered within ${timeoutMs} ms (${attempts} attempts; last: ${last})`);
 }
 
-/** True when nothing accepts a connection on `url` (the service has stopped listening). */
+/**
+ * True only when the connection is REFUSED: nothing listens on `url`. A reset, a hang-up or
+ * a timeout means something accepted the connection (a half-dead listener), so it is false.
+ */
 export async function refusesConnections(url: string, timeoutMs = 3_000): Promise<boolean> {
   try {
     await httpGet(url, timeoutMs);
     return false;
   } catch (e) {
-    return /ECONNREFUSED|ECONNRESET|socket hang up/.test((e as Error).message + String((e as NodeJS.ErrnoException).code ?? ''));
+    return (e as NodeJS.ErrnoException).code === 'ECONNREFUSED';
   }
 }

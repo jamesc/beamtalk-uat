@@ -4,7 +4,9 @@
 /**
  * `beamtalk.lock`, as `beamtalk deps add`/`build`/`update` write it (J3, ADR 0154 § 6).
  * One `[[package]]` per resolved dependency, direct or transitive: the lockfile pins the
- * closure, each entry to an exact commit.
+ * closure, each entry to an exact commit. This covers registry and git dependencies (what
+ * J3 writes); a `path` dependency has no url or commit, so a test that adds one extends the
+ * schema with that variant (an addition, not a loosening).
  *
  * ```toml
  * [[package]]

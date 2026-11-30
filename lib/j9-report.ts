@@ -56,6 +56,8 @@ export interface J9Report {
   verdict: 'pass' | 'fail';
   /** Every leg reported, with no errors: the run is a full observation of this candidate. */
   complete: boolean;
+  /** The suites (`J9`, `J3`) with a leg that reported nothing or reported errors. */
+  incomplete: string[];
   legs: GateResult[];
   records: LegRecord[];
   /** Latest-tag consumer reds, whatever the test's status: what blocks a promotion once graduated. */
@@ -82,6 +84,7 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
   const legs: GateResult[] = [];
   const records: LegRecord[] = [];
   let complete = true;
+  const incomplete = new Set<string>();
   for (const input of inputs) {
     const identity = { target: input.leg.target, otp: input.leg.otp_role };
     // A leg runs one suite (J9 or J3): its tests are the ones that must have run here.
@@ -120,7 +123,10 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
       }
     }
     res.errors.push(...errors);
-    if (res.errors.length) complete = false;
+    if (res.errors.length) {
+      complete = false;
+      incomplete.add(legSuite(input.leg).toUpperCase());
+    }
     const gating = res.blocking_failures.length || res.blocking_not_run.length || res.unlisted.length || (res.errors.length && blockingHere.length);
     res.verdict = gating ? 'fail' : 'pass';
     legs.push(res);
@@ -186,7 +192,7 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
     ...untested.map((f) => `::warning title=J9 not tested::${cmd(f)}`),
     ...skipped.map((s) => `::notice title=J9 skipped::${cmd(s)}`),
   ];
-  return { verdict, complete, legs, records, blockingClass, newWarnings, defaultBranch, untested, skipped, summary, commands };
+  return { verdict, complete, incomplete: [...incomplete].sort().reverse(), legs, records, blockingClass, newWarnings, defaultBranch, untested, skipped, summary, commands };
 }
 
 /** The commit status a J9 report posts (edge-hourly): what would block, plus the counts. */
@@ -196,7 +202,7 @@ export function statusFor(r: J9Report): { state: 'success' | 'failure' | 'error'
     `J9: ${r.blockingClass.length} blocking-class, ${r.newWarnings.length} new-warning, ${r.defaultBranch.length} default-branch` +
     (r.untested.length ? `, ${r.untested.length} not tested` : '') +
     (r.skipped.length ? `, ${r.skipped.length} skipped` : '') +
-    (r.complete ? '' : '; incomplete');
+    (r.complete ? '' : `; incomplete (${r.incomplete.join(', ') || 'J9'})`);
   return { state, description: description.slice(0, 140) };
 }
 

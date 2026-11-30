@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { allocatePort } from '../../lib/env.ts';
 import { httpGet, refusesConnections, waitForHttp } from '../../lib/http.ts';
-import { buildJ9Report, legArtifact, triageLegs, type LegInput } from '../../lib/j9-report.ts';
+import { buildJ9Report, legArtifact, statusFor, triageLegs, type LegInput } from '../../lib/j9-report.ts';
 import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
 import { buildJ9Matrix, type MatrixLeg } from '../../lib/resolve.ts';
 import { GATED_PROJECTS, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
@@ -113,6 +113,8 @@ test('a J3 test that did not run on its leg is an error (and a blocking one fail
   const r = buildJ9Report([{ leg: j3!, report: j3Report({ http: 'expected' }), records: {} }], loadTargets());
   expect(r.legs[0]!.errors).toEqual([`${j3!.name}: ${J3_OFFLINE} did not run`]);
   expect(r.complete).toBe(false);
+  // The edge status names the suite that is incomplete, not J9 by default.
+  expect(statusFor(r)).toEqual({ state: 'error', description: 'J9: 0 blocking-class, 0 new-warning, 0 default-branch; incomplete (J3)' });
   // Once graduated, the same gap fails the verdict.
   const text = readFileSync(join(ROOT, 'targets.toml'), 'utf8').replace(
     /(id = "journeys\/j3-packages\.test\.ts::J3: offline[^"]*"\n)status = "incubating"/,
@@ -258,4 +260,16 @@ test('the HTTP client never goes through a proxy from the environment', async ()
     await close(srv);
   }
   expect(await refusesConnections(`http://127.0.0.1:${port}/`)).toBe(true);
+});
+
+test('a listener that accepts and drops the connection is NOT refusing connections', async () => {
+  const port = await allocatePort();
+  const { createServer: tcp } = await import('node:net');
+  const srv = tcp((sock) => sock.destroy());
+  await new Promise<void>((r) => srv.listen(port, '127.0.0.1', () => r()));
+  try {
+    expect(await refusesConnections(`http://127.0.0.1:${port}/`)).toBe(false);
+  } finally {
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
 });
