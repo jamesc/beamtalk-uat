@@ -1488,3 +1488,13 @@ isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["0.6.0-edge+4ca00b3's LSP does not read the registry; it runs beside the CLI and MCP refreshes"]
+
+# BT-5411's permanent regression test (rule 4): PATH precedence. Red on 0.6.0-edge+4ca00b3 when
+# another beamtalk is first on PATH (the test puts a decoy there).
+[[test]]
+id = "adversarial/injection.test.ts::beamtalk-mcp --start runs its own bundle's beamtalk, not one earlier on PATH (BT-5411)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-5411 regression: a beamtalk earlier on PATH must not be the one beamtalk-mcp --start runs"]
+issues = ["BT-5411"]
