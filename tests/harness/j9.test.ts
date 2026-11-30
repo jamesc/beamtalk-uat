@@ -482,7 +482,9 @@ test('an absolute path into the pass copy is reported project-relative', () => {
 test('the four J9 tests run in order in one worker, and a red does not skip the rest', async ({}, testInfo) => {
   // They share per-(package, ref) checkouts and records (lib/canary.ts). The real config has
   // fullyParallel: true and 2 CI workers; `mode: 'default'` must still serialise the file,
-  // and (unlike `mode: 'serial'`) a red test must not skip the ones after it.
+  // and (unlike `mode: 'serial'`) a red test must not skip the ones after it. The file-level
+  // `timeout` must win over the project's shorter one (J9's budget lives there): the nested
+  // project allows 200ms, the file 5s, and each test takes 300ms.
   const dir = testInfo.outputPath('nested');
   await mkdir(join(dir, 't'), { recursive: true });
   const src = readFileSync(join(ROOT, 'tests', 'journeys', 'j9-canaries.test.ts'), 'utf8');
@@ -491,7 +493,7 @@ test('the four J9 tests run in order in one worker, and a red does not skip the 
     join(dir, 't', 'p.test.ts'),
     `import { test } from '@playwright/test';
 import { appendFileSync } from 'node:fs';
-test.describe.configure({ mode: 'default' });
+test.describe.configure({ mode: 'default', timeout: 5000 });
 const log = (s: string) => appendFileSync(${JSON.stringify(join(dir, 'log.txt'))}, s + '\\n');
 for (const r of ['tag', 'default']) test.describe(r, () => {
   for (const p of ['consumer', 'werror']) test(p, async () => {
@@ -503,7 +505,7 @@ for (const r of ['tag', 'default']) test.describe(r, () => {
 });
 `,
   );
-  await writeFile(join(dir, 'pw.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: 't', fullyParallel: true, workers: 2, reporter: 'line', outputDir: 'out' });\n`);
+  await writeFile(join(dir, 'pw.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: 't', fullyParallel: true, workers: 2, timeout: 200, reporter: 'line', outputDir: 'out' });\n`);
   try {
     execFileSync(process.execPath, [join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '-c', join(dir, 'pw.config.ts')], { cwd: dir, encoding: 'utf8' });
   } catch {
