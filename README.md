@@ -66,10 +66,9 @@ on `PATH` is that major.
 
 ## How a run works
 
-1. **`resolve`** takes the trigger (a `beamtalk-artifact` payload, a legacy
-   `beamtalk-release` payload, or a selector). It downloads every asset **once**,
-   checks each sha256 (the payload's `assets` map; for the legacy type the published
-   `.sha256` files) and uploads one workflow artifact: `assets/` + `manifest.json`.
+1. **`resolve`** takes the trigger (a `beamtalk-artifact` payload or a selector). It downloads every asset **once**,
+   checks each sha256 (the payload's `assets` map; for a selector GitHub's asset digest,
+   else the published `.sha256` file) and uploads one workflow artifact: `assets/` + `manifest.json`.
 2. A hash that no longer matches means the rolling release (`edge`/`nightly`) was
    replaced mid-flight. The run ends **`superseded`**: cancelled, nothing filed.
    A mismatch on a tagged release is a real integrity failure. Concurrency groups
@@ -302,8 +301,7 @@ Fine-grained tokens*.
 promote.yml) and `workflow_dispatch` with a tag.
 
 `gate.yml` runs on `repository_dispatch` `beamtalk-artifact` (the ADR § 3 payload),
-`repository_dispatch` `beamtalk-release` (legacy `{version, tag}`, accepted until the
-release after Phase 0) and `workflow_dispatch` with a selector. `ci.yml` runs the
+and `workflow_dispatch` with a selector. `ci.yml` runs the
 harness self-tests (Linux and Windows) and a smoke against `edge` on every PR.
 `governance.yml` runs on every PR and review; `graduate.yml` runs daily.
 `gate.yml` also runs weekly on `latest`; `edge-hourly.yml` runs hourly (J9 on edge).

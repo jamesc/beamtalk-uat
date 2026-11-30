@@ -132,8 +132,7 @@ uat decides whether a release candidate reaches users. beamtalk only acts on uat
      (`schemas/dispatch.ts` `UatGatePayload`, strict). `assets` is echoed unchanged;
      `ide_image` is `null` when the payload had none, so the key always exists; `run_id`
      is a number.
-   - Superseded or skipped runs, legacy `beamtalk-release` dispatches, manual runs and
-     the weekly run send nothing.
+   - Superseded or skipped runs, manual runs and the weekly run send nothing.
 5. **Promotion (beamtalk `promote.yml`, BT-5315, not this repo).** It refuses unless the
    tag still resolves to `sha`, every asset re-hashes to `assets`, the image digest matches
    `ide_image`, `run_id` is a successful gate.yml run on uat's main for this `version` and

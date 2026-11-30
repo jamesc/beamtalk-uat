@@ -84,15 +84,17 @@ test.describe('beamtalk-artifact payload', () => {
   });
 });
 
-test.describe('legacy beamtalk-release payload', () => {
-  test('verifies against the published .sha256 files', async () => {
+test.describe('dispatch types and the .sha256 sidecar fallback', () => {
+  // The sidecar check is not legacy-only: the selector path (weekly `latest`, a pinned
+  // version) falls back to it when GitHub lists no digest for an asset.
+  test('a selector verifies against the published .sha256 files when GitHub has no digest', async () => {
     const assets = bundleSet();
     const rel: Record<string, Buffer> = { ...assets };
     for (const [n, b] of Object.entries(assets)) rel[`${n}.sha256`] = Buffer.from(`${sha(b)}  ${n}\n`);
     const src = new FakeSource({ 'v1.0.0': rel });
     src.digests = new Map(Object.keys(assets).map((n) => [n, null])); // force the sidecar path
-    const m = await resolve({ kind: 'legacy', payload: { version: '1.0.0', tag: 'v1.0.0' } }, src, await out());
-    expect(m.source).toBe('legacy');
+    const m = await resolve(inputFromEvent({ eventName: 'workflow_dispatch', selector: 'v1.0.0' }), src, await out());
+    expect(m.source).toBe('selector');
     expect(m.channel).toBe('release');
     expect(m.unverified).toEqual([]);
     expect(src.downloads.filter((d) => d.endsWith('.sha256'))).toHaveLength(4);
@@ -105,18 +107,16 @@ test.describe('legacy beamtalk-release payload', () => {
     rel[archiveName('macos-x86_64')] = Buffer.from('corrupted after the sidecar was written');
     const src = new FakeSource({ 'v1.0.0': rel });
     src.digests = new Map(Object.keys(assets).map((n) => [n, null]));
-    const err = await resolve({ kind: 'legacy', payload: { version: '1.0.0', tag: 'v1.0.0' } }, src, await out()).catch((e) => e);
+    const err = await resolve(inputFromEvent({ eventName: 'workflow_dispatch', selector: 'v1.0.0' }), src, await out()).catch((e) => e);
     expect(err).toBeInstanceOf(ReleaseIntegrityError);
     expect(String(err)).toContain(archiveName('macos-x86_64'));
   });
 
-  test('both event types map to inputs; unknown types are rejected', () => {
+  test('beamtalk-artifact maps to an input; every other dispatch type, beamtalk-release included, is rejected', () => {
     const art = inputFromEvent({ eventName: 'repository_dispatch', eventAction: 'beamtalk-artifact', payload: payloadFor('edge', bundleSet()) });
     expect(art.kind).toBe('payload');
-    const leg = inputFromEvent({ eventName: 'repository_dispatch', eventAction: 'beamtalk-release', payload: { version: '1.0.0', tag: 'v1.0.0' } });
-    expect(leg.kind).toBe('legacy');
     expect(() => inputFromEvent({ eventName: 'repository_dispatch', eventAction: 'something-else', payload: {} })).toThrow(/unsupported/);
-    expect(() => inputFromEvent({ eventName: 'repository_dispatch', eventAction: 'beamtalk-release', payload: { version: '1.0.0', tag: 'nightly' } })).toThrow();
+    expect(() => inputFromEvent({ eventName: 'repository_dispatch', eventAction: 'beamtalk-release', payload: { version: '1.0.0', tag: 'v1.0.0' } })).toThrow(/unsupported/);
   });
 });
 
