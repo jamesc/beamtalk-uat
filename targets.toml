@@ -702,3 +702,62 @@ id = "promotion/j1-unflagged.test.ts::J1 unflagged: the plain installer installs
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+
+# ── J10 Workspaces lifecycle (BT-5318, ADR 0154 § 6) ─────────────────────
+# New tests land incubating (BT-5314).
+[[test]]
+id = "journeys/j10-workspaces.test.ts::J10: a named workspace across shells, from create to prune"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5397: bindings are per REPL session, so a second shell does not see them.
+issues = ["BT-5397"]
+
+[[test]]
+id = "journeys/j10-workspaces.test.ts::J10: workspace create works straight after workspace stop"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5398: stop returns before the node is gone, so an immediate create fails.
+issues = ["BT-5398"]
+
+# ── J2 escript step (BT-5318, ADR 0099) ───────────────────────────────────
+[[test]]
+id = "journeys/j2-lifecycle.test.ts::J2: build --escript packages a file that runs with no beamtalk on PATH"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# ── J1 install edge cases (BT-5318) ───────────────────────────────────────
+# The OTP 27 tests find an installed OTP 27 (mise, asdf, brew, BEAMTALK_UAT_OTP27_BIN) or
+# perform the documented install for it, which a stock runner cannot yet (BT-5374).
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: installing twice into the same prefix leaves one healthy install"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: a --prefix containing a space installs and works"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: a --prefix without write permission fails with a clear error"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: with two OTPs on PATH, doctor names the one in use"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: OTP 27 on PATH gives a structured error from doctor and build"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]

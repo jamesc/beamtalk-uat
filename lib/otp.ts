@@ -11,6 +11,9 @@
  *    because that install is part of what a user has.
  */
 import { execFile } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { TargetName } from '../schemas/index.ts';
 
@@ -72,4 +75,85 @@ export function documentedInstall(target: TargetName, major: number): InstallSte
         { cmd: 'asdf', args: ['install', 'erlang', `latest:${major}`], note: `asdf install erlang latest:${major}` },
       ];
   }
+}
+
+/** The key `PATH` has in `env` (`Path` on Windows), or `PATH` when there is none yet. */
+export function pathKey(env: NodeJS.ProcessEnv): string {
+  return Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+}
+
+/** `{PATH: <dirs...>;<the rest of env's PATH>}`, using the key `env` already has. */
+export function prependPath(env: NodeJS.ProcessEnv, dirs: string[], platform: NodeJS.Platform = process.platform): Record<string, string> {
+  const key = pathKey(env);
+  return { [key]: [...dirs, env[key] ?? ''].filter(Boolean).join(platform === 'win32' ? ';' : ':') };
+}
+
+/**
+ * `pathValue` without the directories that hold an executable called `name`
+ * (`beamtalk` for "no beamtalk on PATH"). Directories without one stay, in order.
+ */
+export function pathWithout(name: string, pathValue: string, platform: NodeJS.Platform = process.platform): string {
+  const sep = platform === 'win32' ? ';' : ':';
+  const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  return pathValue
+    .split(sep)
+    .filter((dir) => !dir || !exts.some((e) => existsSync(join(dir, name + e))))
+    .join(sep);
+}
+
+/**
+ * Directories that may hold the `bin/` of an installed OTP of `major`, newest first, from the
+ * version managers a user has (mise, asdf), Homebrew's versioned formula and an explicit
+ * `BEAMTALK_UAT_OTP<major>_BIN`. Only paths that exist are returned. The caller confirms the
+ * major with {@link detectOtpMajor}, so a stale name never passes for a version.
+ */
+export function otpBinCandidates(
+  major: number,
+  opts: { home?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; extraRoots?: string[] } = {},
+): string[] {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  const out: string[] = [];
+  const explicit = env[`BEAMTALK_UAT_OTP${major}_BIN`];
+  if (explicit && existsSync(explicit)) out.push(explicit);
+  if (platform !== 'win32') {
+    const roots = [
+      join(home, '.local', 'share', 'mise', 'installs', 'erlang'),
+      '/usr/local/share/mise/installs/erlang',
+      join(home, '.asdf', 'installs', 'erlang'),
+      ...(opts.extraRoots ?? []),
+    ];
+    for (const root of roots) {
+      let names: string[];
+      try {
+        names = readdirSync(root);
+      } catch {
+        continue;
+      }
+      const versions = names
+        .filter((n) => new RegExp(`^(?:OTP-)?${major}(?:\\.\\d+)*$`).test(n))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const v of versions) {
+        const bin = join(root, v, 'bin');
+        if (existsSync(join(bin, 'erl'))) out.push(bin);
+      }
+    }
+    for (const bin of [`/opt/homebrew/opt/erlang@${major}/bin`, `/usr/local/opt/erlang@${major}/bin`]) {
+      if (existsSync(join(bin, 'erl'))) out.push(bin);
+    }
+  }
+  return out;
+}
+
+/**
+ * The `bin/` of an installed OTP of exactly `major`, or undefined. Each candidate is asked
+ * what it is, so a directory named 27 that holds another release is skipped.
+ */
+export async function findOtpBin(major: number, opts: Parameters<typeof otpBinCandidates>[1] = {}): Promise<string | undefined> {
+  for (const bin of otpBinCandidates(major, opts)) {
+    const env = { ...process.env, ...prependPath(process.env, [bin]) };
+    if ((await detectOtpMajor(env).catch(() => undefined)) === major) return bin;
+  }
+  return undefined;
 }
