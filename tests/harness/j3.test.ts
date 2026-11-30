@@ -8,9 +8,10 @@
 // HTTP tests use a server on loopback).
 
 import { expect, test } from '@playwright/test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { allocatePort } from '../../lib/env.ts';
 import { httpGet, refusesConnections, waitForHttp } from '../../lib/http.ts';
 import { buildJ9Report, legArtifact, statusFor, triageLegs, type LegInput } from '../../lib/j9-report.ts';
@@ -144,20 +145,115 @@ test('every test of an isolated suite carries @thirdparty and its own suite tag'
   }
 });
 
-test('no other listed test touches the registry or claims an isolated tag', () => {
-  const isolated = new Set<string>(Object.values(ISOLATED_SUITES).map((s) => s.file));
-  for (const project of LISTED_PROJECTS) {
-    for (const f of readdirSync(join(ROOT, 'tests', project)).filter((n) => n.endsWith('.test.ts'))) {
-      const rel = `${project}/${f}`;
-      if (isolated.has(rel)) continue;
-      const src = readFileSync(join(ROOT, 'tests', rel), 'utf8');
-      // registry code is fetched by `deps add` (or the registry/canary helpers); a test that
-      // does that belongs in ISOLATED_SUITES, run only by j9.yml.
-      expect(src, rel).not.toMatch(/['"]deps['"],\s*['"](add|update)['"]|lib\/(registry|canary)\.ts/);
-      expect(src, rel).not.toMatch(/['"]@(thirdparty|j9|j3)['"]/);
-    }
+/**
+ * Files that may fetch registry code with `deps add|update` outside the isolated J9/J3 jobs
+ * (BT-5404). Explicit paths under `tests/`, each with a one-line reason; no patterns. A file
+ * listed here is still held to the `lib/registry|canary` and isolated-tag rules, and must
+ * point BEAMTALK_REGISTRY at a local path or fixture (checked below). Adding to this list
+ * widens an exemption: it needs the owner (CLAUDE.md rule 2).
+ */
+const REGISTRY_ALLOWLIST: Readonly<Record<string, string>> = {};
+
+const DEPS_FETCH = /['"]deps['"],\s*['"](add|update)['"]/;
+const REGISTRY_LIB = /lib\/(registry|canary)\.ts/;
+const ISOLATED_TAG = /['"]@(thirdparty|j9|j3)['"]/;
+
+/** Every `.test.ts` under each listed project, recursively, as `project/sub/file.test.ts`. */
+function listedTestFiles(testsDir: string, projects: readonly string[]): string[] {
+  return projects.flatMap((project) =>
+    (readdirSync(join(testsDir, project), { recursive: true }) as string[])
+      .map((f) => f.split(sep).join('/'))
+      .filter((f) => f.endsWith('.test.ts'))
+      .map((f) => `${project}/${f}`),
+  );
+}
+
+/** The isolation violations of the listed test files under `testsDir`. */
+function isolationViolations(testsDir: string, projects: readonly string[], isolated: ReadonlySet<string>, allow: Readonly<Record<string, string>>): string[] {
+  const out: string[] = [];
+  for (const rel of listedTestFiles(testsDir, projects)) {
+    if (isolated.has(rel)) continue;
+    const src = readFileSync(join(testsDir, rel), 'utf8');
+    // registry code is fetched by `deps add` (or the registry/canary helpers); a test that
+    // does that belongs in ISOLATED_SUITES, run only by j9.yml, unless allowlisted.
+    if (DEPS_FETCH.test(src) && !Object.hasOwn(allow, rel)) out.push(`${rel}: runs deps add/update`);
+    if (REGISTRY_LIB.test(src)) out.push(`${rel}: imports lib/registry or lib/canary`);
+    if (ISOLATED_TAG.test(src)) out.push(`${rel}: claims an isolated tag`);
   }
+  return out;
+}
+
+/** Why `src` does not point BEAMTALK_REGISTRY at a local path or fixture, or '' if it does. */
+function registryProblem(src: string): string {
+  const values = [...src.matchAll(/BEAMTALK_REGISTRY['"]?\s*[:=]\s*(.+)/g)].map((m) => m[1]!.trim());
+  if (values.length === 0) return 'never sets BEAMTALK_REGISTRY';
+  for (const v of values) {
+    const rest = v.replace(/file:\/\//gi, ''); // a file:// URL is local
+    if (/beamtalk-registry/i.test(rest)) return `BEAMTALK_REGISTRY is ${v} (the real index)`;
+    if (/\b[a-z][a-z0-9+.-]*:\/\/|\bgit@/i.test(rest)) return `BEAMTALK_REGISTRY is ${v} (a network URL)`;
+  }
+  return '';
+}
+
+test('no other listed test touches the registry or claims an isolated tag, in any subdirectory', () => {
+  const isolated = new Set<string>(Object.values(ISOLATED_SUITES).map((s) => s.file));
+  expect(isolationViolations(join(ROOT, 'tests'), LISTED_PROJECTS, isolated, REGISTRY_ALLOWLIST)).toEqual([]);
   expect([...isolated].every((f) => GATED_PROJECTS.some((p) => f.startsWith(`${p}/`)))).toBe(true);
+});
+
+test('the isolation scan recurses: a nested registry-touching or tag-claiming file is caught', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'uat-isolation-'));
+  try {
+    const put = (rel: string, body: string) => {
+      mkdirSync(join(dir, rel, '..'), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    };
+    put('cli/top.test.ts', "uat.bt(['build']);\n");
+    put('cli/deps/add.test.ts', "uat.bt(['deps', 'add', 'x']);\n");
+    put('cli/generate/g.test.ts', "import { x } from '../../../lib/registry.ts';\n");
+    put('cli/registry/deep/r.test.ts', "test('t', { tag: ['@thirdparty'] }, () => {});\n");
+    put('cli/ignored.ts', "uat.bt(['deps', 'add', 'x']);\n");
+    const none = new Set<string>();
+    expect(listedTestFiles(dir, ['cli']).sort()).toEqual(['cli/deps/add.test.ts', 'cli/generate/g.test.ts', 'cli/registry/deep/r.test.ts', 'cli/top.test.ts']);
+    expect(isolationViolations(dir, ['cli'], none, {}).sort()).toEqual([
+      'cli/deps/add.test.ts: runs deps add/update',
+      'cli/generate/g.test.ts: imports lib/registry or lib/canary',
+      'cli/registry/deep/r.test.ts: claims an isolated tag',
+    ]);
+    // An allowlisted path is exempt from the deps rule only, never from the lib/registry or tag rules.
+    expect(isolationViolations(dir, ['cli'], none, { 'cli/deps/add.test.ts': 'sandboxed registry' })).not.toContain('cli/deps/add.test.ts: runs deps add/update');
+    put('cli/deps/add.test.ts', "import { x } from '../../../lib/canary.ts';\nuat.bt(['deps', 'add', 'x']);\n");
+    expect(isolationViolations(dir, ['cli'], none, { 'cli/deps/add.test.ts': 'sandboxed registry' })).toContain('cli/deps/add.test.ts: imports lib/registry or lib/canary');
+    // An isolated suite is skipped, as before.
+    expect(isolationViolations(dir, ['cli'], new Set(['cli/deps/add.test.ts']), {}).some((v) => v.startsWith('cli/deps/add'))).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the registry allowlist is explicit paths with reasons, and each file points BEAMTALK_REGISTRY at a local fixture', () => {
+  for (const [rel, reason] of Object.entries(REGISTRY_ALLOWLIST)) {
+    expect(rel, 'an explicit file path, no pattern').toMatch(/^[\w./-]+\.test\.ts$/);
+    expect(rel).not.toContain('..');
+    expect(reason.trim().length, `${rel}: reason`).toBeGreaterThan(0);
+    expect(reason, `${rel}: one line`).not.toContain('\n');
+    expect(listedTestFiles(join(ROOT, 'tests'), LISTED_PROJECTS), `${rel} exists`).toContain(rel);
+    expect(registryProblem(readFileSync(join(ROOT, 'tests', rel), 'utf8')), rel).toBe('');
+  }
+});
+
+test('registryProblem accepts local registries and refuses a network URL, the real index, or no setting', () => {
+  expect(registryProblem("env: { BEAMTALK_REGISTRY: registryDir }")).toBe('');
+  expect(registryProblem("BEAMTALK_REGISTRY: `file://${dir}/index`,")).toBe('');
+  expect(registryProblem("BEAMTALK_REGISTRY: join(tmp, 'registry')")).toBe('');
+  expect(registryProblem("BEAMTALK_REGISTRY=/tmp/fixture")).toBe('');
+  expect(registryProblem('uat.bt(["deps", "add", "x"])')).toMatch(/never sets/);
+  expect(registryProblem("BEAMTALK_REGISTRY: 'https://github.com/jamesc/beamtalk-registry'")).toMatch(/real index/);
+  expect(registryProblem("BEAMTALK_REGISTRY: 'https://example.com/index'")).toMatch(/network URL/);
+  expect(registryProblem("BEAMTALK_REGISTRY: 'git@github.com:x/y.git'")).toMatch(/network URL/);
+  expect(registryProblem("BEAMTALK_REGISTRY: 'file:///tmp/beamtalk-registry'")).toMatch(/real index/);
+  // one local setting does not excuse a second, remote one
+  expect(registryProblem("BEAMTALK_REGISTRY: dir,\nBEAMTALK_REGISTRY: 'http://x.test/'")).toMatch(/network URL/);
 });
 
 test('targets.toml lists J3 incubating on its leg only, with the Bugs that keep it red', () => {
