@@ -783,6 +783,19 @@ otp = ["min", "max"]
 # starts, so the cluster steps still run and report.
 issues = ["BT-5406", "BT-5408"]
 
+# ── J8 Upgrade path (BT-5324, ADR 0154 § 6) ───────────────────────────────
+# The previous release installed with the documented installer, a project (with a git
+# dependency in beamtalk.lock) built, tested, released and run; the candidate installed over
+# it; the same project builds, tests, releases; --upgrade-from is clean; the old ~/.beamtalk
+# workspace state is harmless. Needs published releases (@install). Windows upgrades by
+# extracting the zip over the previous one (its documented route). Not tagged @max-otp, so
+# linux's max-major leg (grep @max-otp: contracts, J1 to J4, J6) does not run it.
+[[test]]
+id = "journeys/j8-upgrade.test.ts::J8: upgrade from the previous release: same project builds, tests and releases; --upgrade-from is clean; old state is harmless"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # ── J3 registry packages (BT-5317, ADR 0154 § 5, § 6) ─────────────────────
 # Run only in the isolated [[j3.leg]] jobs above (linux, min-major), never in a gate leg.
 

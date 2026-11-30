@@ -193,8 +193,8 @@ test('J5: two farm_cluster releases: connect, named send, a class over the wire,
       const before = (await downsOf(na, nb.name)).length;
       const pid = await farm(nb, 'osPid');
       expect(typeof pid, `b's OS pid: ${JSON.stringify(pid)}`).toBe('number');
-      nb.proc.stopped = true; // killed on purpose: not a leak
       await hardKill(pid as number);
+      nb.proc.stopped = true; // killed on purpose and confirmed dead by hardKill: not a leak
       await waitForExit(nb.proc, 30_000);
       // A NodeDown for b that arrived after the kill (not one from earlier in the run).
       await expect.poll(async () => (await downsOf(na, nb.name)).length, EVENT).toBe(before + 1);

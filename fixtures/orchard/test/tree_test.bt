@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+TestCase subclass: TreeTest
+
+  testGrowUsesTheDependency =>
+    t := Tree spawn
+    t grow
+    self assert: t apples equals: 2
