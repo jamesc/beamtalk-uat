@@ -23,8 +23,9 @@ Read these before you touch anything. They are not suggestions.
    - changing the perf method;
    - `.skip`, `.fixme`, `.only`, or deleting an `expect(`, a `.parse(`, a `test(`
      or a `step(`.
-3. **Every red files a Linear Bug** against `BT`. (`triage.yml` will automate it,
-   BT-5309; until then you file it. See [Filing a Bug](#filing-a-bug).)
+3. **Every red files a Linear Bug** against `BT`. `triage.yml` files the reds of Gate
+   runs (BT-5309); you file the ones it cannot see (a crash while developing a test, a
+   contract drift by hand). See [Filing a Bug](#filing-a-bug).
 4. **Every regression gets a permanent test.** A bug found against a published
    artifact by hand, by a user or by a downstream package is not closed until uat
    has a test that fails on the broken release and passes on the fixed one.
@@ -79,6 +80,27 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
   (as `incubating`) in the same PR.
 
 ## Filing a Bug
+
+**`triage.yml` files the reds of Gate runs for you** (ADR 0154 § 11, `lib/triage.ts`).
+After each Gate run it files one Bug per fingerprint
+`(layer, test, step, target, otp, normalised first error line)` and comments on the
+open Bug on a repeat, so do not file those by hand. Reds from your own local runs, and
+anything the gate cannot see, are still yours to file as below.
+
+- **Failure class.** Every red has one: `toolchain` (the default), `performance`,
+  `security`, `downstream`, `docs`, `infra`, `superseded` or `harness`. A step that can
+  tell sets it with `annotateFailureClass(test.info(), 'performance')` (`lib/classify.ts`).
+  `infra` gets one re-run of the failed jobs and then notifies the owner; `superseded`
+  files nothing; a typo'd class is a `harness` red. Never use a class to explain away a
+  toolchain failure.
+- **Flaky.** A test red then green on a rerun of the same run is filed with the `flaky`
+  label. There are no automatic retries.
+- **Routing (ADR § 11).** `toolchain`/`performance`/`docs`/`security` file BT Bugs (`performance` label, area `docs`, security priority 2 with no log); `harness` files an issue in this repo; `downstream` files in the package repo (`annotateDownstream(info, "owner/name")`) with a BT Bug linking it; `infra` and `superseded` file nothing in BT.
+- **Incubating reds** file a Bug too; `triage.yml` opens a bot PR that links it from
+  `targets.toml` (`issues = ["BT-n"]`).
+- **Secrets** (repo-scoped): `LINEAR_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, read by name
+  by the triage job only, on `main`, never for a PR or fork. Missing means a dry run.
+  Run it by hand: `npx tsx scripts/triage/run.ts --dir <dir of report-* artifacts> --run-id N --dry-run`.
 
 The gate exists to **catch toolchain regressions**, so a failure is a finding, not a
 chore to route around. **On any red, file a Linear issue (type `Bug`) against the
