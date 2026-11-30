@@ -26,7 +26,7 @@ import {
   shardPackages,
 } from '../../lib/registry.ts';
 import { buildJ9Matrix, j9Cadence, type MatrixLeg } from '../../lib/resolve.ts';
-import { loadTargets, parseTargets } from '../../lib/targets.ts';
+import { GATED_PROJECTS, loadTargets, parseTargets } from '../../lib/targets.ts';
 import type { CanaryRecord, IndexPackage, Manifest } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -445,7 +445,9 @@ test('callers give J9 no permissions and no secrets; the report job never execut
   expect(report).toContain('npx tsx scripts/j9-report.ts');
   // J9 never runs inside a job that has a token or a secret: any other workflow that runs
   // the journeys project must exclude it (`--grep-invert @j9`), and none may select it.
-  expect(WF('gate.yml')).toMatch(/args=\(--project=smoke /);
+  const args = /args=\((.*)\)/.exec(WF('gate.yml'))![1]!;
+  for (const p of GATED_PROJECTS) expect(args).toContain(`--project=${p}`);
+  expect(args).toContain('--grep-invert @j9');
   for (const f of readdirSync(join(ROOT, '.github', 'workflows')).filter((n) => n.endsWith('.yml') && n !== 'j9.yml')) {
     const code = WF(f).replace(/^\s*#.*$/gm, '');
     expect(code, f).not.toMatch(/--grep[= ]["']?@j9/);
@@ -484,7 +486,7 @@ test('the four J9 tests run in order in one worker, and a red does not skip the 
   const dir = testInfo.outputPath('nested');
   await mkdir(join(dir, 't'), { recursive: true });
   const src = readFileSync(join(ROOT, 'tests', 'journeys', 'j9-canaries.test.ts'), 'utf8');
-  expect(src).toContain("test.describe.configure({ mode: 'default' });");
+  expect(src).toContain("test.describe.configure({ mode: 'default', timeout: 60 * 60_000 });");
   await writeFile(
     join(dir, 't', 'p.test.ts'),
     `import { test } from '@playwright/test';

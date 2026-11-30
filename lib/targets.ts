@@ -52,6 +52,12 @@ export const TestEntry = z.object({
 });
 export type TestEntry = z.infer<typeof TestEntry>;
 
+/**
+ * The Playwright projects whose tests are gated (listed in targets.toml). gate.yml runs
+ * them all with --grep-invert @j9; J9 runs only in j9.yml (ADR 0154 § 7).
+ */
+export const GATED_PROJECTS = ['smoke', 'journeys'] as const;
+
 /** The runs J9 belongs to (ADR § 10): edge-hourly, nightly, a release candidate, weekly on latest. */
 export const Cadence = z.enum(['edge-hourly', 'nightly', 'release', 'weekly']);
 export type Cadence = z.infer<typeof Cadence>;

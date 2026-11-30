@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectResults, evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
 import { applyGraduations, findGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
-import { parseTargets } from '../../lib/targets.ts';
+import { GATED_PROJECTS, parseTargets } from '../../lib/targets.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const real = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
@@ -65,7 +65,7 @@ function report(outcomes: Record<string, 'expected' | 'unexpected' | 'skipped'>,
 }
 
 test('every test in the gated project is listed in targets.toml, and nothing stale is', () => {
-  const out = execFileSync(process.execPath, [join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--list', '--project=smoke', '--project=journeys', '--reporter=json'], {
+  const out = execFileSync(process.execPath, [join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--list', ...GATED_PROJECTS.map((p) => `--project=${p}`), '--reporter=json'], {
     cwd: ROOT,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,

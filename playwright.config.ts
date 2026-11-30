@@ -45,16 +45,13 @@ export default defineConfig({
       testDir: 'tests/smoke',
       testMatch: '*.test.ts',
     },
-    // User journeys (ADR 0154 § 6). Only J9 so far, and J9 runs THIRD-PARTY code: in CI
-    // it runs only in .github/workflows/j9.yml (permissions: {}, no secrets, § 7).
-    // A J9 test walks its shard of the registry index, a cold clone + build + test per
-    // package and pass (each command bounded in lib/canary.ts), so its budget is set
-    // here as the initial one, not widened from a smaller one.
+    // User journeys (ADR 0154 § 6). J9 (tagged @j9) runs THIRD-PARTY code: in CI it runs
+    // only in .github/workflows/j9.yml (permissions: {}, no secrets, § 7); every other
+    // run of this project passes --grep-invert @j9.
     {
       name: 'journeys',
       testDir: 'tests/journeys',
       testMatch: '*.test.ts',
-      timeout: 60 * 60_000,
     },
   ],
 });

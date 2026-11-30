@@ -39,7 +39,9 @@ import { candidateVersion, loadIndex, parseShard, registrySource, shardPackages 
 import type { IndexPackage, PassKind, RefKind } from '../../schemas/index.ts';
 
 // The four tests share per-(package, ref) records on disk and run in order in one worker.
-test.describe.configure({ mode: 'default' });
+// Each walks its shard of the registry index, a cold clone + build + test per package and
+// pass (each command bounded in lib/canary.ts): this is J9's initial budget, not a widened one.
+test.describe.configure({ mode: 'default', timeout: 60 * 60_000 });
 
 /** Clone the index once per run (cached beside the checkouts), or use a local directory. */
 async function indexCheckout(uat: Uat, cacheDir: string): Promise<{ dir: string; commit?: string }> {
