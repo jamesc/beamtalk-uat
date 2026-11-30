@@ -458,3 +458,23 @@ id = "journeys/j6-interim.test.ts::mcp_project_eval: the workspace loaded the pr
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: install.sh installs the candidate, doctor is healthy, --uninstall removes it"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: the Windows zip plus PATH is the documented install"
+status = "blocking"
+targets = ["windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a supported erl"
+# Incubating: the documented OTP install (brew / erlang.org installer / asdf) cannot be verified from the
+# development sandbox, and a stock Linux runner has no asdf. The apt route is not tested: BT-5374.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
