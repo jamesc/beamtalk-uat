@@ -160,6 +160,12 @@ test('a leg that hit its global timeout with tests not run is a loud FAILURE, no
   expect(renderLeg(res).commands.join('\n')).toMatch(/::error title=global timeout/);
 });
 
+test('a test interrupted by the timeout (only `interrupted` results) counts as not run', () => {
+  const r = timedOut([]);
+  r.suites![0]!.specs![1]!.tests![0] = { status: 'skipped', results: [{ status: 'interrupted' }] } as never;
+  expect(evaluateLeg(r, targets, { target: 'linux-x86_64', otp: 'min' }).not_started).toEqual(['cli/a.test.ts::incubating one']);
+});
+
 test('a global timeout fails the gate even when every test that started passed', () => {
   expect(run([leg(LINUX, timedOut([])), leg(MAC, report({}))]).result).toBe('failure');
 });

@@ -122,6 +122,8 @@ export function mergeLegs(parts: GateResult[]): GateResult[] {
         unlisted: [...p.unlisted],
         blocking_not_run: [...(p.blocking_not_run ?? [])],
         errors: [...p.errors],
+        global_timeout: p.global_timeout ?? false,
+        not_started: [...(p.not_started ?? [])],
       });
       continue;
     }
@@ -132,6 +134,8 @@ export function mergeLegs(parts: GateResult[]): GateResult[] {
     cur.unlisted.push(...p.unlisted);
     cur.blocking_not_run.push(...(p.blocking_not_run ?? []));
     cur.errors.push(...p.errors);
+    cur.global_timeout ||= p.global_timeout ?? false;
+    cur.not_started.push(...(p.not_started ?? []));
     if (p.verdict === 'fail') cur.verdict = 'fail';
   }
   return [...merged.values()];

@@ -76,7 +76,7 @@ export interface PlaywrightReport {
 }
 
 /** Playwright's globalTimeout message (ANSI colours and all): `Timed out waiting 1500s for the test suite to run`. */
-const GLOBAL_TIMEOUT_ERROR = /Timed out waiting \d+s for the test suite to run/;
+export const GLOBAL_TIMEOUT_ERROR = /Timed out waiting \d+s for the test suite to run/;
 
 /** Flatten a report to (id, outcome). `flaky` (green on a rerun) is red: retries are off. */
 export function collectResults(report: PlaywrightReport): TestResult[] {
@@ -89,7 +89,8 @@ export function collectResults(report: PlaywrightReport): TestResult[] {
         const status = t.status;
         const outcome: Outcome =
           status === 'expected' ? 'passed' : status === 'skipped' ? 'skipped' : 'failed';
-        const notStarted = outcome === 'skipped' && (t.results?.length ?? 0) === 0;
+        // No result, or only an `interrupted` one (running when the timeout fired): never finished.
+        const notStarted = outcome === 'skipped' && (t.results ?? []).every((r) => r.status === 'interrupted');
         out.push(outcome === 'failed' ? { id, outcome, cls: classify(t.annotations) } : { id, outcome, ...(notStarted ? { notStarted } : {}) });
       }
     }
