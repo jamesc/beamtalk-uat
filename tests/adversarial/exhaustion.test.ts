@@ -15,6 +15,7 @@
 // member (`isolated = "adv"`, @thirdparty @adv), run only in j9.yml's no-secret jobs.
 
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { cp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bareRemote, compiledOutput, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
@@ -35,9 +36,10 @@ const PANIC = /panicked at|stack backtrace|RUST_BACKTRACE|internal error: entere
  */
 const HINT = /^[\s│├╰─▶×]*(help|hint)\s*:|^[\s│├╰─▶×]*(run|try|delete|remove|re-?run|regenerate|use|check that|make sure)\b/im;
 
-/** A structured error with a hint, naming `what`: exit 1, no panic, on stderr. */
-function expectStructured(r: RunResult, what: RegExp): void {
+/** A structured error with a hint, naming `what`: exit 1, no panic, on stderr, no crash dump in `cwd`. */
+function expectStructured(r: RunResult, what: RegExp, cwd?: string): void {
   expect(r.code, out(r)).toBe(1);
+  if (cwd) expect(existsSync(join(cwd, 'erl_crash.dump')), `an erl_crash.dump in ${cwd}`).toBe(false);
   expect(r.stdout + r.stderr, `a panic, not a structured error\n${out(r)}`).not.toMatch(PANIC);
   expect(r.stderr, `the error names what is wrong\n${out(r)}`).toMatch(what);
   expect(r.stderr, `the error says what to do about it (a hint)\n${out(r)}`).toMatch(HINT);
@@ -74,7 +76,8 @@ async function withWorkspace(uat: Uat, src: Record<string, string>, fn: (mcp: Mc
   const mcp = await uat.step('beamtalk-mcp --start', () => McpSession.start(uat, project), { timeoutMs: 150_000 });
   try {
     await fn(mcp);
-    await uat.step('the workspace still answers', async () => {
+    await uat.step('the workspace still answers, and left no crash dump', async () => {
+      expect(existsSync(join(project, 'erl_crash.dump')), 'an erl_crash.dump in the project').toBe(false);
       const r = await mcp.call('evaluate', { code: '1 + 1' }, 60_000);
       expect(r.isError, r.raw).toBe(false);
       expect(r.text).toMatch(/\b2\b/);
@@ -141,7 +144,7 @@ test('a corrupt beamtalk.lock: a structured error with a hint', { tag: '@fast' }
     await uat.step(`beamtalk.lock is ${what}: build refuses it, naming the file, saying what to do`, async () => {
       await writeFile(join(project, 'beamtalk.lock'), bytes);
       const r = await uat.bt(['build'], { cwd: project, timeoutMs: 120_000 });
-      expectStructured(r, /beamtalk\.lock/);
+      expectStructured(r, /beamtalk\.lock/, project);
     }, BUILD);
   }
 });
@@ -161,7 +164,7 @@ test('a corrupt .beam in _build: the next build notices and rebuilds it, or refu
   await uat.step('build again: it rebuilds the .beam (the output is a clean build\'s), or fails with a hint', async () => {
     const r = await uat.bt(['build'], { cwd: project, timeoutMs: 120_000 });
     if (r.code === 0) expect(await compiledOutput(project), `build exited 0 but kept the corrupt ${beam}\n${out(r)}`).toEqual(clean);
-    else expectStructured(r, new RegExp(beam!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\.beam', '') + '|\\.beam'));
+    else expectStructured(r, new RegExp(beam!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\.beam', '') + '|\\.beam'), project);
   }, BUILD);
 });
 
@@ -196,7 +199,7 @@ test('a corrupt workspace metadata.json: workspace commands recover or give a st
       await uat.step(`beamtalk ${cmd.join(' ')}: recovers, or a structured error with a hint`, async () => {
         const r = await uat.bt(cmd, { cwd: project, timeoutMs: 120_000 });
         expect(r.stdout + r.stderr, `a panic\n${out(r)}`).not.toMatch(PANIC);
-        if (r.code !== 0) expectStructured(r, /metadata\.json|workspace/i);
+        if (r.code !== 0) expectStructured(r, /metadata\.json|workspace/i, project);
       }, BUILD);
     }
   } finally {
@@ -227,7 +230,7 @@ test('a read-only project: build gives a structured error with a hint, and chang
     await lock(); // inside the try: a lock that fails half way is still undone
     await uat.step('build: exit 1, names the path it could not write, and says what to do', async () => {
       const r = await uat.bt(['build'], { cwd: project, timeoutMs: 120_000 });
-      expectStructured(r, /read-only|permission|denied|cannot write|not writable/i);
+      expectStructured(r, /read-only|permission|denied|cannot write|not writable/i, project);
     }, BUILD);
   } finally {
     await unlock();
@@ -276,7 +279,7 @@ test('a corrupt registry cache: deps update recovers it or gives a structured er
         expect(lock, 'recovered: goodpkg is locked again').toMatch(/name = "goodpkg"/);
         expect(await readFile(join(cache, entry!), 'utf8'), 'recovered: the cache holds the real entry').toContain('goodpkg');
       } else {
-        expectStructured(r, /registry|cache|index/i);
+        expectStructured(r, /registry|cache|index/i, project);
       }
     }, BUILD);
   }
