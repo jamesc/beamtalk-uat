@@ -17,7 +17,8 @@
 
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from '@vscode/test-electron';
@@ -64,6 +65,20 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
 
   await uat.step('the .vsix declares a language for .bt files', async () => {
     expect(pkg.languages, `${vsix.name} contributes no language for the .bt extension`).not.toEqual([]);
+  });
+
+  // Point the extension at the CANDIDATE bundle's language server and CLI, not whatever is on PATH
+  // (the extension's `beamtalk.server.path` / `beamtalk.binary.path`; empty means auto-discovery).
+  await uat.step('the .vsix declares the settings that select the bundle\'s binaries', async () => {
+    const props = ((pkg.raw.contributes as { configuration?: { properties?: Record<string, unknown> } } | undefined)?.configuration?.properties) ?? {};
+    for (const key of ['beamtalk.server.path', 'beamtalk.binary.path']) expect(Object.keys(props), `${vsix.name} does not declare ${key}`).toContain(key);
+    const exe = process.platform === 'win32' ? '.exe' : '';
+    const bin = dirname(uat.toolchain.bin);
+    await mkdir(join(userDataDir, 'User'), { recursive: true });
+    await writeFile(
+      join(userDataDir, 'User', 'settings.json'),
+      JSON.stringify({ 'beamtalk.server.path': join(bin, `beamtalk-lsp${exe}`), 'beamtalk.binary.path': join(bin, `beamtalk${exe}`) }, null, 2),
+    );
   });
 
   const project = await scaffold(uat, 'editor');
