@@ -27,4 +27,4 @@ uat version="latest":
 
 # Run against an already-installed `beamtalk` binary (local dev), leaving out J1.
 uat-local bin:
-    BEAMTALK_UAT_VERSION=local:{{bin}} npm run install-toolchain && npx playwright test --project=gate --grep-invert @install
+    BEAMTALK_UAT_VERSION=local:{{bin}} npm run install-toolchain && npx tsx scripts/run-gated.ts --skip-install

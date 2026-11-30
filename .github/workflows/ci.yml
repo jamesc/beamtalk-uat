@@ -143,7 +143,7 @@ jobs:
         if: steps.prep.outputs.skipped != 'true'
         env:
           CI: 'true'
-        run: npx playwright test --project=gate --trace off || echo "playwright exited $? -- the gate result step decides"
+        run: npx playwright test --project=smoke --project=cli --project=journeys --grep-invert @j9 --trace off || echo "playwright exited $? -- the gate result step decides"
       - name: Gate result (blocking reds fail; incubating reds do not)
         if: steps.prep.outputs.skipped != 'true'
         env:

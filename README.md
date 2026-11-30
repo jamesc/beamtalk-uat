@@ -50,7 +50,7 @@ on `PATH` is that major.
 | `tests/cli/` | Layer 1: one file per command, path mirroring it (`new`, `fmt`, `fmt-check`, `lint`, `type-coverage`, `build`, `--help`): global flags, exit codes, stream routing, file-system effects, Zod-validated `--format json`. |
 | `tests/journeys/` | Layer 2: J1 install (the documented `install.sh`), J2 project lifecycle, and the interim LSP/MCP tests (`j6-interim`, absorbed into J6 by BT-5322). |
 | `tests/smoke/` | A plumbing smoke against the real bundle. |
-| `playwright.config.ts` | Projects: `harness` (tests of the harness), `smoke` (plumbing, what `ci.yml` runs), `gate` (everything gated: what `gate.yml` and `npm run uat` run). |
+| `playwright.config.ts` | Projects: `harness` (tests of the harness) and the gated `smoke`, `cli` and `journeys` (`GATED_PROJECTS` in `lib/targets.ts`: what `gate.yml` and `npm run uat` run, with `--grep-invert @j9`). |
 | `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) -> `result`. |
 
 ## How a run works

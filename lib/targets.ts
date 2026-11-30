@@ -8,6 +8,14 @@ import { parse } from 'smol-toml';
 import { z } from 'zod';
 import { Channel, TargetName } from '../schemas/index.ts';
 
+/**
+ * The Playwright projects whose tests are gated by targets.toml (everything under tests/
+ * except `harness`). gate.yml, `npm run uat` and the "every test is listed" self-test all
+ * run exactly these. A `journeys` run must also carry `--grep-invert @j9` (J9 runs only in
+ * j9.yml).
+ */
+export const GATED_PROJECTS = ['smoke', 'cli', 'journeys'] as const;
+
 export const Status = z.enum(['incubating', 'blocking']);
 export type Status = z.infer<typeof Status>;
 

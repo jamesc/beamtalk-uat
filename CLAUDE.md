@@ -125,7 +125,7 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
 
 - Tests live under `tests/`: `cli/` (Layer 1, one file per command, path mirroring it),
   `journeys/` (Layer 2: J1, J2, the interim LSP/MCP tests) and `smoke/` are **gated** (the
-  Playwright project `gate`; listed in `targets.toml`); `harness/` holds tests *of the
+  Playwright projects `smoke`, `cli` and `journeys`; listed in `targets.toml`); `harness/` holds tests *of the
   harness* (hermetic, not gated by `targets.toml`).
   Import `test`/`expect` from `lib/index.ts`; drive the toolchain through the `uat`
   handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). Stop every process you spawn.

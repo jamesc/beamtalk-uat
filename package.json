@@ -10,9 +10,9 @@
     "typecheck": "tsc --noEmit",
     "test:harness": "playwright test --project=harness",
     "test:smoke": "playwright test --project=smoke",
-    "test:gate": "playwright test --project=gate",
+    "test:gate": "tsx scripts/run-gated.ts",
     "install-toolchain": "tsx scripts/prepare-toolchain.ts",
-    "uat": "npm run install-toolchain && playwright test --project=gate",
+    "uat": "npm run install-toolchain && tsx scripts/run-gated.ts",
     "resolve": "tsx scripts/resolve.ts"
   },
   "devDependencies": {
