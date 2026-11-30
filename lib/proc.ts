@@ -6,8 +6,9 @@
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createConnection } from 'node:net';
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, appendFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const execP = promisify(execFile);
@@ -323,11 +324,24 @@ export async function renderProcessTree(roots: number[]): Promise<string> {
   return lines.join('\n') + '\n';
 }
 
+/**
+ * Does `cmd` mention one of `needles`? Windows paths are case-insensitive, and the
+ * same directory shows up as `C:\Users\...` in one place and `c:\Users\...` in
+ * another (a release reports its directory with a lower-case drive), so on Windows
+ * the match ignores case and treats `/` and `\` alike.
+ */
+export function mentions(cmd: string, needles: string[], platform: NodeJS.Platform = process.platform): boolean {
+  if (platform !== 'win32') return needles.some((n) => n && cmd.includes(n));
+  const norm = (s: string) => s.replace(/\//g, '\\').toLowerCase();
+  const c = norm(cmd);
+  return needles.some((n) => n && c.includes(norm(n)));
+}
+
 /** Processes anywhere on the machine whose command line mentions one of `needles`. */
 export async function findProcessesMentioning(needles: string[]): Promise<ProcInfo[]> {
   const self = process.pid;
   return (await listProcesses()).filter(
-    (p) => p.pid !== self && needles.some((n) => n && p.cmd.includes(n)) && !/\b(ps|powershell|Get-CimInstance)\b.*-axo|Win32_Process/.test(p.cmd),
+    (p) => p.pid !== self && mentions(p.cmd, needles) && !/\b(ps|powershell|Get-CimInstance)\b.*-axo|Win32_Process/.test(p.cmd),
   );
 }
 
@@ -336,10 +350,73 @@ export function parseEpmdNames(out: string): string[] {
   return [...out.matchAll(/^name\s+(\S+)\s+at port\s+\d+/gm)].map((m) => m[1]!);
 }
 
-/** Registered epmd node names right now ([] when epmd isn't running or isn't installed). */
-export async function epmdNames(env: NodeJS.ProcessEnv): Promise<{ names: string[]; raw: string }> {
+/** The first `name` (with Windows executable extensions) in the `PATH`-style list `pathValue`. */
+export function findOnPath(name: string, pathValue: string, platform: NodeJS.Platform = process.platform): string | undefined {
+  const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  for (const dir of pathValue.split(platform === 'win32' ? ';' : delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const p = join(dir, name + ext);
+      if (existsSync(p)) return p;
+    }
+  }
+  return undefined;
+}
+
+/** `epmd` under an OTP root: `<root>/erts-<vsn>/bin/epmd[.exe]` (the newest ERTS first). */
+export function findEpmdUnder(root: string, platform: NodeJS.Platform = process.platform): string | undefined {
+  let erts: string[];
   try {
-    const { stdout } = await execP('epmd', ['-names'], { env, timeout: 10_000 });
+    erts = readdirSync(root).filter((d) => /^erts-\d/.test(d));
+  } catch {
+    return undefined;
+  }
+  const vsn = (d: string) => d.slice(5).split('.').map(Number);
+  erts.sort((a, b) => {
+    const [x, y] = [vsn(a), vsn(b)];
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0);
+    return 0;
+  });
+  for (const d of erts) {
+    const p = join(root, d, 'bin', platform === 'win32' ? 'epmd.exe' : 'epmd');
+    if (existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+let epmdPath: Promise<string | undefined> | undefined;
+
+/**
+ * The host's `epmd`: on `PATH` (Linux and macOS installs put it in `<otp>/bin`), else
+ * under the root of the `erl` on `PATH`. A Windows OTP install has `erl.exe` in
+ * `<otp>/bin` but `epmd.exe` only in `<otp>/erts-<vsn>/bin`, so `epmd` is not on PATH
+ * there. `undefined` when there is no Erlang at all.
+ */
+export function epmdExecutable(): Promise<string | undefined> {
+  epmdPath ??= (async () => {
+    const pathValue = process.env.PATH ?? process.env.Path ?? '';
+    const found = findOnPath('epmd', pathValue);
+    if (found) return found;
+    try {
+      const { stdout } = await execP('erl', ['-noshell', '-eval', 'io:format("~ts",[code:root_dir()]),halt().'], { timeout: 60_000 });
+      return findEpmdUnder(stdout.trim());
+    } catch {
+      return undefined;
+    }
+  })();
+  return epmdPath;
+}
+
+/**
+ * Registered epmd node names right now. `[]` when no epmd answers on the port, and
+ * also `[]` with `missing: true` when no `epmd` executable was found at all (callers
+ * that started nodes must treat that as "could not check", not "nothing there").
+ */
+export async function epmdNames(env: NodeJS.ProcessEnv): Promise<{ names: string[]; raw: string; missing?: boolean }> {
+  const epmd = await epmdExecutable();
+  if (!epmd) return { names: [], raw: 'no epmd executable found (not on PATH, nor under the root of `erl`)', missing: true };
+  try {
+    const { stdout } = await execP(epmd, ['-names'], { env, timeout: 10_000 });
     return { names: parseEpmdNames(stdout), raw: stdout };
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string; message: string };
@@ -349,17 +426,19 @@ export async function epmdNames(env: NodeJS.ProcessEnv): Promise<{ names: string
 
 /** Deregister a leaked node name so one leak doesn't cascade into later tests. */
 export async function epmdStop(name: string, env: NodeJS.ProcessEnv): Promise<void> {
-  await execP('epmd', ['-stop', name], { env, timeout: 10_000 }).catch(() => {});
+  const epmd = await epmdExecutable();
+  if (epmd) await execP(epmd, ['-stop', name], { env, timeout: 10_000 }).catch(() => {});
 }
 
 /** Kill the epmd that `env` points at (its `ERL_EPMD_PORT`). Ignores an epmd that isn't running. */
 export async function epmdKill(env: NodeJS.ProcessEnv): Promise<void> {
-  await execP('epmd', ['-kill'], { env, timeout: 10_000 }).catch(() => {});
+  const epmd = await epmdExecutable();
+  if (epmd) await execP(epmd, ['-kill'], { env, timeout: 10_000 }).catch(() => {});
 }
 
 /** The epmd operations the teardown sweep uses; injectable so the harness can test the sweep. */
 export interface EpmdClient {
-  names(env: NodeJS.ProcessEnv): Promise<{ names: string[]; raw: string }>;
+  names(env: NodeJS.ProcessEnv): Promise<{ names: string[]; raw: string; missing?: boolean }>;
   stop(name: string, env: NodeJS.ProcessEnv): Promise<void>;
   kill(env: NodeJS.ProcessEnv): Promise<void>;
 }

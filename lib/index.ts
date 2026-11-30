@@ -35,6 +35,13 @@ export { UatEnv } from './env.ts';
 export * from './proc.ts';
 
 export const DEFAULT_STEP_TIMEOUT_MS = 60_000;
+/** The checked teardown's own hang guard: a stuck sweep is named, not a bare test timeout. */
+export const TEARDOWN_TIMEOUT_MS = 120_000;
+
+// TEMPORARY (BT-5311 Windows teardown investigation): trace the sweep's phases.
+const trace = (m: string) => {
+  if (process.env.BEAMTALK_UAT_TRACE_TEARDOWN) console.error(`[teardown ${new Date().toISOString()}] ${m}`);
+};
 
 export class Uat {
   readonly procs: Proc[] = [];
@@ -105,6 +112,7 @@ export class Uat {
   /** Everything this test left running. Kills it all and returns what it found. */
   async sweep(): Promise<string[]> {
     const leaks: string[] = [];
+    trace('sweep: tracked procs');
     for (const p of this.procs) {
       if (!p.stopped && !p.exited) leaks.push(`process ${p.pid} (${p.label}) still running; test never stopped it`);
       if (p.pid && !p.exited) await killTree(p.pid);
@@ -113,21 +121,28 @@ export class Uat {
     // Then kill the daemon itself; it is this test's (started from its own ERTS, on
     // its own port), so killing it is cleanup, not a leak. Done before the process
     // scan below, which would otherwise report the daemon as left behind.
+    trace('sweep: private epmds');
     for (const port of this.epmdPorts) {
       const env = this.env.childEnv({ ERL_EPMD_PORT: String(port) });
-      for (const n of (await this.epmd.names(env)).names) {
+      const found = await this.epmd.names(env);
+      // This test started nodes on that port: not being able to look is not "clean".
+      if (found.missing) leaks.push(`cannot check private epmd port ${port}: ${found.raw}`);
+      for (const n of found.names) {
         leaks.push(`epmd registration left behind on private epmd port ${port}: ${n}`);
         await this.epmd.stop(n, env);
       }
       await this.epmd.kill(env);
     }
+    trace('sweep: process scan');
     // Anything else in this test's sandbox (a daemonised BEAM, a detached node...).
     const needles = [this.env.root, `${this.env.id}_`];
     for (const p of await findProcessesMentioning(needles)) {
       if (this.procs.some((t) => t.pid === p.pid)) continue;
       leaks.push(`process ${p.pid} left behind: ${p.cmd.slice(0, 200)}`);
+      trace(`sweep: kill ${p.pid} ${p.cmd.slice(0, 120)}`);
       await killTree(p.pid);
     }
+    trace('sweep: shared epmd');
     for (const p of this.procs) if (p.pid && isAlive(p.pid) && !p.exited) leaks.push(`process ${p.pid} survived kill`);
     // epmd registrations carrying this test's unique node-name prefix.
     const childEnv = this.env.childEnv();
@@ -180,11 +195,13 @@ export const test = base.extend<{ uat: Uat }, { toolchain: ToolchainInfo }>({
     // is removed either way (the bundle above has already copied what it needs).
     try {
       await base.step('teardown: process and epmd leak check', async () => {
-        const leaks = await uat.sweep();
+        const leaks = await withHangGuard('teardown: process and epmd leak check', TEARDOWN_TIMEOUT_MS, () => uat.sweep());
         expect(leaks, `left behind:\n${leaks.join('\n')}`).toEqual([]);
       });
     } finally {
+      trace('dispose');
       await env.dispose();
+      trace('disposed');
     }
   },
 });

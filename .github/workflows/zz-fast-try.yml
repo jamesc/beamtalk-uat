@@ -6,16 +6,6 @@ on:
 permissions:
   contents: read
 jobs:
-  linux:
-    permissions:
-      contents: read
-      actions: write
-    uses: ./.github/workflows/fast-set.yml
-    with:
-      target: linux-x86_64
-      otp_role: min
-      shards: 2
-      selector: edge
   macos:
     permissions:
       contents: read

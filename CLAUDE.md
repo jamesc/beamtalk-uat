@@ -123,10 +123,14 @@ Selectors: `latest | edge | nightly | vX.Y.Z | local:<path>` (`BEAMTALK_UAT_VERS
 If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
 **skipped** cleanly; a missing pinned version or `latest` fails loudly.
 
-- Tests live in `tests/smoke/` (gated; listed in `targets.toml`) and
-  `tests/harness/` (tests *of the harness*; hermetic, not gated by `targets.toml`).
+- Tests live in `tests/smoke/` and `tests/journeys/` (gated; listed in `targets.toml`;
+  `GATED_PROJECTS` in `lib/targets.ts`) and `tests/harness/` (tests *of the harness*;
+  hermetic, not gated by `targets.toml`).
   Import `test`/`expect` from `lib/index.ts`; drive the toolchain through the `uat`
   handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). Stop every process you spawn.
+  A test that starts Erlang nodes takes its own epmd port from `uat.privateEpmd()`
+  (`lib/node.ts`), never the shared 4369. Tag `@fast` for the edge-fast/macOS-hourly
+  set (contracts, J1, J2, J4) and `@max-otp` for linux's max-major leg.
 - A new gated test needs a `[[test]]` entry in `targets.toml` (`incubating`). The
   harness self-test `every test in the gated project is listed` enforces it.
 - Zod schemas in `schemas/` are owner-gated: you may add to them, not loosen them.

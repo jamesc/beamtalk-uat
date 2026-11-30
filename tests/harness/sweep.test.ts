@@ -79,3 +79,15 @@ test('on the shared epmd, only this test’s node-name prefix is a leak', async 
     await uat.env.dispose();
   }
 });
+
+test('a test that used a private epmd but cannot find epmd at all is not clean', async () => {
+  const epmd = new FakeEpmd();
+  epmd.names = async () => ({ names: [], raw: 'no epmd executable found', missing: true });
+  const uat = await makeUat(epmd);
+  try {
+    const port = await uat.privateEpmd();
+    expect(await uat.sweep()).toEqual([`cannot check private epmd port ${port}: no epmd executable found`]);
+  } finally {
+    await uat.env.dispose();
+  }
+});
