@@ -137,7 +137,7 @@ function replyTo(output: string, input: string): string {
   return (end >= 0 ? rest.slice(0, end) : rest).trim();
 }
 
-/** The project's workspace ids, as `workspace list` gives them; undefined when it cannot say. */
+/** The project's workspace ids, as `workspace list` gives them: undefined when the listing failed, [] when its output did not parse. */
 async function workspaceIds(tool: Installed, project: string): Promise<string[] | undefined> {
   const r = await tool.bt(['workspace', 'list', '--format', 'json', '--project', project], project).catch(() => undefined);
   return r?.code === 0 ? parseWorkspaceIds(r.stdout) : undefined;
@@ -224,10 +224,15 @@ test('J8: upgrade from the previous release: same project builds, tests and rele
     prevStop = await uat.step('2. with the previous release: workspace stop', () => tool.bt(['workspace', 'stop'], project), SLOW);
   }
 
-  await uat.step('2. run . and workspace stop exited 0, and the stopped workspace is on disk under ~/.beamtalk', async () => {
+  await uat.step('2. run . and workspace stop exited 0, the node is gone, and the stopped workspace is on disk under ~/.beamtalk', async () => {
     ok(prevRun, 'run . (previous)');
     ok(prevStop, 'workspace stop (previous)');
     expect(oldIds, 'the workspace the previous release started').toHaveLength(1);
+    // `workspace stop` can return before the node and its epmd registration are gone. Step 6
+    // starts the same workspace again, so it must really be gone first (as J2 checks).
+    const { procs, names } = await remainingWorkspaceProcs(uat, 15, oldIds);
+    expect(procs, 'processes of the previous release\'s workspace still running').toEqual([]);
+    expect(names, 'epmd registrations of the previous release\'s workspace still present').toEqual([]);
     const left = await listFiles(join(uat.env.home, '.beamtalk', 'workspaces'));
     await uat.transcript.write(`~/.beamtalk/workspaces after the previous release:\n${left.join('\n')}\n`);
     expect(left, 'the stopped workspace is on disk, so the next steps meet it').toContain(`${oldIds[0]}/metadata.json`);
