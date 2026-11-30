@@ -1385,6 +1385,61 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# ── J6 Live development (BT-5322, ADR 0154 § 6) ───────────────────────────
+# New tests land incubating (BT-5314). They will absorb journeys/j6-interim.test.ts, which
+# stays (blocking) until these graduate: owner decision, see the BT-5322 follow-up issue.
+# `@j6` also runs on linux in edge-hourly.yml.
+[[test]]
+id = "journeys/j6-live-dev.test.ts::J6: REPL :sync hot-reloads an edited class into the same running actor, which keeps its state"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-live-dev.test.ts::J6: an agent evaluates, saves a method, tests it and flushes it to disk over MCP (official SDK)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Expected red on windows-x86_64 until BT-5376: `beamtalk-mcp --start` does not return to a
+# caller that pipes its output (as for j6-interim's MCP tests).
+issues = ["BT-5376"]
+
+[[test]]
+id = "journeys/j6-live-dev.test.ts::J6: the MCP test tool returns its results as structured content"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5410: `test` puts its JSON in the text content only.
+issues = ["BT-5410", "BT-5376"]
+
+[[test]]
+id = "journeys/j6-live-dev.test.ts::J6: MCP test on a test file that does not exist is an error, not a green run of nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5412: a missing test file answers a green run of 0 tests.
+issues = ["BT-5412", "BT-5376"]
+
+[[test]]
+id = "journeys/j6-live-dev.test.ts::J6: the LSP in workspace mode reports a type error, hovers, completes, outlines and goes to a dependency's definition"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-live-dev.test.ts::J6: the LSP without a workspace (AST mode) hovers, completes, outlines and goes to a definition in the project"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-live-dev.test.ts::J6: the LSP exits on the exit notification after shutdown, as the protocol says"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5413: it exits only when its stdin closes.
+issues = ["BT-5413"]
+
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
 # The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel
 # that publishes none skips the test with that reason (it is never a vacuous pass). Tauri

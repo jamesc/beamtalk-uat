@@ -7,8 +7,8 @@
 # latest edge once, run J9 (downstream canaries) on it in 4 isolated shards and J3 (registry
 # packages, BT-5317) in one more isolated job, and post a `uat/edge/<version>` commit status
 # on the merged commit in jamesc/beamtalk.
-# Blocks nothing; a red files a Bug within the hour. J6 (linux) and the macOS fast set
-# join this workflow in their own issues.
+# Blocks nothing; a red files a Bug within the hour. The macOS fast set runs in
+# edge-hourly-macos.yml.
 #
 #   resolve  downloads edge once (sha256-verified), asks the toolchain for its version
 #            (0.6.0-edge+<sha>), and skips the run if a marker artifact says that
@@ -17,6 +17,11 @@
 #            J3's leg (targets.toml [[j9.leg]], [[j3.leg]] with cadence edge-hourly).
 #   report   .github/workflows/report.yml: reads the J9 and J3 artifacts as data, posts the
 #            status, and uploads the "tested" marker once every shard reported.
+#   j6       J6 live development (BT-5322, `@j6`: first-party code only, so an ordinary job,
+#            no secrets) on linux-x86_64 at the edge window's min-major. Its verdict comes
+#            from targets.toml (an incubating red does not fail it), and it uploads a
+#            `report-*` artifact shaped like a gate leg's, so triage.yml files its reds.
+#            It does not change the J9 status or the "tested" marker.
 #
 # Secrets: BEAMTALK_STATUS_TOKEN (optional, commit statuses: write on jamesc/beamtalk),
 # passed to the report job only.
@@ -60,6 +65,7 @@ jobs:
       version: ${{ steps.identity.outputs.version }}
       commit: ${{ steps.identity.outputs.commit }}
       marker: ${{ steps.identity.outputs.marker }}
+      j6_otp: ${{ steps.j6.outputs.otp }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -115,6 +121,17 @@ jobs:
           echo "edge ${VERSION}: testing"
           echo "run=true" >> "$GITHUB_OUTPUT"
 
+      # J6's leg is the edge matrix's linux-x86_64 min-major leg (targets.toml [[leg]]).
+      - name: J6 leg (linux-x86_64, min-major)
+        id: j6
+        if: steps.moved.outputs.run == 'true'
+        env:
+          MATRIX: ${{ steps.resolve.outputs.matrix }}
+        run: |
+          otp="$(jq -r '[.include[] | select(.target == "linux-x86_64" and .otp_role == "min")][0].otp // empty' <<<"$MATRIX")"
+          if [ -z "$otp" ]; then echo "::error title=edge-hourly::no linux-x86_64 min-major leg in the edge matrix"; exit 1; fi
+          echo "otp=$otp" >> "$GITHUB_OUTPUT"
+
       - name: Upload the run's artifact
         if: steps.moved.outputs.run == 'true'
         uses: actions/upload-artifact@v5
@@ -152,3 +169,72 @@ jobs:
       marker: ${{ needs.resolve.outputs.marker }}
     secrets:
       BEAMTALK_STATUS_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+
+  j6:
+    # `<target> · OTP <n>`: the leg name triage.yml reads (lib/triage.ts missingLegReds).
+    name: J6 / linux-x86_64 · OTP ${{ needs.resolve.outputs.j6_otp }}
+    needs: resolve
+    if: needs.resolve.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      BEAMTALK_UAT_OTP: ${{ needs.resolve.outputs.j6_otp }}
+      BEAMTALK_UAT_LEG: j6-linux-x86_64-otp${{ needs.resolve.outputs.j6_otp }}-1
+      BEAMTALK_UAT_TARGET: linux-x86_64
+      BEAMTALK_UAT_OTP_ROLE: min
+      BEAMTALK_UAT_CHANNEL: ${{ needs.resolve.outputs.channel }}
+      # A tagged subset: an absent blocking test is not evidence of a red.
+      BEAMTALK_UAT_COMPLETE: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Download the run's artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.resolve.outputs.artifact }}
+          path: resolved
+
+      - name: Install Erlang/OTP ${{ needs.resolve.outputs.j6_otp }}
+        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        with:
+          otp-version: ${{ needs.resolve.outputs.j6_otp }}
+          version-type: loose
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install the toolchain from the artifact
+        shell: bash
+        run: npm run install-toolchain
+
+      # Playwright's exit code is NOT the leg's result (ADR 0154 § 10): the next step decides.
+      - name: Run J6
+        shell: bash
+        run: |
+          npx playwright test --project=journeys --trace off --grep @j6 --grep-invert @thirdparty \
+            || echo "playwright exited $? -- the gate result step decides"
+
+      - name: Gate result (blocking reds fail the leg; incubating reds do not)
+        shell: bash
+        run: npx tsx scripts/governance/gate-result.ts
+
+      - name: Upload report and failure bundles
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          # A gate leg's artifact name, so triage.yml files this run's reds the same way.
+          name: report-linux-x86_64-otp${{ needs.resolve.outputs.j6_otp }}-1-${{ github.run_attempt }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 14
+          if-no-files-found: ignore
