@@ -164,7 +164,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] (src/mint_http1.bt) must build and test"]
-# Red on 0.6.0-edge+afff161: the latest tags of catalina, http and oauth (fixes on main, unreleased).
+# Red on 0.6.0-edge+afff161 and +4ca00b3: the latest tags of catalina, http and oauth (fixes on main, unreleased).
 issues = ["BT-5379"]
 
 [[test]]
@@ -174,6 +174,8 @@ advisory = "ADR 0154 § 10, owner decision 1 (amended): a red only under --warni
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] must not warn either"]
+# Red on 0.6.0-edge+4ca00b3: mint v0.2.1 and linear v0.1.3 warn under --warnings-as-errors.
+issues = ["BT-5382"]
 
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canaries › default branch › consumer: build and test"
