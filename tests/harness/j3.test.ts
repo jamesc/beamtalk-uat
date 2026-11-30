@@ -273,3 +273,24 @@ test('a listener that accepts and drops the connection is NOT refusing connectio
     await new Promise<void>((r) => srv.close(() => r()));
   }
 });
+
+test('the @j9 -> @thirdparty rename is complete: nothing excludes @j9 alone, only j9.yml selects an isolated tag', () => {
+  // Every place a run of the gated projects is spelled: workflows, npm scripts, the Justfile.
+  const files: Array<[string, string]> = [
+    ...readdirSync(join(ROOT, '.github', 'workflows'))
+      .filter((n) => n.endsWith('.yml'))
+      .map((n): [string, string] => [`.github/workflows/${n}`, WF(n)]),
+    ['package.json', readFileSync(join(ROOT, 'package.json'), 'utf8')],
+    ['Justfile', readFileSync(join(ROOT, 'Justfile'), 'utf8')],
+  ];
+  for (const [f, text] of files) {
+    const code = text.replace(/^\s*#.*$/gm, '');
+    // An exclusion of @j9 without @thirdparty would let a gate leg run J3.
+    for (const m of code.matchAll(/--grep-invert[= ]\\?["']?([^\s"'\\]+)/g)) {
+      expect(m[1]!.split('|'), `${f}: ${m[0]}`).toContain(THIRDPARTY_TAG);
+    }
+    if (f === '.github/workflows/j9.yml') continue;
+    // Selecting an isolated suite is j9.yml's alone (npm's uat:j9 / uat:j3 are local-only scripts).
+    if (f !== 'package.json') expect(code, f).not.toMatch(/--grep[= ]\\?["']?@(j9|j3|thirdparty)\b/);
+  }
+});
