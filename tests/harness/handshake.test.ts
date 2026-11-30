@@ -250,5 +250,5 @@ test('ci.yml gate-edge runs the whole suite, so it says so (BEAMTALK_UAT_COMPLET
   expect(g).toContain("BEAMTALK_UAT_COMPLETE: 'true'");
   // ...and scopes "did not run" to the projects it runs, as gate.yml does.
   expect(g).toContain('BEAMTALK_UAT_TEST_DIRS: smoke,cli,journeys');
-  expect(g).not.toMatch(/--shard|--grep(?!-invert @j9)/);
+  expect(g).not.toMatch(/--shard|--grep(?!-invert @thirdparty)/);
 });
