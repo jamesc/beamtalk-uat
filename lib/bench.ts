@@ -138,8 +138,9 @@ export interface Interleaved {
  * Run {@link WARMUP_RUNS} + {@link MEASURED_RUNS} iterations, each running the candidate
  * and (when there is one) the baseline back to back in {@link iterationOrder}. `run`
  * returns one sample in milliseconds. A candidate failure throws (the test is red); a
- * baseline failure drops the baseline for the rest of the benchmark (the ratio is a
- * diagnostic, and the previous release may simply not support the scenario).
+ * baseline failure discards the WHOLE baseline, its earlier samples included, and stops
+ * running it (the ratio needs every pair; it is a diagnostic, and the previous release may
+ * simply not support the scenario).
  */
 export async function measureInterleaved(
   run: (role: Role, iteration: number) => Promise<number>,
@@ -231,7 +232,7 @@ export function resolveMultiplier(thresholds: ThresholdsFile, runner: string, en
  * `observed` is the {@link GATE_PERCENTILE} of the measured runs ({@link gatedStatistic}).
  */
 export function evaluateGate(input: {
-  benchmark: string;
+  benchmark: Benchmark;
   target: TargetName;
   observed: number;
   thresholds: ThresholdsFile;
@@ -322,7 +323,7 @@ export function verifyRecord(
     for (const k of ['p50', 'p75', 'p95'] as const) if (again[k] !== s[k]) problems.push(`${role}: ${k} is ${s[k]}, the samples give ${again[k]}`);
     fixed[role] = again;
   }
-  let gate = evaluateGate({ benchmark: r.benchmark, target: trusted.target, observed: gatedStatistic(fixed.candidate!.samples), thresholds: trusted.thresholds, multiplier: trusted.multiplier });
+  let gate = evaluateGate({ benchmark: r.benchmark as Benchmark, target: trusted.target, observed: gatedStatistic(fixed.candidate!.samples), thresholds: trusted.thresholds, multiplier: trusted.multiplier });
   // A statistic over the wrong number of runs is not the method's: where the gate applies,
   // it cannot pass (a job that dropped its slow runs must not get a green).
   if (!counts && gate.state !== 'report-only') {
