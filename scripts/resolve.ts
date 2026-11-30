@@ -11,10 +11,18 @@
  *   PAYLOAD_JSON    toJSON(github.event.client_payload)
  *   SELECTOR        workflow_dispatch version input (default: latest)
  *   OUT_DIR         where to write assets/ + manifest.json (default: resolved)
+ *
+ * Fast set (fast-set.yml): with FAST_TARGET set, the matrix is the `@fast` tests on
+ * that one target instead of targets.toml's legs, and `toolchain_sha256` (the
+ * target archive's hash, which names the build) is output for once-per-build runs.
+ *   FAST_TARGET     linux-x86_64 | macos-arm64 | ...
+ *   FAST_OTP_ROLE   min | max
+ *   FAST_SHARDS     shard count
  */
 import { appendFileSync } from 'node:fs';
 import { githubSource } from '../lib/github.ts';
-import { NotPublishedError, SupersededError, buildMatrix, inputFromEvent, resolve } from '../lib/resolve.ts';
+import { TargetName } from '../schemas/index.ts';
+import { NotPublishedError, SupersededError, buildFastMatrix, buildMatrix, inputFromEvent, resolve, type FastSet } from '../lib/resolve.ts';
 
 function output(k: string, v: string): void {
   console.log(`${k}=${v}`);
@@ -29,10 +37,21 @@ async function main(): Promise<void> {
     payload: process.env.PAYLOAD_JSON ? JSON.parse(process.env.PAYLOAD_JSON) : undefined,
     selector: process.env.SELECTOR,
   });
+  const fast = fastSet();
   try {
     const manifest = await resolve(input, githubSource, outDir);
-    const matrix = buildMatrix(manifest);
+    const matrix = fast ? buildFastMatrix(manifest, fast) : buildMatrix(manifest);
     output('superseded', 'false');
+    if (fast) {
+      const archive = manifest.toolchains[fast.target];
+      output('toolchain_sha256', archive ? manifest.assets[archive]!.sha256 : '');
+      if (!archive) {
+        console.log(`::notice title=skipped::${manifest.tag} has no ${fast.target} toolchain archive; nothing to run`);
+        output('skipped', 'true');
+        output('matrix', JSON.stringify({ include: [] }));
+        return;
+      }
+    }
     output('skipped', 'false');
     output('channel', manifest.channel);
     output('version', manifest.version);
@@ -58,6 +77,13 @@ async function main(): Promise<void> {
     }
     throw e;
   }
+}
+
+function fastSet(): FastSet | undefined {
+  if (!process.env.FAST_TARGET) return undefined;
+  const otp = process.env.FAST_OTP_ROLE;
+  if (otp !== 'min' && otp !== 'max') throw new Error('FAST_OTP_ROLE must be min or max');
+  return { target: TargetName.parse(process.env.FAST_TARGET), otp, shards: Number(process.env.FAST_SHARDS ?? '1') };
 }
 
 main().catch((e) => {
