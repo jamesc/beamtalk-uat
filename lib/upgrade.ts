@@ -12,10 +12,14 @@
  *   that is a pre-release is not yet `latest`, so this is the release users have; the weekly
  *   run on `latest` gets the one before it.
  *
+ * Looking it up avoids the REST API (60 anonymous requests an hour per IP, and the gate legs
+ * have no token) where it can: `releases/latest` on github.com is a redirect to the newest stable
+ * tag, and that is the answer whenever it is not the candidate itself (every edge, nightly and
+ * release-candidate run). Only the weekly run on `latest` lists the releases through the API.
  * `BEAMTALK_UAT_PREVIOUS_TAG` pins it (a local run, or to reproduce a red), skipping the lookup.
  */
 import type { Channel, TargetName } from '../schemas/index.ts';
-import { RELEASES, RELEASES_API } from './install.ts';
+import { RELEASES, RELEASES_API, UNFLAGGED_INSTALLER } from './install.ts';
 
 export interface PublishedRelease {
   tag: string;
@@ -105,7 +109,33 @@ export async function listReleases(token?: string, fetchImpl: typeof fetch = fet
   return out;
 }
 
-/** The previous release's tag: `BEAMTALK_UAT_PREVIOUS_TAG`, else the API lookup. */
+/**
+ * A failure to read what GitHub published (the network, an outage, the API rate limit): not
+ * a toolchain red. J8 classes it `infra`; every other error keeps its default class.
+ */
+export class ReleaseLookupError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'ReleaseLookupError';
+  }
+}
+
+/**
+ * The newest stable release's tag, from github.com's `releases/latest` redirect (a web page,
+ * not the rate-limited REST API).
+ */
+export async function latestStableTag(fetchImpl: typeof fetch = fetch): Promise<string> {
+  const url = `${RELEASES}/latest`;
+  const res = await fetchImpl(url, { redirect: 'manual', headers: { 'user-agent': 'beamtalk-uat' } });
+  const location = res.headers.get('location') ?? '';
+  const m = /\/releases\/tag\/([^/?#]+)$/.exec(location);
+  if (res.status < 300 || res.status >= 400 || !m) {
+    throw new Error(`GET ${url}: expected a redirect to /releases/tag/<tag>, got ${res.status} ${location}`.trim());
+  }
+  return decodeURIComponent(m[1]!);
+}
+
+/** The previous release's tag: `BEAMTALK_UAT_PREVIOUS_TAG`, else the lookup in the module comment. */
 export async function findPreviousRelease(
   cand: UpgradeCandidate,
   env: NodeJS.ProcessEnv = process.env,
@@ -116,7 +146,19 @@ export async function findPreviousRelease(
     if (!/^v\d+\.\d+\.\d+$/.test(pinned)) throw new Error(`BEAMTALK_UAT_PREVIOUS_TAG must be vX.Y.Z, got ${JSON.stringify(pinned)}`);
     return pinned;
   }
-  return previousRelease(cand, await listReleases(env.GH_TOKEN || env.GITHUB_TOKEN || undefined, fetchImpl));
+  const lookup = async <T>(what: () => Promise<T>): Promise<T> => {
+    try {
+      return await what();
+    } catch (e) {
+      throw new ReleaseLookupError(`looking up the previous release of ${cand.tag}: ${(e as Error).message}`, { cause: e });
+    }
+  };
+  const latest = await lookup(() => latestStableTag(fetchImpl));
+  // `latest` is the answer when it is a stable vX.Y.Z other than the candidate, and (for a
+  // tagged candidate) older than it. Otherwise list them all (the weekly run on `latest`).
+  if (previousRelease(cand, [{ tag: latest, draft: false, prerelease: false }]) === latest) return latest;
+  const all = await lookup(() => listReleases(env.GH_TOKEN || env.GITHUB_TOKEN || undefined, fetchImpl));
+  return previousRelease(cand, all);
 }
 
 /** The toolchain archive a tagged release publishes for `target`: `beamtalk-<ver>-<platform>.<ext>`. */
@@ -137,7 +179,7 @@ export function assetUrl(tag: string, name: string): string {
  * J8 uses it for both installs because it is how a user pins a version and upgrades; the
  * installer attached to the candidate is J1's (and v0.6.0 attaches none, BT-5375).
  */
-export const DOCUMENTED_INSTALLER = 'https://beamtalk.dev/install.sh';
+export const DOCUMENTED_INSTALLER = UNFLAGGED_INSTALLER;
 
 /** The `+<sha>` build suffix of a version string (`0.6.0-edge+4ca00b3` -> `4ca00b3`). */
 export const buildSha = (v: string): string | undefined => /\+([0-9a-f]{7,40})\b/.exec(v)?.[1];

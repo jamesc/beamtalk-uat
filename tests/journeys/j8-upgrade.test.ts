@@ -14,43 +14,64 @@
 //   6. the previous release's ~/.beamtalk state (a stopped workspace of the same project) and
 //      its caches are harmless: the candidate lists it, runs the project and answers.
 //
-// Which installer: both installs use the DOCUMENTED installer, https://beamtalk.dev/install.sh
-// (the Pages copy), with `--version <previous>` and then the candidate's channel flag. That is
-// the route docs/installation gives a user to pin a version and to move to another; it is also
-// the only one that works for v0.6.0, which attaches no install.sh (BT-5375). The installer
-// attached to the candidate is J1's subject. The installer itself verifies each archive's
-// .sha256 ("Checksum verified"), and this test checks the installed bytes independently.
+// How it installs: the documented way for the platform (docs/installation).
+// - Linux and macOS: the documented installer, https://beamtalk.dev/install.sh (the Pages copy),
+//   with `--version <previous>` and then the candidate's channel flag, into the default prefix
+//   ~/.beamtalk. That is how a user pins a version and moves to another; it is also the only
+//   route for v0.6.0, which attaches no install.sh (BT-5375). The installer attached to the
+//   candidate is J1's subject. install.sh verifies each archive's .sha256 ("Checksum verified").
+// - Windows (no install.sh route): the release's zip, extracted, with bin\ on PATH; the
+//   upgrade extracts the candidate's zip over the same directory, as a user does.
+// Either way, this test checks the installed bytes against the verified archives itself.
 //
 // "The previous release" is lib/upgrade.ts's: the newest stable release (for edge or
 // nightly), or the newest one older than a tagged candidate. BEAMTALK_UAT_PREVIOUS_TAG pins it.
 //
-// Needs published releases (install.sh downloads them): tagged @install, like J1, so
-// `just uat-local` leaves it out.
+// Needs published releases: tagged @install, like J1, so `just uat-local` leaves it out. Not
+// @max-otp: linux's max-major leg runs contracts, J1 to J4 and J6 (targets.toml), and J8 is long.
 
 import { existsSync } from 'node:fs';
-import { cp, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { copyFile, cp, mkdir, readFile } from 'node:fs/promises';
+import { delimiter, dirname, join } from 'node:path';
 import { annotateFailureClass, expect, listFiles, plain, remainingWorkspaceProcs, runInPty, test, type RunResult, type Uat } from '../../lib/index.ts';
 import { sha256File } from '../../lib/hash.ts';
-import { bashExe, bashPath, exe, fetchAsset, installerFlags, loadCandidate, pathWith, verifiedArchive } from '../../lib/install.ts';
+import { IS_WIN, bashExe, bashPath, exe, fetchAsset, installerFlags, loadCandidate, verifiedArchive } from '../../lib/install.ts';
 import { FIXTURES } from '../../lib/release.ts';
 import { hostTarget } from '../../lib/targets.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
-import { DOCUMENTED_INSTALLER, archiveName, assetUrl, buildSha, findPreviousRelease } from '../../lib/upgrade.ts';
+import { DOCUMENTED_INSTALLER, ReleaseLookupError, archiveName, assetUrl, buildSha, findPreviousRelease } from '../../lib/upgrade.ts';
 import { IDENT, fileUrl, git } from '../cli/git-support.ts';
 
 const SLOW = { timeoutMs: 240_000 };
 const INSTALL = { timeoutMs: 320_000 };
 const BINARIES = ['beamtalk', 'beamtalk-lsp', 'beamtalk-mcp'];
 
-/** The toolchain installed in the default prefix (~/.beamtalk), run the way a user runs it: by name from PATH. */
-function installed(uat: Uat) {
-  const prefix = join(uat.env.home, '.beamtalk');
+interface Installed {
+  prefix: string;
+  bin: string;
+  /** The child environment: the installed bin dir first on PATH, and the harness's own toolchain off it. */
+  env: Record<string, string>;
+  bt: (args: string[], cwd: string, timeoutMs?: number) => Promise<RunResult>;
+}
+
+/**
+ * The toolchain the user installed: ~/.beamtalk (install.sh's default prefix), or ~/beamtalk
+ * for the Windows zip. Its PATH has only what a user has: the harness's extracted candidate
+ * (uat.toolchain.bin) is taken off, so the previous release cannot reach the candidate's
+ * binaries by name (CLAUDE.md rule 5).
+ */
+function installed(uat: Uat): Installed {
+  const prefix = join(uat.env.home, IS_WIN ? 'beamtalk' : '.beamtalk');
   const binDir = join(prefix, 'bin');
   const bin = join(binDir, exe('beamtalk'));
-  const env = { ...pathWith(uat, binDir), ...IDENT };
-  const bt = (args: string[], cwd: string, timeoutMs = 180_000): Promise<RunResult> => uat.run(bin, args, { cwd, env, timeoutMs });
-  return { prefix, binDir, bin, env, bt };
+  const base = uat.env.childEnv();
+  const key = Object.keys(base).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  const harness = dirname(uat.toolchain.bin);
+  const same = (a: string, b: string) => (IS_WIN ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const rest = (base[key] ?? '').split(delimiter).filter((d) => d && !same(d, harness));
+  const env: Record<string, string> = { [key]: [binDir, ...rest].join(delimiter), ...IDENT };
+  const bt = (args: string[], cwd: string, timeoutMs = 180_000) => uat.run(bin, args, { cwd, env, timeoutMs });
+  return { prefix, bin, env, bt };
 }
 
 /** `install.sh <flags>` with no --prefix: the default, ~/.beamtalk under the sandbox HOME. */
@@ -58,6 +79,28 @@ async function runInstaller(uat: Uat, installer: string, flags: string[]): Promi
   const r = await uat.run(bashExe(), [bashPath(installer), ...flags], { timeoutMs: 300_000 });
   expect(r.code, `install.sh ${flags.join(' ')}\n${r.stdout}${r.stderr}`).toBe(0);
   expect(plain(r.stdout + r.stderr), 'install.sh verifies the archive against its .sha256').toContain('Checksum verified');
+}
+
+/** Windows: extract a verified zip and copy its tree over `prefix` (files it does not ship stay, as for a user). */
+async function extractOver(uat: Uat, archive: string, prefix: string, label: string): Promise<void> {
+  const staging = join(uat.env.tmp, `${label}-zip`);
+  await extractArchive(archive, staging);
+  const top = (await listFiles(staging)).map((f) => f.split('/')[0]!).find(Boolean)!;
+  for (const f of await listFiles(join(staging, top))) {
+    await mkdir(dirname(join(prefix, f)), { recursive: true });
+    await copyFile(join(staging, top, f), join(prefix, f));
+  }
+}
+
+/** A tagged release's archive for this host, downloaded and checked against its published .sha256. */
+async function publishedArchive(uat: Uat, tag: string): Promise<string> {
+  const name = archiveName(tag, hostTarget());
+  const archive = join(uat.env.tmp, name);
+  await fetchAsset(assetUrl(tag, name), archive);
+  await fetchAsset(assetUrl(tag, `${name}.sha256`), `${archive}.sha256`);
+  const want = (await readFile(`${archive}.sha256`, 'utf8')).trim().split(/\s+/)[0];
+  expect((await sha256File(archive)).sha256, `${name} must match its published .sha256`).toBe(want);
+  return archive;
 }
 
 /** The installed binaries are byte for byte those of `archive` (extracted into a fresh dir). */
@@ -73,31 +116,52 @@ async function expectInstalledFrom(uat: Uat, archive: string, prefix: string, la
   }
 }
 
-const ok = (r: RunResult, what: string) => expect(r.code, `${what}\n${r.stdout}${r.stderr}`).toBe(0);
+const ok = (r: RunResult | undefined, what: string) => expect(r?.code, `${what}\n${r?.stdout ?? '(did not run)'}${r?.stderr ?? ''}`).toBe(0);
 
-/** `version` is the candidate's: the same build sha when it has one, else the same version. */
+/** `text` names the candidate: the same build sha when it has one, else the same version. */
 function expectCandidateVersion(text: string, candidate: string, what: string): void {
   const sha = buildSha(candidate);
   if (sha) expect(buildSha(text), `${what}: ${text.trim()} vs ${candidate}`).toBe(sha);
   else expect(text, what).toContain(candidate.replace(/^beamtalk\s+/, '').split(/\s/)[0]!);
 }
 
-test('J8: upgrade from the previous release: same project builds, tests and releases; --upgrade-from is clean; old state is harmless', { tag: ['@install', '@max-otp'] }, async ({ uat }) => {
+/** What a REPL printed in reply to `input`: after its echo (or the first prompt), up to the next prompt. */
+function replyTo(output: string, input: string): string {
+  const out = plain(output).replace(/\r/g, '');
+  const at = out.lastIndexOf(input);
+  const from = at >= 0 ? at + input.length : out.indexOf('> ') + 2;
+  const rest = out.slice(from);
+  const end = rest.search(/(^|\n)> /);
+  return (end >= 0 ? rest.slice(0, end) : rest).trim();
+}
+
+/** The project's workspace ids, as `workspace list` gives them; undefined when it cannot say. */
+async function workspaceIds(tool: Installed, project: string): Promise<string[] | undefined> {
+  const r = await tool.bt(['workspace', 'list', '--format', 'json', '--project', project], project).catch(() => undefined);
+  if (r?.code !== 0) return undefined;
+  try {
+    return (JSON.parse(r.stdout) as Array<{ workspace_id: string }>).map((w) => w.workspace_id);
+  } catch {
+    return undefined;
+  }
+}
+
+test('J8: upgrade from the previous release: same project builds, tests and releases; --upgrade-from is clean; old state is harmless', { tag: ['@install'] }, async ({ uat }) => {
   test.setTimeout(15 * 60_000); // two installs, two of build+test+release, two workspaces: far over the 5-minute default
-  const target = hostTarget();
-  const cand = await loadCandidate(target);
+  const cand = await loadCandidate(hostTarget());
   const tool = installed(uat);
   const project = join(uat.env.work, 'orchard');
   const prevRelease = join(uat.env.work, 'previous-release');
   let previous = '';
-  let ownIds: string[] = [];
+  let oldIds: string[] = [];
 
   await uat.step('find the previous release', async () => {
     let tag: string | undefined;
     try {
       tag = await findPreviousRelease({ channel: cand.manifest.channel, tag: cand.tag, version: cand.manifest.version });
     } catch (e) {
-      annotateFailureClass(test.info(), 'infra'); // the GitHub API (rate limit, outage), not the toolchain
+      // Only a failure to read GitHub is infra; anything else keeps its default class.
+      if (e instanceof ReleaseLookupError) annotateFailureClass(test.info(), 'infra');
       throw e;
     }
     expect(tag, `no stable release older than ${cand.tag} to upgrade from`).toBeTruthy();
@@ -106,24 +170,19 @@ test('J8: upgrade from the previous release: same project builds, tests and rele
   });
   const prevVersion = previous.slice(1);
 
+  // ── 1. the previous release, installed and verified ──────────────────────────
   const installer = join(uat.env.tmp, 'install.sh');
-  await uat.step(`fetch the documented installer (${DOCUMENTED_INSTALLER})`, async () => {
+  const prevArchive = await uat.step(`1. ${previous}'s archive matches its published .sha256`, () => publishedArchive(uat, previous), SLOW);
+
+  await uat.step(IS_WIN ? `1. install ${previous}: extract its zip, bin\\ on PATH` : `1. install.sh --version ${previous} (${DOCUMENTED_INSTALLER}, default prefix)`, async () => {
+    if (IS_WIN) return extractOver(uat, prevArchive, tool.prefix, previous);
     await fetchAsset(DOCUMENTED_INSTALLER, installer);
     await uat.transcript.write(`install.sh sha256 ${(await sha256File(installer)).sha256}\n`);
-  });
+    await runInstaller(uat, installer, ['--version', previous]);
+  }, INSTALL);
 
-  // ── 1. the previous release, installed and verified ──────────────────────────
-  await uat.step(`1. install.sh --version ${previous} (default prefix ~/.beamtalk)`, () => runInstaller(uat, installer, ['--version', previous]), INSTALL);
-
-  await uat.step(`1. the installed toolchain is ${previous}'s published archive, as its .sha256 says`, async () => {
-    const name = archiveName(previous, target);
-    const archive = join(uat.env.tmp, name);
-    const sums = `${archive}.sha256`;
-    await fetchAsset(assetUrl(previous, name), archive);
-    await fetchAsset(assetUrl(previous, `${name}.sha256`), sums);
-    const want = (await readFile(sums, 'utf8')).trim().split(/\s+/)[0];
-    expect((await sha256File(archive)).sha256, `${name} must match its published .sha256`).toBe(want);
-    await expectInstalledFrom(uat, archive, tool.prefix, previous);
+  await uat.step(`1. the installed toolchain is ${previous}'s archive, byte for byte, and says so`, async () => {
+    await expectInstalledFrom(uat, prevArchive, tool.prefix, previous);
     const v = await tool.bt(['--version'], uat.env.work);
     ok(v, 'beamtalk --version');
     expect(v.stdout.trim(), 'the previous release reports its own version').toMatch(new RegExp(`^beamtalk ${prevVersion.replace(/\./g, '\\.')}\\b`));
@@ -152,34 +211,39 @@ test('J8: upgrade from the previous release: same project builds, tests and rele
     const t = await tool.bt(['test'], project);
     ok(t, 'test (previous)');
     expect(t.stdout + t.stderr).toMatch(/\b1 passed, 0 failed\b/);
-    const r = await tool.bt(['release'], project);
-    ok(r, 'release (previous)');
+    ok(await tool.bt(['release'], project), 'release (previous)');
     // Keep the previous release where an operator keeps it: outside the build tree.
     await cp(join(project, '_build', 'release', 'orchard-1.0.0'), prevRelease, { recursive: true });
   }, SLOW);
 
-  await uat.step('2. with the previous release: run . starts the workspace, workspace stop stops it', async () => {
-    try {
-      ok(await tool.bt(['run', '.'], project), 'run . (previous)');
-    } finally {
-      const l = await tool.bt(['workspace', 'list', '--format', 'json', '--project', project], project);
-      ownIds = l.code === 0 ? (JSON.parse(l.stdout) as Array<{ workspace_id: string }>).map((w) => w.workspace_id) : [];
-      ok(await tool.bt(['workspace', 'stop'], project), 'workspace stop (previous)');
-    }
-    expect(ownIds, 'the workspace the previous release started').toHaveLength(1);
-  }, SLOW);
+  let prevRun: RunResult | undefined;
+  let prevStop: RunResult | undefined;
+  try {
+    prevRun = await uat.step('2. with the previous release: run . starts the workspace', () => tool.bt(['run', '.'], project), SLOW);
+  } finally {
+    // Best effort, asserted in the next step: a failed `run .` must stay the reported failure.
+    oldIds = (await workspaceIds(tool, project)) ?? [];
+    prevStop = await uat.step('2. with the previous release: workspace stop', () => tool.bt(['workspace', 'stop'], project), SLOW);
+  }
 
-  await uat.step('2. the previous release left state under ~/.beamtalk: the stopped workspace', async () => {
-    const left = await listFiles(join(tool.prefix, 'workspaces'));
+  await uat.step('2. run . and workspace stop exited 0, and the stopped workspace is on disk under ~/.beamtalk', async () => {
+    ok(prevRun, 'run . (previous)');
+    ok(prevStop, 'workspace stop (previous)');
+    expect(oldIds, 'the workspace the previous release started').toHaveLength(1);
+    const left = await listFiles(join(uat.env.home, '.beamtalk', 'workspaces'));
     await uat.transcript.write(`~/.beamtalk/workspaces after the previous release:\n${left.join('\n')}\n`);
-    expect(left, 'the stopped workspace is on disk, so the next steps meet it').toContain(`${ownIds[0]}/metadata.json`);
+    expect(left, 'the stopped workspace is on disk, so the next steps meet it').toContain(`${oldIds[0]}/metadata.json`);
   });
 
   // ── 3. the candidate, installed over it ──────────────────────────────────────
-  await uat.step(`3. install.sh ${installerFlags(cand.tag).join(' ')} over it (the same default prefix)`, () => runInstaller(uat, installer, installerFlags(cand.tag)), INSTALL);
+  const candArchive = await verifiedArchive(cand);
+  await uat.step(IS_WIN ? '3. extract the candidate\'s zip over it' : `3. install.sh ${installerFlags(cand.tag).join(' ')} over it (the same default prefix)`, async () => {
+    if (IS_WIN) return extractOver(uat, candArchive, tool.prefix, 'candidate');
+    await runInstaller(uat, installer, installerFlags(cand.tag));
+  }, INSTALL);
 
   await uat.step('3. the installed toolchain is now the candidate, byte for byte', async () => {
-    await expectInstalledFrom(uat, await verifiedArchive(cand), tool.prefix, 'candidate');
+    await expectInstalledFrom(uat, candArchive, tool.prefix, 'candidate');
     const v = await tool.bt(['--version'], uat.env.work);
     ok(v, 'beamtalk --version');
     expect(v.stdout.trim()).toBe(uat.toolchain.version);
@@ -201,10 +265,11 @@ test('J8: upgrade from the previous release: same project builds, tests and rele
     expect(await readFile(join(project, 'beamtalk.lock'), 'utf8')).toContain(`sha = "${pinned}"`);
   }, SLOW);
 
-  const candRelease = join(project, '_build', 'release', 'orchard-1.0.0');
   await uat.step('4. the candidate releases it, and the release carries the candidate runtime', async () => {
     ok(await tool.bt(['release'], project), 'release (candidate)');
-    const provenance = JSON.parse(await readFile(join(candRelease, 'releases', '1.0.0', 'beamtalk-provenance.json'), 'utf8')) as { beamtalk_version?: string };
+    const provenance = JSON.parse(
+      await readFile(join(project, '_build', 'release', 'orchard-1.0.0', 'releases', '1.0.0', 'beamtalk-provenance.json'), 'utf8'),
+    ) as { beamtalk_version?: string };
     expectCandidateVersion(provenance.beamtalk_version ?? '', uat.toolchain.version, 'the release\'s beamtalk_version');
   }, SLOW);
 
@@ -223,28 +288,43 @@ test('J8: upgrade from the previous release: same project builds, tests and rele
     const r = await tool.bt(['workspace', 'list', '--format', 'json', '--project', project], project);
     ok(r, 'workspace list (candidate)');
     const rows = JSON.parse(r.stdout) as Array<{ workspace_id: string; status: string }>;
-    expect(rows).toContainEqual(expect.objectContaining({ workspace_id: ownIds[0], status: 'stopped' }));
+    expect(rows).toEqual([expect.objectContaining({ workspace_id: oldIds[0], status: 'stopped' })]);
   });
 
-  await uat.step('6. the candidate runs the project in it, and the workspace runs the candidate', async () => {
-    try {
-      ok(await tool.bt(['run', '.'], project), 'run . (candidate)');
-      const r = await runInPty(uat.env.tmp, tool.bin, ['repl'], [
+  let run: RunResult | undefined;
+  let repl: Awaited<ReturnType<typeof runInPty>> | undefined;
+  let stop: RunResult | undefined;
+  let ids: string[] | undefined;
+  try {
+    run = await uat.step('6. the candidate: run . on the old workspace state', () => tool.bt(['run', '.'], project), SLOW);
+    ids = await workspaceIds(tool, project);
+    repl = await uat.step('6. the candidate: a REPL in the workspace evaluates Beamtalk version', () =>
+      runInPty(uat.env.tmp, tool.bin, ['repl'], [
         { waitFor: '> ', send: 'Beamtalk version\r', timeoutSeconds: 90 },
         { waitFor: '> ', timeoutSeconds: 30 },
         { send: '\x04', timeoutSeconds: 5 },
-      ], { cwd: project, env: uat.env.childEnv(tool.env), transcript: uat.transcript, exitTimeoutSeconds: 30 });
-      expect(r.allWaitsMet, r.output).toBe(true);
-      expectCandidateVersion(plain(r.output), uat.toolchain.version, 'Beamtalk version in the workspace');
-    } finally {
-      ok(await tool.bt(['workspace', 'stop'], project), 'workspace stop (candidate)');
-    }
-  }, SLOW);
+      ], { cwd: project, env: uat.env.childEnv(tool.env), transcript: uat.transcript, exitTimeoutSeconds: 30 }), SLOW);
+  } finally {
+    // Best effort, asserted below: a failed `run .` or REPL must stay the reported failure.
+    ids ??= await workspaceIds(tool, project);
+    stop = await uat.step('6. the candidate: workspace stop', () => tool.bt(['workspace', 'stop'], project), SLOW);
+  }
+
+  await uat.step('6. run . reused the one workspace of the project, and it runs the candidate', async () => {
+    ok(run, 'run . (candidate)');
+    expect(ids, 'the project still has exactly its one workspace, the previous release\'s').toEqual(oldIds);
+    expect(repl?.allWaitsMet, repl?.output).toBe(true);
+    expect(repl?.code, repl?.output).toBe(0);
+    const reply = replyTo(repl!.output, 'Beamtalk version');
+    await uat.transcript.write(`Beamtalk version answered: ${reply}\n`);
+    expectCandidateVersion(reply, uat.toolchain.version, 'Beamtalk version, evaluated in the workspace');
+    ok(stop, 'workspace stop (candidate)');
+  });
 
   await uat.step('6. nothing is left running: no workspace process and no epmd registration', async () => {
-    const { procs, names } = await remainingWorkspaceProcs(uat, 15, ownIds);
+    const own = [...new Set([...oldIds, ...(ids ?? [])])];
+    const { procs, names } = await remainingWorkspaceProcs(uat, 15, own);
     expect(procs, 'processes still running').toEqual([]);
     expect(names, 'epmd registrations still present').toEqual([]);
   });
-
 });

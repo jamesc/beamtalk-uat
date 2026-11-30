@@ -706,7 +706,9 @@ otp = ["min", "max"]
 # The previous release installed with the documented installer, a project (with a git
 # dependency in beamtalk.lock) built, tested, released and run; the candidate installed over
 # it; the same project builds, tests, releases; --upgrade-from is clean; the old ~/.beamtalk
-# workspace state is harmless. Needs published releases (@install).
+# workspace state is harmless. Needs published releases (@install). Windows upgrades by
+# extracting the zip over the previous one (its documented route). Not tagged @max-otp, so
+# linux's max-major leg (grep @max-otp: contracts, J1 to J4, J6) does not run it.
 [[test]]
 id = "journeys/j8-upgrade.test.ts::J8: upgrade from the previous release: same project builds, tests and releases; --upgrade-from is clean; old state is harmless"
 status = "incubating"

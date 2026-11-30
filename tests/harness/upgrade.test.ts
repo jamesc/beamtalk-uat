@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // lib/upgrade.ts (BT-5324, J8): which published release is the previous release of a
-// candidate, read from the releases listing; the pinning override; and the archive names a
-// tagged release publishes. Hermetic: the listing is a fake fetch.
+// candidate (from the releases/latest redirect, or the releases listing for the weekly run);
+// the pinning override; which failures are infra; and the archive names a tagged release
+// publishes. Hermetic: GitHub is a fake fetch.
 
 import { expect, test } from '@playwright/test';
 import {
@@ -11,9 +12,11 @@ import {
   buildSha,
   compareSemver,
   findPreviousRelease,
+  latestStableTag,
   listReleases,
   parseSemver,
   previousRelease,
+  ReleaseLookupError,
   type PublishedRelease,
 } from '../../lib/upgrade.ts';
 
@@ -57,16 +60,25 @@ test('a tagged candidate without a semver version is an error, not a guess', () 
   expect(() => previousRelease({ channel: 'release', tag: 'latest', version: 'latest' }, LISTING)).toThrow(/no semver version/);
 });
 
-/** A fake GitHub releases API: `pages` in order, recording the URLs and auth it was asked with. */
-function fakeApi(pages: unknown[][], status = 200) {
+/**
+ * A fake GitHub: `releases/latest` redirects to `/releases/tag/<latest>` (or answers
+ * `latestStatus`), and the REST listing serves `pages` in order (or answers `status`). It
+ * records the URLs and auth it was asked with.
+ */
+function fakeApi(pages: unknown[][], status = 200, latest = 'v0.6.0', latestStatus = 302) {
   const calls: Array<{ url: string; auth?: string }> = [];
   const impl = (async (url: string | URL | Request, init?: RequestInit) => {
     const h = (init?.headers ?? {}) as Record<string, string>;
     calls.push({ url: String(url), auth: h.authorization });
+    if (String(url).endsWith('/releases/latest')) {
+      const headers = latestStatus === 302 ? { location: `https://github.com/jamesc/beamtalk/releases/tag/${latest}` } : undefined;
+      return new Response(null, { status: latestStatus, headers });
+    }
     const page = Number(new URL(String(url)).searchParams.get('page'));
     return new Response(JSON.stringify(pages[page - 1] ?? []), { status });
   }) as typeof fetch;
-  return { impl, calls };
+  const apiCalls = () => calls.filter((c) => c.url.startsWith('https://api.github.com/'));
+  return { impl, calls, apiCalls };
 }
 
 test('listReleases pages through the listing and sends the token when it has one', async () => {
@@ -84,14 +96,47 @@ test('listReleases fails loudly on an API error (e.g. the anonymous rate limit)'
   await expect(listReleases(undefined, fakeApi([[]], 403).impl)).rejects.toThrow(/: 403/);
 });
 
-test('findPreviousRelease: BEAMTALK_UAT_PREVIOUS_TAG pins it without a lookup; otherwise it asks the API', async () => {
-  const { impl, calls } = fakeApi([[{ tag_name: 'v0.6.0', draft: false, prerelease: false }]]);
+test('latestStableTag reads the releases/latest redirect, and fails clearly without one', async () => {
+  expect(await latestStableTag(fakeApi([], 200, 'v0.6.0').impl)).toBe('v0.6.0');
+  await expect(latestStableTag(fakeApi([], 200, 'v0.6.0', 200).impl)).rejects.toThrow(/expected a redirect/);
+});
+
+test('findPreviousRelease: BEAMTALK_UAT_PREVIOUS_TAG pins it without a lookup', async () => {
+  const { impl, calls } = fakeApi([]);
   const cand = { channel: 'edge' as const, tag: 'edge', version: '0.6.0-edge' };
   expect(await findPreviousRelease(cand, { BEAMTALK_UAT_PREVIOUS_TAG: 'v0.5.0' }, impl)).toBe('v0.5.0');
   expect(calls).toEqual([]);
   await expect(findPreviousRelease(cand, { BEAMTALK_UAT_PREVIOUS_TAG: 'latest' }, impl)).rejects.toThrow(/vX\.Y\.Z/);
-  expect(await findPreviousRelease(cand, { GH_TOKEN: 'abc' }, impl)).toBe('v0.6.0');
-  expect(calls[0]!.auth).toBe('Bearer abc');
+});
+
+test('findPreviousRelease: edge, nightly and a release candidate take releases/latest, with no REST API call', async () => {
+  for (const cand of [
+    { channel: 'edge' as const, tag: 'edge', version: '0.6.0-edge+623b395' },
+    { channel: 'nightly' as const, tag: 'nightly', version: '0.6.0-dev' },
+    { channel: 'release' as const, tag: 'v0.7.0', version: '0.7.0' },
+  ]) {
+    const api = fakeApi([[]], 403); // the API would fail: it must not be asked
+    expect(await findPreviousRelease(cand, {}, api.impl)).toBe('v0.6.0');
+    expect(api.apiCalls()).toEqual([]);
+  }
+});
+
+test('findPreviousRelease: the weekly run on latest lists the releases (with the token) for the one before', async () => {
+  const api = fakeApi([LISTING.map((r) => ({ tag_name: r.tag, draft: r.draft, prerelease: r.prerelease }))]);
+  expect(await findPreviousRelease({ channel: 'release', tag: 'v0.6.0', version: '0.6.0' }, { GH_TOKEN: 'abc' }, api.impl)).toBe('v0.5.0');
+  expect(api.apiCalls()).toHaveLength(1);
+  expect(api.apiCalls()[0]!.auth).toBe('Bearer abc');
+});
+
+test('findPreviousRelease: a GitHub failure is a ReleaseLookupError (infra); a bad candidate version is not', async () => {
+  const noRedirect = fakeApi([], 200, 'v0.6.0', 503);
+  await expect(findPreviousRelease({ channel: 'edge', tag: 'edge', version: '0.6.0-edge' }, {}, noRedirect.impl)).rejects.toBeInstanceOf(ReleaseLookupError);
+  const rateLimited = fakeApi([[]], 403, 'v0.6.0');
+  await expect(findPreviousRelease({ channel: 'release', tag: 'v0.6.0', version: '0.6.0' }, {}, rateLimited.impl)).rejects.toBeInstanceOf(ReleaseLookupError);
+  const bad = await findPreviousRelease({ channel: 'release', tag: 'rc-latest', version: 'beamtalk-0.6.0' }, {}, fakeApi([[]]).impl).catch((e: unknown) => e);
+  expect(bad).toBeInstanceOf(Error);
+  expect((bad as Error).message).toMatch(/no semver version/);
+  expect(bad, 'a malformed candidate version is the toolchain\'s, not infra').not.toBeInstanceOf(ReleaseLookupError);
 });
 
 test('archive names follow beamtalk-<ver>-<platform>.<ext>', () => {
