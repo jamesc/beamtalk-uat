@@ -32,7 +32,7 @@ test('--help needs no project and leaves the directory untouched', { tag: ['@max
 });
 
 test('every covered command answers --help with its usage on stdout', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
-  for (const c of ['new', 'fmt', 'fmt-check', 'lint', 'type-coverage', 'build', 'test', 'run', 'doctor']) {
+  for (const c of COMMANDS) {
     await uat.step(`beamtalk ${c} --help`, async () => {
       const r = await uat.bt([c, '--help']);
       expect(r.code, r.stderr).toBe(0);

@@ -72,7 +72,5 @@ test('fmt accepts the global -v flag', { tag: ['@max-otp', '@fast'] }, async ({ 
     const r = await uat.bt(['fmt', '-v'], { cwd: dir });
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout, 'fmt prints nothing on stdout, with or without -v').toBe('');
-
-
   });
 });

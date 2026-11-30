@@ -127,7 +127,6 @@ jobs:
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     env:
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
-      BEAMTALK_UAT_TEST_DIRS: smoke,cli,journeys
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
       BEAMTALK_UAT_LEG: ${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
       # What scripts/governance/gate-result.ts needs to look up the leg in targets.toml.
