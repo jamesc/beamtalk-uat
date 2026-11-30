@@ -67,6 +67,13 @@ const TargetsFile = z.object({
 });
 export type TargetsFile = z.infer<typeof TargetsFile>;
 
+/**
+ * The Playwright projects whose tests are gated by targets.toml (everything but
+ * `harness`). gate.yml, the fast-set workflow and `npm run uat` run exactly these;
+ * the harness self-tests check that they agree.
+ */
+export const GATED_PROJECTS = ['smoke', 'journeys'] as const;
+
 export const TARGETS_TOML = fileURLToPath(new URL('../targets.toml', import.meta.url));
 
 export function parseTargets(text: string): TargetsFile {

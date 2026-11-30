@@ -352,6 +352,20 @@ export async function epmdStop(name: string, env: NodeJS.ProcessEnv): Promise<vo
   await execP('epmd', ['-stop', name], { env, timeout: 10_000 }).catch(() => {});
 }
 
+/** Kill the epmd that `env` points at (its `ERL_EPMD_PORT`). Ignores an epmd that isn't running. */
+export async function epmdKill(env: NodeJS.ProcessEnv): Promise<void> {
+  await execP('epmd', ['-kill'], { env, timeout: 10_000 }).catch(() => {});
+}
+
+/** The epmd operations the teardown sweep uses; injectable so the harness can test the sweep. */
+export interface EpmdClient {
+  names(env: NodeJS.ProcessEnv): Promise<{ names: string[]; raw: string }>;
+  stop(name: string, env: NodeJS.ProcessEnv): Promise<void>;
+  kill(env: NodeJS.ProcessEnv): Promise<void>;
+}
+
+export const realEpmd: EpmdClient = { names: epmdNames, stop: epmdStop, kill: epmdKill };
+
 /** Reject with "step <label> exceeded <s>s" if `fn` doesn't settle in time. */
 export async function withHangGuard<T>(label: string, ms: number, fn: () => Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;

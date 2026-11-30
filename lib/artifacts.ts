@@ -13,7 +13,7 @@ import { epmdNames, renderProcessTree, run, type Transcript } from './proc.ts';
 export interface BundleInput {
   /** Directory to write the bundle into. */
   dir: string;
-  env: { root: string; home: string; work: string; id: string; childEnv(): NodeJS.ProcessEnv };
+  env: { root: string; home: string; work: string; id: string; childEnv(extra?: Record<string, string | undefined>): NodeJS.ProcessEnv };
   transcript: Transcript;
   toolchain: ToolchainInfo;
   /** Pids of processes the test started (their trees go in process-tree.txt). */
@@ -22,6 +22,8 @@ export interface BundleInput {
   repro: string;
   /** Test title, for the header. */
   title: string;
+  /** Private epmd ports the test used (`uat.privateEpmd()`); each gets its own `epmd -names`. */
+  epmdPorts?: number[];
 }
 
 const MAX_FILE = 5 * 1024 * 1024;
@@ -120,6 +122,9 @@ export async function buildFailureBundle(b: BundleInput): Promise<string[]> {
 
   const childEnv = b.env.childEnv();
   await safe('epmd-names.txt', async () => (await epmdNames(childEnv)).raw);
+  for (const port of b.epmdPorts ?? []) {
+    await safe(`epmd-names-port-${port}.txt`, async () => (await epmdNames(b.env.childEnv({ ERL_EPMD_PORT: String(port) }))).raw);
+  }
   await safe('process-tree.txt', async () => renderProcessTree(b.pids));
   for (const [name, args] of [
     ['beamtalk-version.txt', ['--version']],

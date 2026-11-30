@@ -1,0 +1,41 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# edge-fast (ADR 0154 § 10, BT-5311): on every edge publish, the fast set
+# (contracts + J1 + J2 + J4: the `@fast` tests) on linux-x86_64 at the OTP window's
+# min-major, on 2 shards. A newer edge supersedes the run in flight: it is cancelled.
+#
+# Fires on the same `beamtalk-artifact` dispatch as gate.yml; only the edge channel
+# runs here (nightly and release get the full gate). workflow_dispatch runs it
+# against the current edge by selector.
+
+name: Edge fast
+
+run-name: ${{ format('Edge fast · {0}', github.event.client_payload.version || 'edge (manual)') }}
+
+on:
+  repository_dispatch:
+    types: [beamtalk-artifact]
+  workflow_dispatch:
+
+# One group per channel: an edge run cancels the older edge run only. Non-edge
+# dispatches land in their own group and do nothing (the job below is skipped).
+concurrency:
+  group: edge-fast-${{ github.event.client_payload.channel || 'edge' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fast:
+    if: github.event_name == 'workflow_dispatch' || github.event.client_payload.channel == 'edge'
+    permissions:
+      contents: read
+      actions: write # cancel a superseded run
+    uses: ./.github/workflows/fast-set.yml
+    with:
+      target: linux-x86_64
+      otp_role: min
+      shards: 2
+      selector: ${{ github.event_name == 'workflow_dispatch' && 'edge' || '' }}

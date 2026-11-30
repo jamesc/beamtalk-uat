@@ -18,9 +18,9 @@ import { UatEnv } from './env.ts';
 import {
   Proc,
   Transcript,
-  epmdNames,
-  epmdStop,
   findProcessesMentioning,
+  realEpmd,
+  type EpmdClient,
   isAlive,
   killTree,
   run,
@@ -38,11 +38,26 @@ export const DEFAULT_STEP_TIMEOUT_MS = 60_000;
 
 export class Uat {
   readonly procs: Proc[] = [];
+  /** Private epmd ports handed out by {@link privateEpmd}; teardown checks and kills each. */
+  readonly epmdPorts: number[] = [];
   constructor(
     readonly env: UatEnv,
     readonly toolchain: ToolchainInfo,
     readonly transcript: Transcript,
+    readonly epmd: EpmdClient = realEpmd,
   ) {}
+
+  /**
+   * A private epmd port for this test (see `lib/node.ts`): pass `{ ERL_EPMD_PORT }` from
+   * `epmdPortEnv(port)` to every erl/launcher the test runs. The first node started
+   * on it starts that epmd. Teardown reports any registration still on it as a leak,
+   * then kills it, so one test's epmd never outlives it or serves another test.
+   */
+  async privateEpmd(): Promise<number> {
+    const port = await this.env.port();
+    this.epmdPorts.push(port);
+    return port;
+  }
 
   /** Run `beamtalk <args>` in `cwd` (default: the test's work dir). */
   bt(args: string[], opts: Omit<RunOptions, 'env'> & { env?: Record<string, string | undefined> } = {}): Promise<RunResult> {
@@ -94,6 +109,18 @@ export class Uat {
       if (!p.stopped && !p.exited) leaks.push(`process ${p.pid} (${p.label}) still running; test never stopped it`);
       if (p.pid && !p.exited) await killTree(p.pid);
     }
+    // Private epmds: a registration still there is a node this test left running.
+    // Then kill the daemon itself; it is this test's (started from its own ERTS, on
+    // its own port), so killing it is cleanup, not a leak. Done before the process
+    // scan below, which would otherwise report the daemon as left behind.
+    for (const port of this.epmdPorts) {
+      const env = this.env.childEnv({ ERL_EPMD_PORT: String(port) });
+      for (const n of (await this.epmd.names(env)).names) {
+        leaks.push(`epmd registration left behind on private epmd port ${port}: ${n}`);
+        await this.epmd.stop(n, env);
+      }
+      await this.epmd.kill(env);
+    }
     // Anything else in this test's sandbox (a daemonised BEAM, a detached node...).
     const needles = [this.env.root, `${this.env.id}_`];
     for (const p of await findProcessesMentioning(needles)) {
@@ -104,10 +131,10 @@ export class Uat {
     for (const p of this.procs) if (p.pid && isAlive(p.pid) && !p.exited) leaks.push(`process ${p.pid} survived kill`);
     // epmd registrations carrying this test's unique node-name prefix.
     const childEnv = this.env.childEnv();
-    for (const n of (await epmdNames(childEnv)).names) {
+    for (const n of (await this.epmd.names(childEnv)).names) {
       if (n.startsWith(`${this.env.id}_`)) {
         leaks.push(`epmd registration left behind: ${n}`);
-        await epmdStop(n, childEnv);
+        await this.epmd.stop(n, childEnv);
       }
     }
     return leaks;
@@ -140,6 +167,7 @@ export const test = base.extend<{ uat: Uat }, { toolchain: ToolchainInfo }>({
         toolchain,
         pids: uat.procs.map((p) => p.pid).filter((p): p is number => p !== undefined),
         title: testInfo.titlePath.join(' › '),
+        epmdPorts: uat.epmdPorts,
         repro: reproLine(toolchain, testInfo.file, testInfo.title, testInfo.project.name),
       });
       await mkdir(dir, { recursive: true });

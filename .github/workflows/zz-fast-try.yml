@@ -1,0 +1,29 @@
+# TEMPORARY for BT-5311: exercises fast-set.yml end to end from a branch push (removed before merge).
+name: zz fast-set try
+on:
+  push:
+    branches: [jamesc000/bt-5311-uat-j4-releases-verbs-tls-loopback-client]
+permissions:
+  contents: read
+jobs:
+  linux:
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/fast-set.yml
+    with:
+      target: linux-x86_64
+      otp_role: min
+      shards: 2
+      selector: edge
+  macos:
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/fast-set.yml
+    with:
+      target: macos-arm64
+      otp_role: max
+      shards: 2
+      selector: edge
+      once_per_build: true

@@ -45,5 +45,12 @@ export default defineConfig({
       testDir: 'tests/smoke',
       testMatch: '*.test.ts',
     },
+    // User journeys (ADR 0154 § 6) against the real released bundle, installed the
+    // same way as `smoke`. Gated: every test is listed in targets.toml.
+    {
+      name: 'journeys',
+      testDir: 'tests/journeys',
+      testMatch: '*.test.ts',
+    },
   ],
 });
