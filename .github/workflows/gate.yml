@@ -360,8 +360,8 @@ jobs:
   # statuses: write on jamesc/beamtalk; GITHUB_TOKEN cannot write to another repo) by name
   # and skips cleanly when it is absent.
   # BT-5314: kept for backward compatibility until promote.yml (BT-5315) reads the
-  # `uat-gate` DISPATCH (handshake.yml), which supersedes this status; `needs.result.result`
-  # is `success` exactly when the gate result is `success`. A failure to POST is a warning
+  # `uat-gate` DISPATCH (handshake.yml), which supersedes this status; `needs.result.outputs.result`
+  # is the verdict itself (BT-5385), not the job's conclusion. A failure to POST is a warning
   # (continue-on-error): inside the run it would otherwise turn a passed gate red, and
   # promote.yml refuses a run that did not conclude successfully.
   report:
@@ -379,7 +379,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
           TAG: ${{ needs.resolve.outputs.tag || github.event.client_payload.tag }}
-          GATE_RESULT: ${{ needs.result.result }}
+          GATE_RESULT: ${{ needs.result.outputs.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -391,13 +391,25 @@ jobs:
             echo "::error::no release tag to report on" >&2
             exit 1
           fi
-          if [ "$GATE_RESULT" = "success" ]; then
-            state="success"
-            description="UAT acceptance gate passed"
-          else
-            state="failure"
-            description="UAT acceptance gate failed (result: ${GATE_RESULT})"
-          fi
+          # The verdict output (`success|failure|inconclusive|superseded|skipped`), not the
+          # job's conclusion; anything but `success` (an unknown value included) is `failure`.
+          case "$GATE_RESULT" in
+            success)
+              state="success"
+              description="UAT acceptance gate passed" ;;
+            failure)
+              state="failure"
+              description="UAT acceptance gate failed" ;;
+            inconclusive)
+              state="failure"
+              description="UAT acceptance gate inconclusive (infra)" ;;
+            superseded|skipped)
+              echo "::notice title=uat-gate not posted::the run was $GATE_RESULT; a release candidate that was never judged gets no status"
+              exit 0 ;;
+            *)
+              state="failure"
+              description="UAT acceptance gate did not pass (result: ${GATE_RESULT:-none})" ;;
+          esac
           ref="$(gh api "repos/jamesc/beamtalk/git/refs/tags/${TAG}")"
           obj_type="$(jq -r '.object.type' <<<"$ref")"
           sha="$(jq -r '.object.sha' <<<"$ref")"
