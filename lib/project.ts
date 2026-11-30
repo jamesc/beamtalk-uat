@@ -1,0 +1,75 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Helpers for tests that work on a Beamtalk package on disk: scaffold one the way a
+ * user does (`beamtalk new`), write sources, and compare file-system effects.
+ */
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
+import { epmdNames, findProcessesMentioning, sleep } from './proc.ts';
+import type { Uat } from './index.ts';
+
+/** `beamtalk new <name> [--app]` in the test's work dir; fails the test on a non-zero exit. */
+export async function scaffold(uat: Uat, name: string, opts: { app?: boolean } = {}): Promise<string> {
+  const r = await uat.bt(['new', name, ...(opts.app ? ['--app'] : [])]);
+  if (r.code !== 0) throw new Error(`beamtalk new ${name} failed (${r.code}):\n${r.stdout}\n${r.stderr}`);
+  return join(uat.env.work, name);
+}
+
+/** Write `content` to `dir/rel` (creating parents). Always LF, as the formatter expects. */
+export async function writeSource(dir: string, rel: string, content: string): Promise<string> {
+  const path = join(dir, rel);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content.replace(/\r\n/g, '\n'));
+  return path;
+}
+
+/** Every file under `dir` (relative, `/`-separated, sorted). Skips `skip` top-level dir names. */
+export async function listFiles(dir: string, skip: string[] = []): Promise<string[]> {
+  const out: string[] = [];
+  async function walk(d: string): Promise<void> {
+    for (const e of await readdir(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      const rel = relative(dir, p).split(sep).join('/');
+      if (skip.includes(rel.split('/')[0]!)) continue;
+      if (e.isDirectory()) await walk(p);
+      else out.push(rel);
+    }
+  }
+  await walk(dir);
+  return out.sort();
+}
+
+/** path -> sha256 of every file under `dir`, to prove a command left files alone. */
+export async function snapshot(dir: string, skip: string[] = []): Promise<Record<string, string>> {
+  const snap: Record<string, string> = {};
+  for (const f of await listFiles(dir, skip)) {
+    snap[f] = createHash('sha256').update(await readFile(join(dir, f))).digest('hex');
+  }
+  return snap;
+}
+
+/** Strip ANSI colour escapes, in case a toolchain ignores NO_COLOR. */
+export function plain(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+}
+
+/**
+ * After `beamtalk workspace stop`: wait (up to `seconds`) for every process of this test's
+ * sandbox and every workspace epmd registration to be gone. Returns what is still there
+ * (empty when clean), so a leak is a named red step, not a flaky teardown.
+ */
+export async function remainingWorkspaceProcs(uat: Uat, seconds = 15): Promise<{ procs: string[]; names: string[] }> {
+  let procs: string[] = [];
+  let names: string[] = [];
+  for (let i = 0; i < seconds * 2; i++) {
+    procs = (await findProcessesMentioning([uat.env.root])).map((p) => p.cmd.slice(0, 160));
+    names = (await epmdNames(uat.env.childEnv())).names.filter((n) => n.includes('beamtalk_workspace'));
+    if (procs.length === 0 && names.length === 0) break;
+    await sleep(500);
+  }
+  return { procs, names };
+}

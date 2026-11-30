@@ -208,3 +208,7 @@ export function reproLine(tc: ToolchainInfo, file: string, title: string, projec
   );
 }
 export { annotateDownstream, annotateFailureClass, classify, FAILURE_CLASSES, type FailureClass } from './classify.ts';
+
+export * from './project.ts';
+export { StdioRpc, type RpcResponse } from './rpc.ts';
+export { runInPty, type PtyStep } from './pty.ts';

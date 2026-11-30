@@ -25,8 +25,9 @@ uat version="latest":
     BEAMTALK_UAT_VERSION={{version}} npm run uat
 
 # Run against an already-installed `beamtalk` binary (local dev).
+# (J1 installs a published release, so it is left out: `--grep-invert @install`.)
 uat-local bin:
-    BEAMTALK_UAT_VERSION=local:{{bin}} npm run uat
+    BEAMTALK_UAT_VERSION=local:{{bin}} npm run install-toolchain && npm run uat:local
 
 # ── Legacy Rust harness ──────────────────────────────────────────────────
 # Kept only until BT-5305's J1/J2 and contracts are green on all four targets

@@ -74,7 +74,7 @@ export type TargetsFile = z.infer<typeof TargetsFile>;
  * `harness`). gate.yml, the fast-set workflow and `npm run uat` run exactly these;
  * the harness self-tests check that they agree.
  */
-export const GATED_PROJECTS = ['smoke', 'journeys'] as const;
+export const GATED_PROJECTS = ['smoke', 'cli', 'journeys'] as const;
 
 export const TARGETS_TOML = fileURLToPath(new URL('../targets.toml', import.meta.url));
 
