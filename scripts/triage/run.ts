@@ -33,6 +33,7 @@ import {
   type RunContext,
   type ToolchainFacts,
 } from '../../lib/triage.ts';
+import { githubTracker } from './github.ts';
 import { linearClient } from './linear.ts';
 
 const arg = (name: string): string | undefined => {
@@ -136,8 +137,12 @@ async function main(): Promise<void> {
     toolchain: (t) => facts.get(t) ?? null,
   };
 
+  const ghToken = process.env.GH_TOKEN;
   const actions = planTriage(flagged, ctx);
-  const outcomes = await executeTriage(actions, ctx, dry ? null : linearClient(key!));
+  const outcomes = await executeTriage(actions, ctx, dry ? null : linearClient(key!), (r) => {
+      const token = r === repo ? ghToken : process.env.DOWNSTREAM_TOKEN;
+      return token ? githubTracker(r, token) : null;
+    });
 
   mkdirSync(join(out, 'reds'), { recursive: true });
   const lines = outcomes.map(line);

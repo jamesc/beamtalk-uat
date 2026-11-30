@@ -11,7 +11,13 @@
 #
 # Failure classes (lib/classify.ts): toolchain (default), performance, security,
 # downstream, docs, infra, superseded, harness.
-#   infra       one re-run of the failed jobs, then the owner is notified (a Linear issue)
+#   infra       files nothing in BT: one re-run of the failed jobs, then an issue in THIS
+#               repository mentioning the owner
+#   harness     uat's own bug: an issue in THIS repository, not Linear
+#   downstream  the package's repository (the test annotates `downstream-repo`), linked from
+#               a BT Bug; needs the optional DOWNSTREAM_TOKEN secret
+#   performance / docs  BT Bug with the `performance` label / area `docs`
+#   security    BT Bug, priority 2, no log, no artifact link (the bundle is attached by hand)
 #   superseded  files nothing
 #   flaky       red, then green on a rerun of the same run: filed with the `flaky` label
 #   incubating  files a Bug and a bot PR links it from targets.toml (`issues = [...]`)
@@ -20,6 +26,8 @@
 #   LINEAR_API_KEY           Linear personal API key, scopes: Read + Write (issues, comments),
 #                            from a user with access to team BT. Used by the `triage` job only.
 #   CLAUDE_CODE_OAUTH_TOKEN  already used by claude-review.yml; the analysis step uses it too.
+#   DOWNSTREAM_TOKEN         optional: a token with issues: write on the package repositories
+#                            of `downstream` reds. Missing => the BT Bug says so.
 # Either missing => that part is skipped with a notice (without the Linear key the job is a
 # dry run). They are exposed to single steps of the `triage` job and ONLY when this workflow
 # runs for uat's own `main` (a Gate run is never started by a PR or a fork, and the job
@@ -67,10 +75,13 @@ jobs:
          contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion))
       )
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: write # re-run the failed jobs once for `infra`
+      issues: write # harness reds and the owner notification are issues in this repo
+      pull-requests: read
+      id-token: write # OIDC for the Claude action's OAuth auth
     env:
       RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
     outputs:
@@ -85,6 +96,21 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+
+      # A manual dispatch must name a main, non-PR run of THIS repository, so the secrets
+      # never meet logs a PR or fork wrote.
+      - name: Validate the run (dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r repo branch event < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '[.head_repository.full_name, .head_branch, .event] | @tsv')
+          if [ "$repo" != "$GITHUB_REPOSITORY" ] || [ "$branch" != "main" ] || [ "$event" = "pull_request" ]; then
+            echo "::error::run $RUN_ID is not a main, non-PR run of $GITHUB_REPOSITORY ($repo $branch $event)"
+            exit 1
+          fi
 
       - name: Download the run's reports
         env:
@@ -107,6 +133,8 @@ jobs:
         id: triage
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          DOWNSTREAM_TOKEN: ${{ secrets.DOWNSTREAM_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRY: ${{ inputs.dry_run == true && '--dry-run' || '' }}
         shell: bash
         run: npx tsx scripts/triage/run.ts --dir triage-in --run-id "$RUN_ID" --attempt "$ATTEMPT" --conclusion "$CONCLUSION" --jobs jobs.json --out triage-out $DRY

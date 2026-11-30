@@ -64,6 +64,12 @@ export function classify(annotations: Annotation[] | undefined): FailureClass {
   return isFailureClass(last.description) ? last.description : 'harness';
 }
 
+/** A `downstream` red: the package repository (`owner/name`) its issue is filed in. */
+export function annotateDownstream(info: { annotations: Annotation[] }, repo: string): void {
+  annotateFailureClass(info, 'downstream');
+  info.annotations.push({ type: 'downstream-repo', description: repo });
+}
+
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 
 /**

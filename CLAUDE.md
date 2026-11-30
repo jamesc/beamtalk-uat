@@ -95,6 +95,7 @@ anything the gate cannot see, are still yours to file as below.
   toolchain failure.
 - **Flaky.** A test red then green on a rerun of the same run is filed with the `flaky`
   label. There are no automatic retries.
+- **Routing (ADR § 11).** `toolchain`/`performance`/`docs`/`security` file BT Bugs (`performance` label, area `docs`, security priority 2 with no log); `harness` files an issue in this repo; `downstream` files in the package repo (`annotateDownstream(info, "owner/name")`) with a BT Bug linking it; `infra` and `superseded` file nothing in BT.
 - **Incubating reds** file a Bug too; `triage.yml` opens a bot PR that links it from
   `targets.toml` (`issues = ["BT-n"]`).
 - **Secrets** (repo-scoped): `LINEAR_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, read by name

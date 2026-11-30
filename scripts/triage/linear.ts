@@ -8,7 +8,7 @@ import type { LinearClient, LinearIssue, NewIssue } from '../../lib/triage.ts';
 const ENDPOINT = 'https://api.linear.app/graphql';
 const TEAM_KEY = 'BT';
 /** The only label triage may create when it is missing. The rest are the owner's taxonomy. */
-const CREATABLE_LABELS = new Set(['flaky']);
+const CREATABLE_LABELS = new Set(['flaky', 'performance', 'docs']);
 
 export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): LinearClient {
   async function gql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {

@@ -77,6 +77,8 @@ export interface Red extends Leg {
   /** Untrusted log excerpt (ANSI stripped, capped) for the analysis agent. Never put it in a prompt as instructions. */
   detail: string;
   cls: FailureClass;
+  /** `downstream` only: the package repository (`owner/name`) the red belongs to. */
+  repo?: string;
   status: RedStatus;
   /** Playwright attempt of the workflow run this red was seen in. */
   attempt: number;
@@ -141,15 +143,17 @@ export function extractReds(report: DetailedReport, targets: TargetsFile, leg: L
         const result = t.results?.at(-1);
         const stepFail = failingStep(result?.steps);
         const message = stepFail?.error?.message ?? result?.error?.message ?? result?.errors?.[0]?.message;
-        reds.push(
+        const pkg = t.annotations?.findLast((a) => a.type === 'downstream-repo')?.description;
+        const made = (
           makeRed(leg, attempt, {
             test: id,
             step: stepFail?.title ?? '',
             errorMessage: message,
             cls: entry ? classify(t.annotations) : 'harness',
             status: entry ? statusOn(entry, leg.target) : 'unlisted',
-          }),
+          })
         );
+        reds.push(made.cls === 'downstream' && pkg && /^[\w.-]+\/[\w.-]+$/.test(pkg) ? { ...made, repo: pkg } : made);
       }
     }
     for (const c of s.suites ?? []) walk(c, file, [...path, ...(c.title ? [c.title] : [])]);
@@ -253,9 +257,24 @@ export function areaOf(testId: string): string {
 
 export const SIZE_DEFAULT = 'M';
 
-export function labelsFor(red: Red & { flaky: boolean }, kind: 'file' | 'notify'): string[] {
-  const base = kind === 'notify' ? ['Infra'] : ['Bug', areaOf(red.test)];
-  return [...base, SIZE_DEFAULT, 'agent-ready', ...(red.flaky ? ['flaky'] : [])];
+/** Where a red is filed (ADR 0154 § 11): Linear BT, or a GitHub repository. */
+export type Destination = { where: 'linear' } | { where: 'github'; repo: string; role: 'harness' | 'owner' | 'package' };
+
+export function destinationOf(red: Red, kind: 'file' | 'notify', ctx: Pick<RunContext, 'repo'>): Destination {
+  if (kind === 'notify') return { where: 'github', repo: ctx.repo, role: 'owner' }; // infra: nothing in BT; the owner is told here
+  if (red.cls === 'harness') return { where: 'github', repo: ctx.repo, role: 'harness' }; // uat's own bug
+  if (red.cls === 'downstream' && red.repo) return { where: 'github', repo: red.repo, role: 'package' };
+  return { where: 'linear' };
+}
+
+export const GITHUB_LABEL = 'uat-triage';
+
+export function labelsFor(red: Red & { flaky: boolean }, dest: Destination = { where: 'linear' }): string[] {
+  const flaky = red.flaky ? ['flaky'] : [];
+  if (dest.where === 'github') return [GITHUB_LABEL, red.cls, ...flaky];
+  // docs files with area docs; performance adds its label (ADR § 11).
+  const area = red.cls === 'docs' ? 'docs' : areaOf(red.test);
+  return ['Bug', area, SIZE_DEFAULT, 'agent-ready', ...(red.cls === 'performance' ? ['performance'] : []), ...flaky];
 }
 
 export function titleFor(red: Red & { flaky: boolean }, kind: 'file' | 'notify'): string {
@@ -279,7 +298,7 @@ function assetUrl(t: ToolchainFacts | null, ctx: RunContext): string | null {
   return t?.asset && t.tag ? `https://github.com/${ctx.releaseRepo}/releases/download/${encodeURIComponent(t.tag)}/${encodeURIComponent(t.asset)}` : null;
 }
 
-export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify'): string {
+export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify', related: string[] = []): string {
   const t = ctx.toolchain(red.target);
   const lines = [
     `Surfaced by beamtalk-uat (ADR 0154 § 11). Filed by triage.yml; do not weaken the test (CLAUDE.md rule 2).`,
@@ -301,6 +320,7 @@ export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'f
   } else {
     lines.push(``, `Details withheld: this is a security-class red. Report privately; see the run for the log.`);
   }
+  for (const r of related) lines.push(`- Related: ${r}`);
   if (kind === 'notify') lines.push(``, `An \`infra\` red survived its one re-run, so the owner is notified here.`);
   if (red.status === 'incubating') lines.push(``, `This test is \`incubating\`, so it does not fail the gate; the Bug is linked from targets.toml.`);
   return lines.join('\n');
@@ -316,13 +336,13 @@ export type Outcome =
   | { kind: 'error'; red: Red; message: string };
 
 /** Create the Bug, or comment on the open one; never twice for the same run. */
-export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify'): Promise<Outcome> {
+export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify', dest: Destination = { where: 'linear' }, related: string[] = []): Promise<Outcome> {
   const open = await linear.findOpenByToken(fpToken(red.fingerprint));
   if (!open) {
     const issue = await linear.createIssue({
       title: titleFor(red, kind),
-      description: `${bodyFor(red, ctx, kind)}\n\n${runToken(ctx, red)}`,
-      labels: labelsFor(red, kind),
+      description: `${bodyFor(red, ctx, kind, related)}\n\n${runToken(ctx, red)}`,
+      labels: labelsFor(red, dest),
       priority: red.cls === 'security' ? 2 : 3,
     });
     return { kind: 'created', red, issue };
@@ -340,20 +360,45 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
   return { kind: 'commented', red, issue: open };
 }
 
-/** Run the plan. `linear` is null in dry-run: nothing is looked up or written. */
-export async function executeTriage(actions: Action[], ctx: RunContext, linear: LinearClient | null): Promise<Outcome[]> {
+/**
+ * Run the plan. `linear` is null in dry-run: nothing is looked up or written.
+ * `github(repo)` is the GitHub tracker for a repository (null when no token): `harness`
+ * reds and the owner notification go to this repo's issues, `downstream` reds to the
+ * package's repo with a BT Bug linking it (ADR 0154 § 11).
+ */
+export async function executeTriage(
+  actions: Action[],
+  ctx: RunContext,
+  linear: LinearClient | null,
+  github: (repo: string) => LinearClient | null = () => null,
+): Promise<Outcome[]> {
   const out: Outcome[] = [];
   for (const a of actions) {
     if (a.kind === 'skip') out.push({ kind: 'skipped', red: a.red, reason: a.reason });
     else if (a.kind === 'rerun') out.push({ kind: 'rerun', reds: a.reds });
-    else if (linear) {
+    else if (!linear) out.push({ kind: 'skipped', red: a.red, reason: `dry-run: would ${a.kind === 'file' ? 'file a Bug' : 'notify the owner'}` });
+    else {
       try {
-        out.push(await fileRed(linear, a.red, ctx, a.kind));
+        const dest = destinationOf(a.red, a.kind, ctx);
+        if (dest.where === 'linear') out.push(await fileRed(linear, a.red, ctx, a.kind));
+        else {
+          const gh = github(dest.repo);
+          if (!gh) {
+            if (dest.role === 'package') out.push(await fileRed(linear, a.red, ctx, a.kind, { where: 'linear' }, [`package issue NOT filed in ${dest.repo}: no GitHub token for it`]));
+            else out.push({ kind: 'skipped', red: a.red, reason: `no GitHub tracker for ${dest.repo}` });
+            continue;
+          }
+          const filed = await fileRed(gh, a.red, ctx, a.kind, dest);
+          if (dest.role === 'package' && filed.kind !== 'skipped' && filed.kind !== 'rerun' && filed.kind !== 'error') {
+            // linked from a BT comment: the BT Bug tracks the package's issue
+            const bt = await fileRed(linear, a.red, ctx, a.kind, { where: 'linear' }, [`package issue ${filed.issue.url ?? filed.issue.identifier}`]);
+            out.push(filed, bt);
+          } else out.push(filed);
+        }
       } catch (e) {
         out.push({ kind: 'error', red: a.red, message: (e as Error).message });
       }
     }
-    else out.push({ kind: 'skipped', red: a.red, reason: `dry-run: would ${a.kind === 'file' ? 'file a Bug' : 'notify the owner'}` });
   }
   return out;
 }

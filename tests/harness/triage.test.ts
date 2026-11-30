@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_CLASS, FAILURE_CLASSES, annotateFailureClass, classify, normaliseError } from '../../lib/classify.ts';
+import { DEFAULT_CLASS, annotateDownstream, FAILURE_CLASSES, annotateFailureClass, classify, normaliseError } from '../../lib/classify.ts';
 import { loadTargets } from '../../lib/targets.ts';
 import {
   bodyFor,
@@ -252,15 +252,57 @@ test('red then green on a rerun of the same run is filed as flaky', async () => 
   expect(linear.issues[0]!.title).toContain('[flaky]');
 });
 
-test('infra notifies the owner as an Infra issue, once, only after its re-run', async () => {
+test('infra files nothing in BT: one re-run, then one issue in this repo for the owner', async () => {
   const red = { ...runFailureRed(2), flaky: false };
   const linear = new FakeLinear();
-  expect((await executeTriage(planTriage([red], ctx({ attempt: 1 })), ctx({ attempt: 1 }), linear)).map((o) => o.kind)).toEqual(['rerun']);
+  const gh = new FakeLinear();
+  const trackers = (repo: string) => (repo === 'jamesc/beamtalk-uat' ? gh : null);
+  const go = (attempt: number) => executeTriage(planTriage([red], ctx({ attempt })), ctx({ attempt }), linear, trackers);
+  expect((await go(1)).map((o) => o.kind)).toEqual(['rerun']);
+  expect(gh.issues).toHaveLength(0);
+  await go(2);
+  await go(2);
   expect(linear.issues).toHaveLength(0);
-  await executeTriage(planTriage([red], ctx({ attempt: 2 })), ctx({ attempt: 2 }), linear);
-  await executeTriage(planTriage([red], ctx({ attempt: 2 })), ctx({ attempt: 2 }), linear);
-  expect(linear.issues).toHaveLength(1);
-  expect(linear.issues[0]!.labels[0]).toBe('Infra');
+  expect(gh.issues).toHaveLength(1);
+  expect(gh.issues[0]!.labels).toEqual(['uat-triage', 'infra']);
+});
+
+test('a downstream annotation names the package repo; a malformed one is ignored', () => {
+  const info = { annotations: [] as Array<{ type: string; description?: string }> };
+  annotateDownstream(info, 'acme/pkg');
+  const report = fixture('in', 'report-linux-x86_64-otp28-1-1');
+  report.suites![0]!.specs![0]!.tests![0]!.annotations = info.annotations;
+  expect(extractReds(report, targets, LEG, 1)[0]).toMatchObject({ cls: 'downstream', repo: 'acme/pkg' });
+  report.suites![0]!.specs![0]!.tests![0]!.annotations = [{ type: 'failure-class', description: 'downstream' }, { type: 'downstream-repo', description: 'not a repo' }];
+  expect(extractReds(report, targets, LEG, 1)[0]!.repo).toBeUndefined();
+});
+
+test('ADR § 11 routing: harness -> this repo, downstream -> the package repo + a BT Bug, performance/docs labels', async () => {
+  const base = attemptOne()[0]!;
+  const mk = (cls: Red['cls'], fp: string, repo?: string) => ({ ...base, cls, repo, fingerprint: fp.padEnd(16, '0'), flaky: false });
+  const linear = new FakeLinear();
+  const repos = new Map<string, FakeLinear>();
+  const trackers = (repo: string) => (repos.get(repo) ?? repos.set(repo, new FakeLinear()).get(repo)!);
+  const reds = [mk('harness', 'a'), mk('downstream', 'b', 'acme/pkg'), mk('performance', 'c'), mk('docs', 'd'), mk('security', 'e')];
+  await executeTriage(planTriage(reds, ctx()), ctx(), linear, trackers);
+  expect(repos.get('jamesc/beamtalk-uat')!.issues).toHaveLength(1); // harness
+  expect(repos.get('acme/pkg')!.issues).toHaveLength(1); // downstream
+  const bt = linear.issues;
+  expect(bt).toHaveLength(4); // downstream's BT Bug + performance + docs + security
+  expect(bt.find((i) => i.description.includes('uat-fp-b'))!.description).toContain('Related: package issue');
+  expect(bt.find((i) => i.description.includes('uat-fp-c'))!.labels).toContain('performance');
+  expect(bt.find((i) => i.description.includes('uat-fp-d'))!.labels).toContain('docs');
+  expect(bt.find((i) => i.description.includes('uat-fp-d'))!.labels).not.toContain('cli');
+  // the security Bug's title is generic
+  expect(bt.find((i) => i.description.includes('uat-fp-e'))!.title).toBe('[uat][security] red on linux-x86_64 OTP min');
+  // again: nothing new anywhere
+  await executeTriage(planTriage(reds, ctx()), ctx(), linear, trackers);
+  expect(bt).toHaveLength(4);
+  expect(repos.get('acme/pkg')!.issues).toHaveLength(1);
+  // no token for the package repo: the BT Bug says so instead of dropping the red
+  const lone = new FakeLinear();
+  await executeTriage(planTriage([mk('downstream', 'f', 'acme/pkg')], ctx()), ctx(), lone, () => null);
+  expect(lone.issues[0]!.description).toContain('package issue NOT filed in acme/pkg');
 });
 
 test('dry-run reads and writes nothing', async () => {
@@ -315,8 +357,15 @@ test('triage.yml never runs for a PR or a fork, and only on main', () => {
   expect(code).toContain("github.ref == 'refs/heads/main'");
 });
 
+test('a dispatch is validated as a main, non-PR run of this repo before any secret is used', () => {
+  expect(yml).toContain('Validate the run (dispatch)');
+  expect(yml.indexOf('Validate the run (dispatch)')).toBeLessThan(yml.indexOf('secrets.LINEAR_API_KEY'));
+  expect(code).toContain('.head_repository.full_name, .head_branch, .event');
+  expect(code).toContain('id-token: write');
+});
+
 test('triage.yml reads the secrets by name, only in step env, and the agent sees no Linear key', () => {
-  for (const [secret, uses] of [['LINEAR_API_KEY', 2], ['CLAUDE_CODE_OAUTH_TOKEN', 2]] as const) {
+  for (const [secret, uses] of [['LINEAR_API_KEY', 2], ['CLAUDE_CODE_OAUTH_TOKEN', 2], ['DOWNSTREAM_TOKEN', 1]] as const) {
     expect(code.split(`secrets.${secret}`).length - 1, secret).toBe(uses);
   }
   const agent = /- name: Agent[\s\S]*?(?=\n      - name:)/.exec(code)![0];
