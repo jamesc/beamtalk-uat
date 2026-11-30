@@ -24,6 +24,8 @@ export const TestEntry = z.object({
   targets: z.array(TargetName).min(1),
   otp: z.array(z.enum(['min', 'max'])).min(1),
   status_by_target: z.partialRecord(TargetName, Status).default({}),
+  // Linear Bugs filed by triage.yml for this test while it is incubating (BT-5309).
+  issues: z.array(z.string().regex(/^BT-\d+$/)).default([]),
   // An exclusion is a (target, otp) the test does not run on, and the PRODUCT reason.
   // "CI is flaky" is not a reason; adding one is weakening and needs the owner.
   exclude: z

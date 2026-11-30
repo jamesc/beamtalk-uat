@@ -24,8 +24,9 @@ Read these before you touch anything. They are not suggestions.
    - changing the perf method;
    - `.skip`, `.fixme`, `.only`, or deleting an `expect(`, a `.parse(`, a `test(`
      or a `step(`.
-3. **Every red files a Linear Bug** against `BT`. (`triage.yml` will automate it,
-   BT-5309; until then you file it. See [Filing a Bug](#filing-a-bug).)
+3. **Every red files a Linear Bug** against `BT`. `triage.yml` files the reds of Gate
+   runs (BT-5309); you file the ones it cannot see (a crash while developing a test, a
+   contract drift by hand). See [Filing a Bug](#filing-a-bug).
 4. **Every regression gets a permanent test.** A bug found against a published
    artifact by hand, by a user or by a downstream package is not closed until uat
    has a test that fails on the broken release and passes on the fixed one.
@@ -82,6 +83,18 @@ Use the Linear MCP `save_issue` tool (`streamlinear-cli` is not installed here):
 
 Example: BT-2476 (`beamtalk new` scaffolds a project that fails its own `fmt-check`)
 was found by the `cli_*` scenarios, which is exactly the drift this gate is for.
+
+## Filing a Bug
+
+`triage.yml` files the reds of Gate runs (ADR 0154 § 11): one Bug per fingerprint
+`(layer, test, step, target, otp, normalised first error line)`, a comment on the open
+Bug for a repeat, so do not file those by hand. Every red has one failure class
+(`toolchain` by default, `performance`, `security`, `downstream`, `docs`, `infra`,
+`superseded`, `harness`); a step that can tell sets it with `annotateFailureClass`.
+`infra` is re-run once then escalated, `superseded` files nothing, red-then-green on a
+rerun is `flaky`, and an incubating red's Bug is linked from `targets.toml`. Reds the
+gate cannot see (a crash while developing a test, contract drift by hand) are still
+yours to file with the Linear MCP; the full recipe is in `CLAUDE.md`.
 
 ## Everything else
 
