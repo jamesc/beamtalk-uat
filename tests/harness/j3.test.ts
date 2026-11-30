@@ -17,7 +17,7 @@ import { httpGet, refusesConnections, waitForHttp } from '../../lib/http.ts';
 import { buildJ9Report, legArtifact, statusFor, triageLegs, type LegInput } from '../../lib/j9-report.ts';
 import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
 import { buildJ9Matrix, type MatrixLeg } from '../../lib/resolve.ts';
-import { GATED_PROJECTS, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
+import { GATED_PROJECTS, ISOLATED_SUITES, ISOLATED_TEST_SUITES, isolatedGrep, isolatedGreps, LISTED_PROJECTS, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
 import type { Manifest } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -42,7 +42,7 @@ test('J3 runs on one isolated linux leg in edge-hourly, nightly and weekly runs,
   expect(j3Legs('release')).toEqual([]);
   expect(buildJ9Matrix({ ...ALL, toolchains: { 'macos-arm64': 'b' } } as unknown as Manifest, 'nightly').filter((l) => l.suite === 'j3')).toEqual([]);
   // Every isolated leg names its suite, and greps exactly that suite's tag.
-  for (const l of buildJ9Matrix(ALL, 'weekly')) expect(l.grep).toBe(ISOLATED_SUITES[l.suite!].grep);
+  for (const l of buildJ9Matrix(ALL, 'weekly')) expect(l.grep).toBe(isolatedGrep(l.suite!));
 });
 
 test('a J3 leg uploads under its own artifact name, which j9.yml builds the same way', () => {
@@ -56,7 +56,7 @@ test('a J3 leg uploads under its own artifact name, which j9.yml builds the same
   const name = /name: (j9-report-\$\{\{.*)/.exec(WF('j9.yml'))![1]!;
   const render = (l: MatrixLeg) =>
     name
-      .replace("${{ matrix.suite == 'j3' && 'j3-' || '' }}", l.suite === 'j3' ? 'j3-' : '')
+      .replace("${{ matrix.suite && matrix.suite != 'j9' && format('{0}-', matrix.suite) || '' }}", l.suite && l.suite !== 'j9' ? `${l.suite}-` : '')
       .replace('${{ matrix.target }}', l.target)
       .replace('${{ matrix.otp_role }}', l.otp_role)
       .replace('${{ matrix.shard }}', String(l.shard))
@@ -76,7 +76,12 @@ test("j9.yml greps the leg's own suite, from the matrix through the environment,
   expect(run).not.toContain('${{');
   // ...and anything but an isolated suite's tag stops the job before Playwright runs
   const allow = /case "\$SUITE_GREP" in ([^)]+)\)/.exec(run)![1]!.split('|');
-  expect(new Set(allow)).toEqual(new Set(Object.values(ISOLATED_SUITES).map((s) => s.grep)));
+  expect(new Set(allow)).toEqual(new Set(isolatedGreps()));
+  // ...and the project comes from the matrix the same way, limited to the suites' projects.
+  expect(yml).toContain("SUITE_PROJECT: ${{ matrix.project || 'journeys' }}");
+  expect(yml).toContain('--project="$SUITE_PROJECT"');
+  const projects = /case "\$SUITE_PROJECT" in ([^)]+)\)/.exec(run)![1]!.split('|');
+  expect(new Set(projects)).toEqual(new Set(['journeys', ...Object.values(ISOLATED_TEST_SUITES).map((s) => s.project)]));
 });
 
 // ── the report job: each leg is scoped to its suite ─────────────────────────
@@ -129,6 +134,33 @@ test('a J3 test that did not run on its leg is an error (and a blocking one fail
 
 // ── @thirdparty: registry code only in the isolated jobs (ADR § 7) ──────────
 
+/**
+ * Everything in `src` outside the bodies of its @thirdparty tests: the header (imports and
+ * helpers), every gated test and every helper between tests. An isolated test's body runs from
+ * its `test(` call to the `});` that closes it at the start of a line. Only that text may
+ * touch the registry, so a helper that fetches registry code cannot hide in the header, or
+ * after an isolated test, and be called from a gated one.
+ */
+function outsideIsolatedTests(src: string): string {
+  const optsOf = (call: string) => {
+    const m = /^test\(\s*(?:(['"`]).*?\1|[\w.[\]]+),\s*(\{[^}]*\}|[A-Z_]+)\s*,/.exec(call);
+    if (!m) return '';
+    return /^[A-Z_]+$/.test(m[2]!) ? (new RegExp(`^const ${m[2]} = (\\{[^}]*\\});`, 'm').exec(src)?.[1] ?? '') : m[2]!;
+  };
+  let rest = '';
+  let at = 0;
+  for (const m of src.matchAll(/^test\(/gm)) {
+    if (m.index! < at) continue;
+    const end = src.indexOf('\n});', m.index!);
+    if (end < 0) throw new Error(`a test( call with no closing \`});\` at the start of a line: ${src.slice(m.index!, m.index! + 80)}`);
+    if (!/['"]@thirdparty['"]/.test(optsOf(src.slice(m.index!)))) continue;
+    rest += src.slice(at, m.index!);
+    at = end + '\n});'.length;
+  }
+  // The tag constants the isolated tests name (`const ISOLATED = { tag: [...] };`) are theirs too.
+  return (rest + src.slice(at)).replace(/^const [A-Z_]+ = \{ tag: \[[^\]]*\] \};$/gm, '');
+}
+
 /** `test(` calls of a test file and the options text before their body. */
 // A title is a string literal or an expression (J9's `PASS_TITLE[pass]`).
 const testCalls = (src: string) =>
@@ -172,12 +204,29 @@ function listedTestFiles(testsDir: string, projects: readonly string[]): string[
   );
 }
 
-/** The isolation violations of the listed test files under `testsDir`. */
-function isolationViolations(testsDir: string, projects: readonly string[], isolated: ReadonlySet<string>, allow: Readonly<Record<string, string>>): string[] {
+/** Pointing the toolchain at a local registry: the env var, or lib/adversarial.ts's helpers that build one. */
+const LOCAL_REGISTRY = /BEAMTALK_REGISTRY|localRegistry\(|bareRemote\(|registryEnv\(|indexEntry\(/;
+
+/**
+ * The isolation violations of the listed test files under `testsDir`. In a per-test isolated
+ * suite's directory (`perTest`: the adversarial layer, BT-5319) a file mixes isolated and gated
+ * tests: there everything but the @thirdparty tests' own bodies is checked, and must not point
+ * the toolchain at a registry either.
+ */
+function isolationViolations(
+  testsDir: string,
+  projects: readonly string[],
+  isolated: ReadonlySet<string>,
+  allow: Readonly<Record<string, string>>,
+  perTest: ReadonlySet<string> = new Set(),
+): string[] {
   const out: string[] = [];
   for (const rel of listedTestFiles(testsDir, projects)) {
     if (isolated.has(rel)) continue;
-    const src = readFileSync(join(testsDir, rel), 'utf8');
+    const whole = readFileSync(join(testsDir, rel), 'utf8');
+    const mixed = perTest.has(rel.split('/')[0]!);
+    const src = mixed ? outsideIsolatedTests(whole) : whole;
+    if (mixed && LOCAL_REGISTRY.test(src)) out.push(`${rel}: points the toolchain at a registry outside an isolated test`);
     // registry code is fetched by `deps add` (or the registry/canary helpers); a test that
     // does that belongs in ISOLATED_SUITES, run only by j9.yml, unless allowlisted.
     if (DEPS_FETCH.test(src) && !Object.hasOwn(allow, rel)) out.push(`${rel}: runs deps add/update`);
@@ -219,7 +268,8 @@ function allowlistProblems(testsDir: string, projects: readonly string[], allow:
 
 test('no other listed test touches the registry or claims an isolated tag, in any subdirectory', () => {
   const isolated = new Set<string>(Object.values(ISOLATED_SUITES).map((s) => s.file));
-  expect(isolationViolations(join(ROOT, 'tests'), LISTED_PROJECTS, isolated, REGISTRY_ALLOWLIST)).toEqual([]);
+  const perTest = new Set<string>(Object.values(ISOLATED_TEST_SUITES).map((s) => s.dir));
+  expect(isolationViolations(join(ROOT, 'tests'), LISTED_PROJECTS, isolated, REGISTRY_ALLOWLIST, perTest)).toEqual([]);
   expect([...isolated].every((f) => GATED_PROJECTS.some((p) => f.startsWith(`${p}/`)))).toBe(true);
 });
 
@@ -248,6 +298,33 @@ test('the isolation scan recurses: a nested registry-touching or tag-claiming fi
     expect(isolationViolations(dir, ['cli'], none, { 'cli/deps/add.test.ts': 'sandboxed registry' })).toContain('cli/deps/add.test.ts: imports lib/registry or lib/canary');
     // An isolated suite is skipped, as before.
     expect(isolationViolations(dir, ['cli'], new Set(['cli/deps/add.test.ts']), {}).some((v) => v.startsWith('cli/deps/add'))).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('in a per-test isolated directory, only the @thirdparty tests\' own bodies may touch the registry', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'uat-pertest-'));
+  try {
+    const put = (rel: string, body: string) => {
+      mkdirSync(join(dir, rel, '..'), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    };
+    const ok = [
+      "const ISOLATED = { tag: ['@thirdparty', '@adv'] };",
+      "test('gated', async ({ uat }) => {\n  await uat.bt(['build']);\n});",
+      "test('isolated', ISOLATED, async ({ uat }) => {\n  const idx = await localRegistry(uat, []);\n  await uat.bt(['deps', 'add', 'x'], { env: registryEnv(uat, idx) });\n});",
+    ].join('\n');
+    put('adversarial/ok.test.ts', ok);
+    put('adversarial/gated.test.ts', "test('gated', async ({ uat }) => {\n  await uat.bt(['deps', 'add', 'x']);\n});\n");
+    put('adversarial/helper.test.ts', `${ok}\nasync function sneaky(uat) { return localRegistry(uat, []); }\n`);
+    const v = isolationViolations(dir, ['adversarial'], new Set(), {}, new Set(['adversarial'])).sort();
+    expect(v).toEqual([
+      'adversarial/gated.test.ts: runs deps add/update',
+      'adversarial/helper.test.ts: points the toolchain at a registry outside an isolated test',
+    ]);
+    // Without the per-test handling, the isolated test's own body is (rightly) a violation of a gated file.
+    expect(isolationViolations(dir, ['adversarial'], new Set(), {})).toContain('adversarial/ok.test.ts: runs deps add/update');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
