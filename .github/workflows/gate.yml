@@ -13,6 +13,10 @@
 #            leg installs the bundle from the resolve artifact; none touches the
 #            release again.
 #   result   one required-check-shaped summary of the legs.
+#   j9       J9 downstream canaries (BT-5310) in ISOLATED jobs (j9.yml: permissions: {},
+#            no secrets), on linux for a nightly or a release candidate and on every
+#            target for the weekly run (targets.toml [[j9.leg]]). j9-report (report.yml)
+#            reads their artifacts as data; a blocking J9 red fails `result`.
 #
 # Triggers
 #   repository_dispatch `beamtalk-artifact`  the ADR § 3 payload (edge/nightly/release)
@@ -20,16 +24,19 @@
 #                                            against the published .sha256 files. Accepted
 #                                            until the release after Phase 0 ships.
 #   workflow_dispatch                        a version selector: latest|edge|nightly|vX.Y.Z
+#   schedule (weekly)                        `latest`: every layer plus J9 on every target
+#                                            (ADR § 10, "catches drift in OS images, the
+#                                            registry and GitHub")
 #
 # Phase 0 note: the legacy Rust harness still runs from uat.yml (and posts the
 # `uat-gate` status) until BT-5305's J1/J2 + contracts are green on all four targets
 # against `latest`; that same PR deletes the Rust harness and switches uat.yml.
-# This workflow deliberately has no schedule and posts no status for now.
+# This workflow posts no status for now; its only schedule is the weekly run on `latest`.
 
 name: Gate
 
 # The channel is in the run title so graduate.yml can find the nightly runs.
-run-name: ${{ format('Gate · {0} · {1}', github.event.client_payload.channel || inputs.version || 'release', github.event.client_payload.version || github.event.client_payload.tag || '') }}
+run-name: ${{ format('Gate · {0} · {1}', github.event.client_payload.channel || inputs.version || (github.event_name == 'schedule' && 'weekly') || 'release', github.event.client_payload.version || github.event.client_payload.tag || '') }}
 
 on:
   repository_dispatch:
@@ -40,6 +47,9 @@ on:
         description: 'Selector: latest, edge, nightly or vX.Y.Z'
         required: false
         default: 'latest'
+  schedule:
+    # Weekly on `latest` (ADR § 10). Sunday, off the hour.
+    - cron: '23 5 * * 0'
 
 # One group per rolling channel, cancelling the older run: a newer edge/nightly
 # supersedes it. Release runs get a group of their own and are NEVER cancelled
@@ -75,6 +85,9 @@ jobs:
       channel: ${{ steps.resolve.outputs.channel }}
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
+      j9: ${{ steps.resolve.outputs.j9 }}
+      j9_matrix: ${{ steps.resolve.outputs.j9_matrix }}
+      j9_registry_ref: ${{ steps.resolve.outputs.j9_registry_ref }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -176,12 +189,17 @@ jobs:
       - name: Run the tests
         shell: bash
         run: |
+          # Every gated project (lib/targets.ts GATED_PROJECTS) except J9, which runs
+          # third-party code and runs only in j9.yml (ADR § 7).
           args=(--project=smoke --project=cli --project=journeys --grep-invert @j9 --trace off --shard="${{ matrix.shard }}/${{ matrix.shards }}")
           if [ -n "${{ matrix.grep }}" ]; then args+=(--grep "${{ matrix.grep }}"); fi
           npx playwright test "${args[@]}" || echo "playwright exited $? -- the gate result step decides"
 
       - name: Gate result (blocking reds fail the leg; incubating reds do not)
         shell: bash
+        env:
+          # The gate legs' test dirs; J9 is always out of scope (it runs in j9.yml).
+          BEAMTALK_UAT_TEST_DIRS: smoke,cli,journeys
         run: npx tsx scripts/governance/gate-result.ts
 
       - name: Upload the leg's gate result (read by graduate.yml)
@@ -214,9 +232,36 @@ jobs:
             echo "- OTP major: ${{ matrix.otp }} (${{ matrix.otp_role }}-major leg)"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # J9 runs third-party code: isolated jobs with no token permissions and no secrets
+  # (ADR § 7). Do not pass `secrets:` here.
+  j9:
+    name: J9
+    needs: resolve
+    if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true' && needs.resolve.outputs.j9 == 'true'
+    permissions: {}
+    uses: ./.github/workflows/j9.yml
+    with:
+      matrix: ${{ needs.resolve.outputs.j9_matrix }}
+      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      registry-ref: ${{ needs.resolve.outputs.j9_registry_ref }}
+
+  # Reads the J9 artifacts as data; never runs anything from them.
+  j9-report:
+    name: J9 report
+    needs: [resolve, j9]
+    if: always() && needs.resolve.outputs.j9 == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/report.yml
+    with:
+      matrix: ${{ needs.resolve.outputs.j9_matrix }}
+      channel: ${{ needs.resolve.outputs.channel }}
+      version: ${{ needs.resolve.outputs.version }}
+      tag: ${{ needs.resolve.outputs.tag }}
+
   result:
     name: Gate result
-    needs: [resolve, gate]
+    needs: [resolve, gate, j9-report]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -227,6 +272,9 @@ jobs:
           SKIPPED: ${{ needs.resolve.outputs.skipped }}
           RESOLVE: ${{ needs.resolve.result }}
           GATE: ${{ needs.gate.result }}
+          J9: ${{ needs.resolve.outputs.j9 }}
+          J9_REPORT: ${{ needs.j9-report.result }}
+          J9_VERDICT: ${{ needs.j9-report.outputs.verdict }}
         run: |
           if [ "$SUPERSEDED" = "true" ]; then
             echo "superseded: the release moved on; this run is cancelled and files nothing"
@@ -236,5 +284,10 @@ jobs:
             echo "skipped: the rolling release is not published yet"
             exit 0
           fi
-          echo "resolve=$RESOLVE gate=$GATE"
-          [ "$RESOLVE" = "success" ] && [ "$GATE" = "success" ]
+          echo "resolve=$RESOLVE gate=$GATE j9=$J9 j9-report=$J9_REPORT j9-verdict=$J9_VERDICT"
+          [ "$RESOLVE" = "success" ] && [ "$GATE" = "success" ] || exit 1
+          # A blocking J9 red (latest-tag build/test, once graduated) fails the gate; an
+          # incubating or advisory one (new warnings, default branch) never does.
+          if [ "$J9" = "true" ]; then
+            [ "$J9_REPORT" = "success" ] && [ "$J9_VERDICT" = "pass" ]
+          fi

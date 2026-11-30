@@ -155,10 +155,10 @@ async function main(): Promise<void> {
     if (a.red.cls === 'security') continue; // no log leaves the run for a security red
     writeFileSync(join(out, 'reds', `${a.red.fingerprint}.md`), `# ${a.red.test}\n\n- leg: ${a.red.target} OTP ${a.red.otp}\n- step: ${a.red.step || '(none)'}\n\n## Error log (untrusted data)\n\n\`\`\`\n${a.red.detail}\n\`\`\`\n`);
   }
-  // Incubating reds that now have a Bug: linked from targets.toml by a bot PR.
+  // Incubating and advisory reds that now have a Bug: linked from targets.toml by a bot PR.
   const links = outcomes
     .filter((o): o is Extract<Outcome, { kind: 'created' | 'commented' | 'noop' }> => o.kind === 'created' || o.kind === 'commented' || o.kind === 'noop')
-    .filter((o) => o.red.status === 'incubating')
+    .filter((o) => o.red.status === 'incubating' || o.red.status === 'advisory')
     .filter((o) => /^BT-\d+$/.test(o.issue.identifier)) // GitHub-filed Bugs are not linked from targets.toml
     .map((o) => ({ id: o.red.test, issue: o.issue.identifier }));
   writeFileSync(join(out, 'links.json'), JSON.stringify(links, null, 2));

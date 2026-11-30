@@ -8,7 +8,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, appendFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const execP = promisify(execFile);
@@ -357,7 +357,7 @@ export function parseEpmdNames(out: string): string[] {
 /** The first `name` (with Windows executable extensions) in the `PATH`-style list `pathValue`. */
 export function findOnPath(name: string, pathValue: string, platform: NodeJS.Platform = process.platform): string | undefined {
   const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
-  for (const dir of pathValue.split(platform === 'win32' ? ';' : delimiter)) {
+  for (const dir of pathValue.split(platform === 'win32' ? ';' : ':')) {
     if (!dir) continue;
     for (const ext of exts) {
       const p = join(dir, name + ext);

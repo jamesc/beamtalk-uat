@@ -48,6 +48,7 @@ export function findGraduations(targetsText: string, history: NightlyRun[], stre
   if (recent.length < streak) return [];
   const out: Graduation[] = [];
   for (const entry of targets.test) {
+    if (entry.status === 'advisory') continue; // never blocks, so never graduates
     for (const target of entry.targets) {
       if (statusOn(entry, target) === 'blocking') continue;
       if (!(['min', 'max'] as const).some((o) => gatesOn(entry, target, o))) continue;
@@ -83,6 +84,7 @@ export function applyGraduations(targetsText: string, grads: Graduation[]): stri
   for (const [id, newly] of byId) {
     const entry = parseTargets(text).test.find((t) => t.id === id);
     if (!entry) throw new Error(`graduation for unknown test ${id}`);
+    if (entry.status === 'advisory') throw new Error(`${id} is advisory: it never graduates`);
     const blocking = new Set<TargetName>(entry.targets.filter((t) => statusOn(entry, t) === 'blocking'));
     for (const t of newly) blocking.add(t);
     const lines = text.split('\n');
@@ -116,6 +118,7 @@ export function mergeLegs(parts: GateResult[]): GateResult[] {
         results: { ...p.results },
         blocking_failures: [...p.blocking_failures],
         incubating_failures: [...p.incubating_failures],
+        advisory_failures: [...(p.advisory_failures ?? [])],
         unlisted: [...p.unlisted],
         blocking_not_run: [...(p.blocking_not_run ?? [])],
         errors: [...p.errors],
@@ -125,6 +128,7 @@ export function mergeLegs(parts: GateResult[]): GateResult[] {
     for (const [id, o] of Object.entries(p.results)) cur.results[id] = cur.results[id] === 'failed' ? 'failed' : o;
     cur.blocking_failures.push(...p.blocking_failures);
     cur.incubating_failures.push(...p.incubating_failures);
+    cur.advisory_failures.push(...(p.advisory_failures ?? []));
     cur.unlisted.push(...p.unlisted);
     cur.blocking_not_run.push(...(p.blocking_not_run ?? []));
     cur.errors.push(...p.errors);

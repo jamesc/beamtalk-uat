@@ -50,12 +50,16 @@ on `PATH` is that major.
 | `scripts/resolve.ts` | Entry point of the `resolve` job. `scripts/prepare-toolchain.ts` installs the toolchain before `playwright test`. |
 | `tests/harness/` | Tests **of the harness** (project `harness`): resolver, matrix, selector, proc, env, and a nested run that proves the failure bundle and leak checks. |
 | `tests/cli/` | Layer 1 (project `cli`): one file per command, path mirroring it (`new`, `fmt`, `fmt-check`, `lint`, `type-coverage`, `build`, `--help`): global flags, exit codes, stream routing, file-system effects, Zod-validated `--format json`. |
-| `tests/smoke/` | A plumbing smoke against the real bundle (project `smoke`). |
-| `tests/journeys/` | User journeys (ADR § 6, project `journeys`): J1 install (the documented `install.sh`), J2 project lifecycle, `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade), and the interim LSP/MCP tests (`j6-interim`, absorbed into J6 by BT-5322). Adversarial tests arrive in later phases (ADR § 5). |
+| `tests/smoke/` | A plumbing smoke against the real bundle (project `smoke`), and pinned regression fixtures (`regressions.test.ts`). |
+| `tests/journeys/` | User journeys (ADR § 6, project `journeys`): J1 install (the documented `install.sh`), J2 project lifecycle, `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade), the interim LSP/MCP tests (`j6-interim`, absorbed into J6 by BT-5322), and `j9-canaries.test.ts` (downstream canaries, run only in `j9.yml`). Adversarial tests arrive in later phases (ADR § 5). |
 | `fixtures/` | Real Beamtalk packages the journeys copy and drive (`hello_release`: J4). |
 | `lib/release.ts`, `lib/node.ts`, `lib/tls.ts`, `lib/erlterm.ts` | Build a release and drive its launcher (`bin/<n>`, `bin/<n>.cmd`); node readiness, bounded exit and the per-test private epmd; a test CA + `ssl_dist` option file via `openssl`; a reader for the Erlang terms `rpc` prints. |
-| `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) -> `result`. |
+| `lib/registry.ts`, `lib/canary.ts` | J9: the registry index (latest tag, `min-beamtalk`, sharding), the consumer and `--warnings-as-errors` passes, and the per-package records. |
+| `lib/j9-report.ts`, `scripts/j9-report.ts` | The J9 report job: reads the isolated jobs' artifacts as data and computes the result. |
+| `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) + `j9` -> `result`. Also weekly on `latest`. |
 | `.github/workflows/fast-set.yml` | Reusable: the `@fast` tests on one target and OTP role over N shards, with the gate's resolve/superseded/verdict rules. Called by `edge-fast.yml` and `edge-hourly-macos.yml`. |
+| `.github/workflows/j9.yml`, `report.yml` | J9's isolated jobs (`permissions: {}`, no secrets) and the report job that reads their artifacts as data (ADR § 7). |
+| `.github/workflows/edge-hourly.yml` | Hourly, if edge moved: J9 on the latest edge (4 shards) and a `uat/edge/<version>` status on the merged commit. |
 
 ## How a run works
 
@@ -176,6 +180,51 @@ gets no review from any mechanism. It is moot today (agents authenticate as the 
 so the Claude review runs). Widen `claude-review.yml`'s author condition before that
 changes.
 
+## J9: downstream canaries
+
+`tests/journeys/j9-canaries.test.ts` (BT-5310, ADR 0154 § 6) reads every
+`packages/*.toml` of [beamtalk-registry](https://github.com/jamesc/beamtalk-registry), so
+a new package is covered with no edit here. For each package it tests the **latest tag**
+(the highest version in the index) and the **default branch**, records the commit each
+resolved to, and runs two passes on fresh copies of the checkout:
+
+| Test | What | Blocks? |
+| --- | --- | --- |
+| `latest tag › consumer` | `beamtalk build` + `beamtalk test` | blocking-class: `incubating`, then `blocking` once graduated |
+| `latest tag › new warnings` | the same with `--warnings-as-errors`; red only if the consumer pass was green | never (`advisory`) |
+| `default branch › consumer` / `› new warnings` | as above | never (`advisory`) |
+
+A tag whose index entry has `min-beamtalk` newer than the candidate (from
+`beamtalk --version`) is skipped with a note. A red names its first
+`(package, file, diagnostic)`. mint's latest tag carries the BT-5283/BT-5290
+`x isError ifTrue: [^x]` regression.
+
+**Isolation (ADR § 7).** J9 runs third-party code, so it runs only in `j9.yml`:
+`permissions: {}`, no secrets, no cache, and it uploads only `report.json`, the JUnit XML
+and the `j9/*.json` records. `report.yml` is a separate job that parses those as data
+(Zod), computes each leg's result from `targets.toml`, escapes everything it prints, and
+never executes anything it downloaded.
+
+**Triage.** The report job also uploads one `report-j9-<target>-otp<role>-<attempt>`
+artifact per target, shaped like a gate leg's (the merged `report.json` and the gate result
+the report job computed), so `triage.yml` files J9 reds like any other, for Gate runs and
+for `edge-hourly` runs. A J9 red's message names its first `(package, file, diagnostic)`;
+triage decides `toolchain` or `downstream`.
+
+**When it runs.** `edge-hourly.yml`: hourly, only if edge moved (a marker artifact per
+edge version), linux, 4 shards, posting `uat/edge/<version>` on the merged commit.
+`gate.yml`: nightly and release candidates on linux; weekly on `latest` on every target
+(`[[j9.leg]]` in `targets.toml`).
+
+Local run: `BEAMTALK_UAT_J9_PACKAGES=mint,hpack npx playwright test --project=journeys`
+(`BEAMTALK_UAT_J9_SHARD=i/n` for one shard, `BEAMTALK_UAT_REGISTRY=<url|dir>` for
+another index).
+
+**Secret the owner adds:** `BEAMTALK_STATUS_TOKEN` (already used by `uat.yml`): a
+fine-grained token on `jamesc/beamtalk` with *Commit statuses: write*. `edge-hourly`'s
+report job uses it to post `uat/edge/<version>`; without it the status is skipped with a
+notice. It is passed to the report job only, never to a J9 job.
+
 ## Workflow triggers
 
 `gate.yml` runs on `repository_dispatch` `beamtalk-artifact` (the ADR § 3 payload),
@@ -183,6 +232,7 @@ changes.
 release after Phase 0) and `workflow_dispatch` with a selector. `ci.yml` runs the
 harness self-tests (Linux and Windows) and a smoke against `edge` on every PR.
 `governance.yml` runs on every PR and review; `graduate.yml` runs daily.
+`gate.yml` also runs weekly on `latest`; `edge-hourly.yml` runs hourly (J9 on edge).
 
 The fast set (ADR § 10, through `fast-set.yml`): `edge-fast.yml` runs on every
 `beamtalk-artifact` dispatch for the **edge** channel (linux-x86_64, OTP min-major,

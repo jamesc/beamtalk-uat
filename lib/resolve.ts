@@ -25,7 +25,7 @@ import {
 } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
 import { parseSelector, type Selector } from './selector.ts';
-import { archiveExt, loadTargets, type TargetsFile } from './targets.ts';
+import { archiveExt, Cadence as CadenceSchema, loadTargets, type Cadence, type TargetsFile } from './targets.ts';
 
 /** A release asset as the release API reports it. */
 export interface ReleaseAsset {
@@ -432,4 +432,46 @@ export function buildFastMatrix(manifest: Manifest, set: FastSet, targets: Targe
     shards: set.shards,
     name: `${set.target} · OTP ${otp} · ${i + 1}/${set.shards}`,
   }));
+}
+
+/**
+ * Which J9 cadence (ADR § 10) a gate run is: the weekly schedule on `latest`, a nightly,
+ * or a release candidate. An `edge` publish is not one (edge-hourly runs J9 on edge, and
+ * says so with an explicit cadence). Undefined means the run has no J9 legs.
+ */
+export function j9Cadence(ev: { eventName: string; channel: Channel; explicit?: string }): Cadence | undefined {
+  if (ev.explicit) return CadenceSchema.parse(ev.explicit);
+  if (ev.eventName === 'schedule') return 'weekly';
+  if (ev.channel === 'nightly') return 'nightly';
+  if (ev.channel === 'release') return 'release';
+  return undefined;
+}
+
+/**
+ * The J9 legs for `manifest` at `cadence`, per targets.toml's `[[j9.leg]]`. They run in
+ * the isolated j9.yml jobs, never in a gate leg. A target with no archive is skipped,
+ * as in {@link buildMatrix}.
+ */
+export function buildJ9Matrix(manifest: Manifest, cadence: Cadence | undefined, targets: TargetsFile = loadTargets()): MatrixLeg[] {
+  if (!cadence) return [];
+  const legs: MatrixLeg[] = [];
+  for (const leg of targets.j9.leg) {
+    if (!leg.cadences.includes(cadence) || !manifest.toolchains[leg.target]) continue;
+    const def = targets.targets[leg.target];
+    if (!def) throw new Error(`targets.toml: j9 leg for undeclared target ${leg.target}`);
+    const otp = leg.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
+    for (let shard = 1; shard <= leg.shards; shard++) {
+      legs.push({
+        target: leg.target,
+        runner: def.runner,
+        otp,
+        otp_role: leg.otp,
+        grep: '@j9',
+        shard,
+        shards: leg.shards,
+        name: `J9 · ${leg.target} · OTP ${otp}` + (leg.shards > 1 ? ` · ${shard}/${leg.shards}` : ''),
+      });
+    }
+  }
+  return legs;
 }

@@ -1,0 +1,114 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# J9 downstream canaries, ISOLATED (ADR 0154 § 6, § 7; BT-5310)
+# =============================================================
+# Builds and tests every registry package at its latest tag and default branch with the
+# candidate toolchain. That is THIRD-PARTY CODE (a package's build, tests and native
+# deps are its author's), so these jobs:
+#
+#   * run with `permissions: {}`: the job token can do nothing;
+#   * receive no secrets: a caller must not pass `secrets:` (and nothing here reads one);
+#   * use no cache: nothing they write can be restored into another job;
+#   * upload only JUnit and report artifacts (report.json, j9/*.json records).
+#
+# The verdict is NOT computed here (third-party code could have rewritten this checkout
+# before it ran): report.yml reads these artifacts as data in a separate job.
+#
+# Residual risk (BT-5380): third-party code runs as the runner user, so it
+# can tamper with the steps that run after it on this VM (the upload's Actions runtime
+# token can upload artifacts and write caches in this run). Nothing downstream trusts an
+# artifact from here beyond its content as data; hardening the runner itself (an
+# unprivileged user or a container for the test step) is BT-5380.
+#
+# Called by gate.yml (nightly, release, weekly) and edge-hourly.yml.
+
+name: J9 canaries (isolated)
+
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: 'The j9 matrix from the resolve job ({"include": [...]})'
+        required: true
+        type: string
+      artifact:
+        description: "The run's resolve artifact (toolchain archives + manifest.json)"
+        required: true
+        type: string
+      registry-ref:
+        description: 'The registry index commit every shard tests (read once by the resolve job)'
+        required: false
+        type: string
+        default: ''
+
+permissions: {}
+
+jobs:
+  canary:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    permissions: {}
+    # Setup (checkout, npm ci without a cache, OTP, install) plus the 75-min run below
+    # plus the upload: the job must outlive Playwright's global timeout, so a slow shard
+    # still writes and uploads its report (a test cut off by it shows as "did not run").
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.matrix) }}
+    env:
+      BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      BEAMTALK_UAT_OTP: ${{ matrix.otp }}
+      BEAMTALK_UAT_LEG: j9-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
+      BEAMTALK_UAT_J9_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
+      BEAMTALK_UAT_REGISTRY_REF: ${{ inputs.registry-ref }}
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      # No `cache: npm`: a cache saved from this job could be restored into another one.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+
+      - name: Download the run's artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ inputs.artifact }}
+          path: resolved
+
+      # setup-beam reads the OTP builds index; it gets this job's token, which has no
+      # permissions (`permissions: {}`), and only this step sees it. No tool cache save.
+      - name: Install Erlang/OTP ${{ matrix.otp }}
+        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          version-type: loose
+
+      - name: Install the toolchain from the artifact
+        shell: bash
+        run: npm run install-toolchain
+
+      # Playwright's exit code is not the result: report.yml decides from targets.toml.
+      # The run budget is J9's own: four tests in order over this shard's slice of the
+      # index (on linux today, ~2 min each for ~3 packages), well inside the job timeout.
+      - name: Run J9 (third-party code from here on)
+        shell: bash
+        run: |
+          npx playwright test --project=journeys --grep @j9 --trace off --global-timeout=4500000 \
+            || echo "playwright exited $? -- the report job decides"
+
+      - name: Upload JUnit and report (data for the report job)
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: j9-report-${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}of${{ matrix.shards }}
+          path: |
+            test-results/report.json
+            test-results/junit-*.xml
+            test-results/j9/*.json
+          retention-days: 14
+          if-no-files-found: warn
+          overwrite: true
