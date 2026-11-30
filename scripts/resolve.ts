@@ -62,7 +62,6 @@ import {
 } from '../lib/resolve.ts';
 
 function output(k: string, v: string): void {
-  console.log(`${k}=${v}`);
   writeOutput(k, v);
 }
 

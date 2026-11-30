@@ -19,7 +19,6 @@ import { writeOutput } from '../lib/gh-output.ts';
 import { HandshakeInput, planHandshake } from '../lib/handshake.ts';
 
 function output(k: string, v: string): void {
-  console.log(`${k}=${v}`);
   writeOutput(k, v.replace(/[\r\n]/g, ' '));
 }
 const cmd = (s: string) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');

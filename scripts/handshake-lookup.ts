@@ -13,7 +13,6 @@ import { writeOutput } from '../lib/gh-output.ts';
 import { ARTIFACT_PAGE_SIZE, findHandshakeAttempt, type RunArtifact } from '../lib/handshake.ts';
 
 function output(k: string, v: string): void {
-  console.log(`${k}=${v}`);
   writeOutput(k, v);
 }
 

@@ -45,7 +45,6 @@ function readData(path: string): string | undefined {
 }
 
 function output(k: string, v: string): void {
-  console.log(`${k}=${v}`);
   writeOutput(k, v);
 }
 

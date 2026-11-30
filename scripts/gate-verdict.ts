@@ -22,7 +22,6 @@ import { LegResultFile, parseLegResultArtifact, runVerdict, type PlannedLeg, typ
 import { TargetName } from '../schemas/index.ts';
 
 function output(k: string, v: string): void {
-  console.log(`${k}=${v}`);
   writeOutput(k, v);
 }
 function summary(md: string): void {

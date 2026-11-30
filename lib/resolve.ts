@@ -122,8 +122,8 @@ export type ResolveInput =
 
 const TOOLCHAIN_RE = /^beamtalk-(?!ide-)([^/]+)-(linux-x86_64|macos-arm64|macos-x86_64|windows-x86_64)\.(tar\.gz|zip)$/;
 
-/** What the version in a caller-built archive name may contain (BT-5427): semver plus edge/nightly build identifiers. */
-export const LOCAL_VERSION_RE = /^[0-9A-Za-z.+_-]+$/;
+/** What the version in a caller-built archive name may contain (BT-5427): semver plus edge/nightly build identifiers; starts alphanumeric, so never a flag. */
+export const LOCAL_VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+_-]*$/;
 
 /** A VS Code extension package (BT-5323); resolve carries it with the toolchain archives. */
 export const isVsix = (name: string): boolean => /\.vsix$/i.test(name);

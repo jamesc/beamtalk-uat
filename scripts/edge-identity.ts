@@ -19,6 +19,5 @@ const dir = process.argv[2] ?? 'resolved';
 const info = await installFromManifest(dir, 'linux-x86_64', join(mkdtempSync(join(tmpdir(), 'btuat-edge-')), 'install'));
 const id = edgeIdentity(info.version);
 for (const [k, v] of Object.entries(id)) {
-  console.log(`${k}=${v}`);
   writeOutput(k, v);
 }

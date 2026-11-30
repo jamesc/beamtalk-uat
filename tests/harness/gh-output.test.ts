@@ -33,11 +33,24 @@ test('a multiline value does not produce a second output', async () => {
   expect(outputNames(await readFile(f, 'utf8'))).toEqual(['version']);
 });
 
+test('a refused value is not echoed to stdout either (the runner reads `::` commands there)', () => {
+  const real = process.stdout.write;
+  const seen: string[] = [];
+  process.stdout.write = ((c: string | Uint8Array) => (seen.push(String(c)), true)) as typeof process.stdout.write;
+  try {
+    expect(() => writeOutput('description', 'x\n::stop-commands::tok', undefined)).toThrow(/line break/);
+    writeOutput('description', 'fine', undefined);
+  } finally {
+    process.stdout.write = real;
+  }
+  expect(seen).toEqual(['description=fine\n']);
+});
+
 test('an output name that is not an identifier is refused', () => {
   for (const n of ['', 'a=b', 'a\nb', '1a', 'a b']) expect(() => formatOutput(n, 'v'), JSON.stringify(n)).toThrow(/bad output name/);
 });
 
-test('no script writes to GITHUB_OUTPUT except through lib/gh-output.ts', async () => {
+test('nothing in scripts/ or lib/ names GITHUB_OUTPUT except lib/gh-output.ts', async () => {
   const { readFileSync } = await import('node:fs');
   const files: string[] = [];
   const walk = async (d: string): Promise<void> => {
@@ -47,6 +60,8 @@ test('no script writes to GITHUB_OUTPUT except through lib/gh-output.ts', async 
     }
   };
   await walk(join(import.meta.dirname, '..', '..', 'scripts'));
+  await walk(join(import.meta.dirname, '..', '..', 'lib'));
   expect(files.length).toBeGreaterThan(5);
-  for (const f of files) expect(readFileSync(f, 'utf8'), f).not.toMatch(/appendFileSync\([^)]*GITHUB_OUTPUT/);
+  // GITHUB_OUTPUT is named only by the writer itself, however a script might open the file
+  for (const f of files.filter((f) => !f.endsWith(join('lib', 'gh-output.ts')))) expect(readFileSync(f, 'utf8'), f).not.toMatch(/env(\.|\[\s*['"])GITHUB_OUTPUT/);
 });

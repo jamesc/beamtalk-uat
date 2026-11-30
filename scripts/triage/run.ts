@@ -178,11 +178,9 @@ async function main(): Promise<void> {
   const rerun = outcomes.some((o) => o.kind === 'rerun');
   writeFileSync(join(out, 'rerun'), String(rerun));
   const failed = outcomes.filter((o) => o.kind === 'error');
-  if (process.env.GITHUB_OUTPUT) {
-    writeOutput('rerun', String(rerun));
-    writeOutput('links', String(links.length));
-    writeOutput('created', String(outcomes.filter((o) => o.kind === 'created').length));
-  }
+  writeOutput('rerun', String(rerun));
+  writeOutput('links', String(links.length));
+  writeOutput('created', String(outcomes.filter((o) => o.kind === 'created').length));
   if (failed.length) process.exitCode = 1; // after every output is written
 }
 

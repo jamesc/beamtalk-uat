@@ -12,8 +12,13 @@ export function formatOutput(name: string, value: string): string {
   return `${name}=${value}\n`;
 }
 
-/** Append one output to `file` (default `$GITHUB_OUTPUT`; a no-op when neither is set). */
+/**
+ * Append one output to `file` (default `$GITHUB_OUTPUT`) and echo the line to stdout. The echo comes
+ * AFTER validation: the runner reads stdout for `::` workflow commands, so a raw value logged first
+ * would be an injection of its own.
+ */
 export function writeOutput(name: string, value: string, file: string | undefined = process.env.GITHUB_OUTPUT): void {
   const line = formatOutput(name, value); // validate even with no file, so a local run fails like CI
+  process.stdout.write(line);
   if (file) appendFileSync(file, line);
 }

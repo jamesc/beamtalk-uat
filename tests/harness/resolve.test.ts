@@ -301,7 +301,7 @@ test.describe('local artifact (a caller-built bundle, pr-gate.yml)', () => {
   // Windows cannot store control characters in a file name, so there the list is the part of it
   // a Windows file system can hold; the validation itself is the same code.
   test('an archive whose version holds a line break, control character or whitespace is refused', async () => {
-    const hostile = ['0.9.0 pr', '0.9.0;rm', '0.9.0$(id)', "0.9.0'x", '0.9.0%0a', ...(process.platform === 'win32' ? [] : ['0.9.0\nevil=1', '0.9.0\r\nevil=1', '0.9.0\tx', '0.9.0\u001bx'])];
+    const hostile = ['--help', '-', '.hidden', '+x', '0.9.0 pr', '0.9.0;rm', '0.9.0$(id)', "0.9.0'x", '0.9.0%0a', ...(process.platform === 'win32' ? [] : ['0.9.0\nevil=1', '0.9.0\r\nevil=1', '0.9.0\tx', '0.9.0\u001bx'])];
     for (const v of hostile) {
       const name = archiveName('linux-x86_64', v);
       const err = await run({ [name]: BYTES }, sha(BYTES)).catch((e) => e);
