@@ -118,6 +118,9 @@ export type ResolveInput =
 
 const TOOLCHAIN_RE = /^beamtalk-(?!ide-)([^/]+)-(linux-x86_64|macos-arm64|macos-x86_64|windows-x86_64)\.(tar\.gz|zip)$/;
 
+/** A VS Code extension package (BT-5323); resolve carries it with the toolchain archives. */
+export const isVsix = (name: string): boolean => /\.vsix$/i.test(name);
+
 /** Which target a toolchain archive is for, or null (IDE archives, .vsix, ...). */
 export function toolchainTarget(name: string): TargetName | null {
   const m = TOOLCHAIN_RE.exec(name);
@@ -215,7 +218,8 @@ async function plan(input: ResolveInput, src: ReleaseSource, scratch: string): P
   const listed = await src.listAssets(tag);
   const expected = new Map<string, string | null>();
   for (const a of listed) {
-    if (toolchainTarget(a.name) === null) continue;
+    // The toolchain archives, plus the extension package when the release carries one (BT-5323).
+    if (toolchainTarget(a.name) === null && !isVsix(a.name)) continue;
     const digest = a.digest?.startsWith('sha256:') ? a.digest.slice(7).toLowerCase() : null;
     if (digest && /^[0-9a-f]{64}$/.test(digest)) {
       expected.set(a.name, digest);

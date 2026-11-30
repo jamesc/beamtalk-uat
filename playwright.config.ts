@@ -58,6 +58,13 @@ export default defineConfig({
       testDir: 'tests/journeys',
       testMatch: '*.test.ts',
     },
+    // Editors (ADR 0154 § 6, BT-5323): the candidate .vsix in a real VS Code. First-party code, so it
+    // runs in the normal gate legs; linux gets a virtual display from the test itself.
+    {
+      name: 'editors',
+      testDir: 'tests/editors',
+      testMatch: '*.test.ts',
+    },
     // J1 unflagged after a promotion (BT-5314): runs ONLY in post-promotion.yml, against the
     // promoted tag. Never a gate project: during a candidate's gate `releases/latest` is the
     // previous release. Listed in targets.toml (lib/targets.ts LISTED_PROJECTS) for triage.
