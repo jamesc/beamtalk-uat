@@ -10,6 +10,7 @@
 //   RESOLVE       needs.resolve.result
 //   SUPERSEDED / SKIPPED   the resolve job's outputs
 //   J9 / J9_REPORT / J9_VERDICT   whether the run had J9 legs, the report job's result, its verdict
+//   PERF / PERF_REPORT / PERF_VERDICT   whether the run had perf legs, perf.yml's result, its report's verdict
 //
 // Writes `result` to GITHUB_OUTPUT (success, failure, inconclusive, or superseded / skipped
 // when there is nothing to decide) and verdict.json, and exits 0: the workflow's next step
@@ -62,6 +63,7 @@ const v = runVerdict({
   planned,
   found,
   j9: process.env.J9 === 'true' ? { job: process.env.J9_REPORT || 'unknown', verdict: process.env.J9_VERDICT || '' } : undefined,
+  perf: process.env.PERF === 'true' ? { job: process.env.PERF_REPORT || 'unknown', verdict: process.env.PERF_VERDICT || '' } : undefined,
 });
 writeFileSync('verdict.json', JSON.stringify(v, null, 2));
 const md = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/`/g, "'").slice(0, 500);

@@ -13,6 +13,12 @@
  *   OUT_DIR         where to write assets/ + manifest.json (default: resolved)
  *   J9_CADENCE      edge-hourly|nightly|release|weekly: force the J9 cadence (else derived)
  *
+ * Perf (BT-5321): `perf_matrix` is targets.toml's [[perf.leg]] at the J9 cadence (none on an
+ * edge run), and `perf_baseline` the previous stable release resolved into BASELINE_DIR.
+ *   PERF_CADENCE    nightly|release|weekly: force the perf cadence (ci.yml's check on edge)
+ *   PERF_TARGETS    comma list: keep only these targets' perf legs
+ *   BASELINE_DIR    where to write the baseline's assets/ + manifest.json (default: baseline)
+ *
  * Fast set (fast-set.yml): with FAST_TARGET set, the matrix is the `@fast` tests on
  * that one target instead of targets.toml's legs, and `toolchain_sha256` (the
  * target archive's hash, which names the build) is output for once-per-build runs.
@@ -38,6 +44,7 @@ import { GIT_SAFE } from '../lib/canary.ts';
 import { lsRemoteHead, registrySource } from '../lib/registry.ts';
 import { githubSource } from '../lib/github.ts';
 import { TargetName } from '../schemas/index.ts';
+import { Cadence as CadenceSchema } from '../lib/targets.ts';
 import {
   NotPublishedError,
   SupersededError,
@@ -47,6 +54,8 @@ import {
   buildPostPromotionMatrix,
   inputFromEvent,
   j9Cadence,
+  buildPerfMatrix,
+  previousStable,
   resolve,
   resolveLocalArtifact,
   type FastSet,
@@ -109,6 +118,16 @@ async function main(): Promise<void> {
       });
       output('j9_registry_ref', ref);
     }
+    // User-level perf (BT-5321): one dedicated isolated job per target, on the J9 cadences
+    // (never edge). PERF_CADENCE forces one (ci.yml's perf check on edge), PERF_TARGETS keeps
+    // only the named targets. The previous stable release is resolved here, by this trusted
+    // job, as the paired ratio's baseline: a separate artifact the perf jobs install from.
+    const perfCadence = process.env.PERF_CADENCE ? CadenceSchema.parse(process.env.PERF_CADENCE) : cadence;
+    const keep = process.env.PERF_TARGETS?.split(',').map((t) => t.trim()).filter(Boolean);
+    const perf = postPromotion || fast ? [] : buildPerfMatrix(manifest, perfCadence).filter((l) => !keep || keep.includes(l.target));
+    output('perf_matrix', JSON.stringify({ include: perf }));
+    output('perf', perf.length ? 'true' : 'false');
+    output('perf_baseline', perf.length ? await resolveBaseline(manifest.version) : '');
     if (manifest.unverified.length) {
       console.log(`::warning::no independent sha256 for: ${manifest.unverified.join(', ')}`);
     }
@@ -119,6 +138,7 @@ async function main(): Promise<void> {
       output('skipped', 'true');
       output('matrix', JSON.stringify({ include: [] }));
       output('j9', 'false');
+      output('perf', 'false');
       return;
     }
     if (e instanceof SupersededError) {
@@ -127,9 +147,30 @@ async function main(): Promise<void> {
       output('skipped', 'false');
       output('matrix', JSON.stringify({ include: [] }));
       output('j9', 'false');
+      output('perf', 'false');
       return; // exit 0: the workflow cancels the run; nothing is filed
     }
     throw e;
+  }
+}
+
+/**
+ * Resolve the previous stable release into BASELINE_DIR (assets + manifest, every hash
+ * checked as for the candidate). The ratio is a diagnostic, so any failure is a warning and
+ * the perf jobs run without a baseline. Returns the baseline's tag, or ''.
+ */
+async function resolveBaseline(version: string): Promise<string> {
+  try {
+    const prev = previousStable(version, (await githubSource.stableTags?.()) ?? []);
+    if (!prev) {
+      console.log(`::notice title=perf baseline::no stable release older than ${version}; perf runs without a paired ratio`);
+      return '';
+    }
+    await resolve({ kind: 'selector', selector: { kind: 'version', tag: prev } }, githubSource, process.env.BASELINE_DIR || 'baseline');
+    return prev;
+  } catch (e) {
+    console.log(`::warning title=perf baseline::${(e as Error).message.split('\n')[0]}; perf runs without a paired ratio`);
+    return '';
   }
 }
 

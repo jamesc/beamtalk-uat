@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Grain storage at shape version 1. J5 hot-reloads version 2 into one node, and both nodes
+/// must then announce the skew (ADR 0126 § 5.3).
+Actor subclass: Silo
+  shapeVersion: 1
+  state: grain = 0
+
+  fill => self.grain := self.grain + 1

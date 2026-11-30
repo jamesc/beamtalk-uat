@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A crop. Its class object is what crosses the wire: `grownOn` answers the node it runs on.
+Object subclass: Crop
+
+  class grownOn => Node current name

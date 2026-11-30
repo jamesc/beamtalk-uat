@@ -1,0 +1,22 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# J5's cluster fixture (ADR 0154 § 6, BT-5324): a farm service whose release runs as two
+# nodes. The supervisor starts two named actors on each node: `Barn`, which the other node
+# sends to by name, and `Watchtower`, which records the node's cluster announcements.
+# `Farm` holds the operator's entry points, run with the launcher's `rpc` verb.
+#
+# `include-compiler = true` (ADR 0125 § 1.5) makes this a live-image release, so a class can
+# be hot-reloaded into a running node (`Farm reload:`). That is what J5's skew step does.
+
+[package]
+name = "farm_cluster"
+version = "1.0.0"
+
+[application]
+supervisor = "FarmClusterSup"
+
+[dependencies]
+
+[release]
+include-compiler = true

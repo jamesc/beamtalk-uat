@@ -1,0 +1,511 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// The perf layer's plumbing (BT-5321) tested hermetically: the perf legs (one per target,
+// never edge), the previous stable release, perf.yml's isolation (ADR § 7), the trusted
+// report (it recomputes every gate; a breach is a `performance` red that blocks only once
+// graduated), the run verdict, triage, the benchmark runner, sides and the REPL timings.
+
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { BENCHMARKS, buildRecord, GATED_TARGETS, MULTIPLIER_ENV } from '../../lib/bench.ts';
+import { classify } from '../../lib/classify.ts';
+import { runVerdict } from '../../lib/gate-result.ts';
+import { UatEnv } from '../../lib/env.ts';
+import { Uat } from '../../lib/index.ts';
+import { buildPerfReport, CI_RUNNER_CLASS, PERF_FILE, perfArtifact, perfArtifactDir, perfTriageLegs, testIdFor, type PerfLegInput } from '../../lib/perf-report.ts';
+import { loadBaseline, prepareBaseline, replTimings, runBenchmark, Side, waitForFewer } from '../../lib/perf.ts';
+import { findProcessesMentioning, Transcript } from '../../lib/proc.ts';
+import { runInPty } from '../../lib/pty.ts';
+import { buildPerfMatrix, j9Cadence, previousStable, type MatrixLeg } from '../../lib/resolve.ts';
+import { hostTarget, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PROJECT, THIRDPARTY_TAG } from '../../lib/targets.ts';
+import { extractReds } from '../../lib/triage.ts';
+import type { Manifest, ThresholdsFile } from '../../schemas/index.ts';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const WF = (f: string) => readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
+const noComments = (s: string) => s.replace(/^\s*#.*$/gm, '');
+const ALL = { toolchains: { 'linux-x86_64': 'a', 'macos-arm64': 'b', 'macos-x86_64': 'c', 'windows-x86_64': 'd' }, otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
+const realTargets = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+
+// ── the legs ───────────────────────────────────────────────────────────────
+
+test('perf: linux and macos-arm64 on every nightly; every target on a release candidate and weekly; never edge', () => {
+  const legs = (c: Parameters<typeof buildPerfMatrix>[1]) => buildPerfMatrix(ALL, c).map((l) => `${l.target}/${l.otp_role}`);
+  expect(legs('nightly')).toEqual(['linux-x86_64/min', 'macos-arm64/max']);
+  for (const c of ['release', 'weekly'] as const) expect(legs(c)).toEqual(['linux-x86_64/min', 'macos-arm64/max', 'macos-x86_64/min', 'windows-x86_64/max']);
+  expect(legs('edge-hourly')).toEqual([]);
+  expect(legs(undefined)).toEqual([]);
+  // An edge publish to the gate has no cadence, so no perf legs.
+  expect(buildPerfMatrix(ALL, j9Cadence({ eventName: 'repository_dispatch', channel: 'edge' }))).toEqual([]);
+  // One dedicated job per target: unsharded, the perf tag only, named for the report.
+  for (const l of buildPerfMatrix(ALL, 'weekly')) {
+    expect(l).toMatchObject({ grep: '@perf', suite: 'perf', shard: 1, shards: 1 });
+    expect(l.name).toBe(`Perf · ${l.target} · OTP ${l.otp}`);
+  }
+  // A target with no archive is skipped.
+  expect(buildPerfMatrix({ ...ALL, toolchains: { 'linux-x86_64': 'a' } } as unknown as Manifest, 'weekly').map((l) => l.target)).toEqual(['linux-x86_64']);
+});
+
+test('targets.toml refuses a perf leg on edge, or a sharded one', () => {
+  const add = (leg: string) => realTargets.replace('[[perf.leg]]\ntarget = "linux-x86_64"', `[[perf.leg]]\n${leg}\n\n[[perf.leg]]\ntarget = "linux-x86_64"`);
+  expect(() => parseTargets(add('target = "linux-x86_64"\notp = "max"\ncadences = ["edge-hourly"]'))).toThrow(/edge runs skip perf/);
+  expect(() => parseTargets(add('target = "linux-x86_64"\notp = "max"\ncadences = ["nightly"]\nshards = 2'))).toThrow(/one dedicated job per target/);
+});
+
+test('the previous stable release is the highest stable tag older than the candidate', () => {
+  const tags = ['v0.4.0', 'v0.6.0', 'v0.5.2', 'v0.10.0-rc.1', 'nightly', 'edge', 'v0.5.10'];
+  expect(previousStable('0.7.0', tags)).toBe('v0.6.0');
+  expect(previousStable('0.7.0-edge+abc', tags)).toBe('v0.6.0');
+  // the weekly run on `latest`: the release before it
+  expect(previousStable('v0.6.0', tags)).toBe('v0.5.10');
+  expect(previousStable('0.6.0-nightly.20261130', tags)).toBe('v0.5.10');
+  expect(previousStable('0.4.0', tags)).toBeUndefined();
+  expect(previousStable('1.0.0', [])).toBeUndefined();
+  // a rolling selector (the manifest's version is the tag): newer than every stable release
+  expect(previousStable('edge', tags)).toBe('v0.6.0');
+  expect(previousStable('nightly', tags)).toBe('v0.6.0');
+  expect(previousStable('edge', [])).toBeUndefined();
+});
+
+// ── isolation (ADR § 7) ────────────────────────────────────────────────────
+
+test('perf.yml: dedicated jobs with no permissions, no secrets, no cache, data-only uploads', () => {
+  const yml = noComments(WF('perf.yml'));
+  expect(yml).not.toMatch(/secrets\./);
+  expect(yml).toMatch(/^permissions: \{\}$/m);
+  const perfJob = /\n  perf:\n([\s\S]*?)\n  report:\n/.exec(yml)![1]!;
+  expect(perfJob).toContain('permissions: {}');
+  expect(perfJob).not.toContain('cache:');
+  expect(perfJob).toContain('persist-credentials: false');
+  // runs the bench project, the perf tag only (from the matrix, via env, allow-listed), one worker
+  expect(perfJob).toContain('--project=bench --grep "$SUITE_GREP" --workers=1');
+  expect(perfJob).toContain('SUITE_GREP: ${{ matrix.grep }}');
+  expect(/case "\$SUITE_GREP" in ([^)]+)\)/.exec(perfJob)![1]).toBe(ISOLATED_SUITES.perf.grep);
+  // the runner class the report judges with
+  expect(perfJob).toContain(`BEAMTALK_UAT_RUNNER_CLASS: ${CI_RUNNER_CLASS}`);
+  // ...never the multiplier override
+  expect(yml).not.toContain(MULTIPLIER_ENV);
+  // uploads only report data, under the name the report reads
+  const leg = buildPerfMatrix(ALL, 'weekly')[2]!;
+  const name = /name: (perf-report-\$\{\{.*)/.exec(perfJob)![1]!.replace('${{ matrix.target }}', leg.target).replace('${{ matrix.otp_role }}', leg.otp_role);
+  expect(name).toBe(perfArtifact(leg));
+  expect(perfJob).toMatch(/path: \|\n\s+test-results\/report\.json\n\s+test-results\/junit-\*\.xml\n\s+test-results\/bench\/\*\.json\n/);
+  // the report job reads them as data, with read-only contents
+  const report = yml.slice(yml.indexOf('\n  report:\n'));
+  expect(report).toContain('contents: read');
+  expect(report).toContain('npx tsx scripts/perf-report.ts');
+  expect(report).not.toContain('playwright test');
+});
+
+test('every caller of perf.yml passes no secrets; only gate.yml and ci.yml call it; no edge workflow does', () => {
+  for (const f of ['gate.yml', 'ci.yml']) {
+    const job = /\n  (perf|perf-edge):\n([\s\S]*?)(?=\n  [\w-]+:\n|$)/.exec(noComments(WF(f)))![2]!;
+    expect(job, f).toContain('uses: ./.github/workflows/perf.yml');
+    expect(job, f).not.toContain('secrets');
+  }
+  for (const f of ['edge-hourly.yml', 'edge-fast.yml', 'edge-hourly-macos.yml', 'fast-set.yml', 'j9.yml', 'post-promotion.yml']) {
+    expect(WF(f), f).not.toContain('perf.yml');
+    expect(WF(f), f).not.toContain('--project=bench');
+  }
+  // gate.yml runs perf only when resolve built perf legs (none on edge), and the result reads its verdict
+  const gate = WF('gate.yml');
+  expect(gate).toContain("needs.resolve.outputs.perf == 'true'");
+  expect(gate).toContain('BASELINE_DIR: baseline');
+});
+
+test('the perf suite is an isolated suite in its own project, listed and tagged', () => {
+  expect(ISOLATED_SUITES.perf).toEqual({ file: 'bench/perf.test.ts', grep: '@perf', workflow: 'perf.yml' });
+  expect(PERF_FILE.startsWith(`${PERF_PROJECT}/`)).toBe(true);
+  expect(LISTED_PROJECTS).toContain(PERF_PROJECT);
+  const src = readFileSync(join(ROOT, 'tests', PERF_FILE), 'utf8');
+  const calls = [...src.matchAll(/^test\('([^']+)', (\{[^}]*\})/gm)];
+  expect(calls).toHaveLength(BENCHMARKS.length);
+  for (const [, , opts] of calls) expect(opts).toBe(`{ tag: ['${ISOLATED_SUITES.perf.grep}', '${THIRDPARTY_TAG}'] }`);
+});
+
+test('every benchmark has exactly one test, listed incubating on every target', () => {
+  const t = loadTargets();
+  const perf = t.test.filter((x) => x.id.startsWith(`${PERF_FILE}::`));
+  expect(perf).toHaveLength(BENCHMARKS.length);
+  for (const b of BENCHMARKS) {
+    const id = testIdFor(b, t);
+    expect(id, b).toBeDefined();
+    expect(perf.filter((x) => x.id.startsWith(`${PERF_FILE}::${b}: `)), b).toHaveLength(1);
+  }
+  for (const x of perf) {
+    expect(x.status, x.id).toBe('incubating');
+    expect(x.targets).toEqual(['linux-x86_64', 'macos-arm64', 'macos-x86_64', 'windows-x86_64']);
+    expect(x.exclude).toEqual([]);
+  }
+});
+
+// ── the trusted report ─────────────────────────────────────────────────────
+
+const LEG: MatrixLeg = buildPerfMatrix(ALL, 'weekly')[0]!;
+const NONE: ThresholdsFile = { multiplier: {}, threshold: {} };
+const GATED: ThresholdsFile = { multiplier: { [CI_RUNNER_CLASS]: 1 }, threshold: { 'lsp.hover': { 'linux-x86_64': 20 } } };
+
+/** A report.json in Playwright's shape: every perf test with `status` (default expected). */
+function perfReport(status: Partial<Record<string, 'expected' | 'unexpected'>> = {}): string {
+  const specs = loadTargets()
+    .test.filter((x) => x.id.startsWith(`${PERF_FILE}::`))
+    .map((x) => {
+      const title = x.id.split('::')[1]!;
+      const b = BENCHMARKS.find((n) => title.startsWith(`${n}: `))!;
+      return { title, file: PERF_FILE, tests: [{ status: status[b] ?? 'expected', results: [{ status: 'passed' }] }] };
+    });
+  return JSON.stringify({ suites: [{ title: PERF_FILE, file: PERF_FILE, specs }] });
+}
+
+/** Every benchmark's record (report-only, as a perf job with empty thresholds writes it). */
+function records(over: Partial<Record<string, unknown>> = {}): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const b of BENCHMARKS) {
+    const rec =
+      over[b] ??
+      buildRecord({
+        benchmark: b,
+        measures: 'x',
+        target: 'linux-x86_64',
+        runnerClass: CI_RUNNER_CLASS,
+        versions: { candidate: 'beamtalk 0.7.0', baseline: 'beamtalk 0.6.0' },
+        runs: { candidate: { warmup: [40, 40], samples: [30, 30, 30, 40, 40] }, baseline: { warmup: [10, 10], samples: [10, 10, 10, 10, 10] } },
+        thresholds: NONE,
+        multiplier: { source: 'none' },
+      });
+    out[`${b}.json`] = JSON.stringify(rec);
+  }
+  return out;
+}
+
+test('report-only: every benchmark reported, the paired ratio shown, nothing gates', () => {
+  const r = buildPerfReport([{ leg: LEG, report: perfReport(), records: records() }], loadTargets(), NONE);
+  expect(r.verdict).toBe('pass');
+  expect(r.complete).toBe(true);
+  expect(r.breaches).toEqual([]);
+  expect(r.rows).toHaveLength(14);
+  expect(r.rows[0]!.record.ratio).toBe(3);
+  expect(r.summary).toContain('| linux-x86_64 | lsp.hover | 30.0 | 40.0 | 40.0 | 10.0 (beamtalk 0.6.0) | 3.000 | – | report-only |');
+});
+
+test('the report job recomputes the gate: a breach is a performance red, incubating until graduated', () => {
+  const hover = testIdFor('lsp.hover', loadTargets())!;
+  const inputs: PerfLegInput[] = [{ leg: LEG, report: perfReport(), records: records() }];
+  const r = buildPerfReport(inputs, loadTargets(), GATED);
+  // The perf job wrote report-only and its test passed; the trusted thresholds say breach.
+  expect(r.breaches).toEqual(['[linux-x86_64] lsp.hover: breach: p75 40.0 ms vs 20.0 ms x 1 (thresholds) = 20.0 ms']);
+  expect(r.legs[0]!.incubating_failures).toEqual([hover]);
+  expect(r.legs[0]!.failure_classes![hover]).toBe('performance');
+  expect(r.legs[0]!.errors).toContain(`${LEG.name}: lsp.hover: gate: the record says report-only, recomputed breach (breach: p75 40.0 ms vs 20.0 ms x 1 (thresholds) = 20.0 ms)`);
+  // incubating: reported, never the verdict (third-party code must not block another way)
+  expect(r.verdict).toBe('pass');
+  // triage files it as a performance Bug: the re-serialised report carries the red
+  const [t] = perfTriageLegs(inputs, r, { channel: 'release', version: '0.7.0', tag: 'v0.7.0' });
+  expect(t!.dir).toBe('report-perf-linux-x86_64-otpmin');
+  const reds = extractReds(t!.report as never, loadTargets(), { target: 'linux-x86_64', otp: 'min' }, 1);
+  expect(reds.map((x) => [x.test, x.cls, x.status])).toEqual([[hover, 'performance', 'incubating']]);
+  // Graduated on linux, the same breach fails the verdict: a release-candidate breach blocks.
+  const grad = realTargets.replace(`id = "${hover}"\n# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).\nstatus = "incubating"`, `id = "${hover}"\nstatus = "blocking"`);
+  expect(grad).not.toBe(realTargets);
+  const g = buildPerfReport(inputs, parseTargets(grad), GATED);
+  expect(g.legs[0]!.blocking_failures).toEqual([hover]);
+  expect(g.verdict).toBe('fail');
+  expect(runVerdict({ resolve: 'success', planned: [], found: [], perf: { job: 'success', verdict: g.verdict } }).result).toBe('failure');
+});
+
+test('the report is incomplete when a benchmark did not run or left no record, and a malformed record is an error', () => {
+  const recs = records();
+  delete recs['cluster.send.json'];
+  recs['lsp.hover.json'] = '{"benchmark": "lsp.hover"}';
+  const r = buildPerfReport([{ leg: LEG, report: perfReport(), records: recs }], loadTargets(), NONE);
+  expect(r.complete).toBe(false);
+  expect(r.verdict).toBe('pass'); // all incubating
+  const errs = r.legs[0]!.errors.join('\n');
+  expect(errs).toMatch(/record lsp\.hover\.json is malformed/);
+  expect(errs).toContain(`${testIdFor('cluster.send', loadTargets())} passed but wrote no record`);
+  // no report at all
+  const none = buildPerfReport([{ leg: LEG, records: {} }], loadTargets(), NONE);
+  expect(none.legs[0]!.errors[0]).toMatch(/no report\.json/);
+  expect(none.complete).toBe(false);
+});
+
+test('waitForFewer waits for a registration to go, keeps another side\'s, and never reads an unaskable epmd as gone', async () => {
+  // this side's workspace deregisters on the third poll; the other side's stays
+  let polls = 0;
+  const regs = async () => (++polls < 3 ? ['beamtalk_workspace_a', 'beamtalk_workspace_b'] : ['beamtalk_workspace_b']);
+  expect(await waitForFewer(regs, 2, 5, 10)).toEqual(['beamtalk_workspace_b']);
+  expect(polls).toBe(3);
+  // a registration that never goes: the last result, after the deadline
+  const stuck = await waitForFewer(async () => ['beamtalk_workspace_a'], 1, 0.05, 10);
+  expect(stuck).toEqual(['beamtalk_workspace_a']);
+  // an epmd that cannot be asked is never "fewer"
+  expect(await waitForFewer(async () => ['cannot check epmd: no epmd'], 1, 0.05, 10)).toHaveLength(1);
+  // nothing registered before: nothing to wait for
+  let calls = 0;
+  await waitForFewer(async () => (calls++, []), 0, 5, 10);
+  expect(calls).toBe(1);
+});
+
+test('a leg artifact is found in its own directory, or in the root when it was the only one downloaded', () => {
+  const leg = { target: 'linux-x86_64', otp_role: 'min' } as const;
+  const has = (paths: string[]) => (p: string) => paths.includes(p.replace(/\\/g, '/'));
+  expect(perfArtifactDir('a', leg, 2, has(['a/perf-report-linux-x86_64-otpmin']))).toBe(join('a', 'perf-report-linux-x86_64-otpmin'));
+  // download-artifact with a pattern that matched ONE artifact extracts it into `a` itself
+  expect(perfArtifactDir('a', leg, 1, has(['a/report.json']))).toBe('a');
+  expect(perfArtifactDir('a', leg, 1, has(['a/bench']))).toBe('a');
+  // with several legs a file in the root is never one leg's
+  expect(perfArtifactDir('a', leg, 2, has(['a/report.json']))).toBe(join('a', 'perf-report-linux-x86_64-otpmin'));
+});
+
+test('the run verdict: a failed perf verdict fails the run; an unobserved one is inconclusive; a failed incubating leg job is neither', () => {
+  const base = { resolve: 'success', planned: [], found: [] };
+  expect(runVerdict({ ...base, perf: { job: 'success', verdict: 'pass' } }).result).toBe('success');
+  expect(runVerdict({ ...base, perf: { job: 'success', verdict: 'fail' } }).result).toBe('failure');
+  expect(runVerdict({ ...base, perf: { job: 'success', verdict: 'inconclusive' } }).result).toBe('inconclusive');
+  // the report job never finished: no verdict
+  expect(runVerdict({ ...base, perf: { job: 'failure', verdict: '' } }).result).toBe('inconclusive');
+  // a perf LEG job failed (its timeout), but the report judged it and nothing blocking is red:
+  // with every perf test incubating, that must not hold a release candidate up
+  expect(runVerdict({ ...base, perf: { job: 'failure', verdict: 'pass' } }).result).toBe('success');
+  expect(runVerdict(base).result).toBe('success');
+});
+
+test('a perf leg that left no report is inconclusive once a perf test is blocking there, never a failure, and triage sees it as infra', () => {
+  const hover = testIdFor('lsp.hover', loadTargets())!;
+  const grad = parseTargets(realTargets.replace(`id = "${hover}"\n# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).\nstatus = "incubating"`, `id = "${hover}"\nstatus = "blocking"`));
+  const inputs: PerfLegInput[] = [{ leg: LEG, records: {} }];
+  const r = buildPerfReport(inputs, grad, NONE);
+  expect(r.legs[0]!.blocking_not_run).toEqual([]);
+  expect(r.verdict).toBe('inconclusive');
+  expect(runVerdict({ resolve: 'success', planned: [], found: [], perf: { job: 'failure', verdict: r.verdict } }).result).toBe('inconclusive');
+  // a report with only a global error (the global timeout) is the same
+  expect(buildPerfReport([{ leg: LEG, report: JSON.stringify({ suites: [], errors: [{ message: 'Timed out waiting 9000s' }] }), records: {} }], grad, NONE).verdict).toBe('inconclusive');
+  // all incubating: nothing to be inconclusive about
+  expect(buildPerfReport(inputs, loadTargets(), NONE).verdict).toBe('pass');
+  // triage: a global error, so an `infra` red (one re-run of the failed jobs)
+  const [t] = perfTriageLegs(inputs, r, { channel: 'nightly' });
+  const reds = extractReds(t!.report as never, grad, { target: 'linux-x86_64', otp: 'min' }, 1);
+  expect(reds.map((x) => [x.test, x.cls])).toEqual([['gate::report error', 'infra']]);
+  // ...while a blocking test missing from a report that otherwise ran is still "did not run"
+  const partial = JSON.parse(perfReport());
+  partial.suites[0].specs = partial.suites[0].specs.filter((x: { title: string }) => !x.title.startsWith('lsp.hover: '));
+  const p = buildPerfReport([{ leg: LEG, report: JSON.stringify(partial), records: records() }], grad, NONE);
+  expect(p.legs[0]!.blocking_not_run).toEqual([hover]);
+  expect(p.verdict).toBe('fail');
+});
+
+test('a perf test cannot graduate while its gate is report-only: its green is recorded as skipped for graduation', () => {
+  const hover = testIdFor('lsp.hover', loadTargets())!;
+  const ro = buildPerfReport([{ leg: LEG, report: perfReport(), records: records() }], loadTargets(), NONE);
+  expect(ro.legs[0]!.results[hover]).toBe('skipped');
+  // with a threshold it is gated, and a gated pass is a pass (it can start its streak)
+  const fast = { ...GATED, threshold: { 'lsp.hover': { 'linux-x86_64': 1000 } } };
+  const gated = buildPerfReport([{ leg: LEG, report: perfReport(), records: records() }], loadTargets(), fast);
+  expect(gated.legs[0]!.results[hover]).toBe('passed');
+  expect(gated.legs[0]!.results[testIdFor('lsp.completion', loadTargets())!]).toBe('skipped');
+  // ...and a report-only skip is never a blocking "did not run"
+  expect(ro.legs[0]!.blocking_not_run).toEqual([]);
+});
+
+// ── the runner ─────────────────────────────────────────────────────────────
+
+async function fakeUat(): Promise<{ uat: Uat; done: () => Promise<void> }> {
+  const env = await UatEnv.create({ bin: '/opt/candidate/bin/beamtalk' });
+  const uat = new Uat(env, { bin: '/opt/candidate/bin/beamtalk', version: 'beamtalk 0.7.0', selector: 'v0.7.0' }, new Transcript(join(env.root, 'transcripts')));
+  return { uat, done: () => env.dispose() };
+}
+
+test('a side has its own HOME and its own bin/ first on PATH', async () => {
+  const { uat, done } = await fakeUat();
+  try {
+    const b = await new Side(uat, 'baseline', { bin: join('/opt', 'baseline', 'bin', 'beamtalk'), version: 'beamtalk 0.6.0', selector: 'v0.6.0' }).init();
+    const env = b.env();
+    expect(env.HOME).toBe(join(uat.env.root, 'home-baseline'));
+    expect(env.USERPROFILE).toBe(env.HOME);
+    const path = env[Object.keys(env).find((k) => k.toUpperCase() === 'PATH')!]!.split(delimiter);
+    expect(path[0]).toBe(join('/opt', 'baseline', 'bin'));
+    expect(b.sibling('beamtalk-lsp')).toBe(join('/opt', 'baseline', 'bin', process.platform === 'win32' ? 'beamtalk-lsp.exe' : 'beamtalk-lsp'));
+    expect(b.work).toBe(join(uat.env.work, 'baseline'));
+    // nothing of the runner's secrets, as for any child
+    expect(env.GITHUB_TOKEN).toBeUndefined();
+  } finally {
+    await done();
+  }
+});
+
+test('a baseline whose set-up hangs past its guard only loses the baseline', async () => {
+  const { uat, done } = await fakeUat();
+  const out = await mkdtemp(join(tmpdir(), 'btuat-bench-'));
+  const saved = process.env.BEAMTALK_UAT_DIR;
+  process.env.BEAMTALK_UAT_DIR = out;
+  try {
+    await writeFile(join(out, 'baseline.json'), JSON.stringify({ toolchain: { bin: '/opt/b/bin/beamtalk', version: 'beamtalk 0.6.0', selector: 'v0.6.0' } }));
+    const info = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
+    const perf = await import('../../lib/perf.ts');
+    const guard = perf.SETUP_STEP.timeoutMs;
+    (perf.SETUP_STEP as { timeoutMs: number }).timeoutMs = 200;
+    try {
+      await runBenchmark(uat, info, {
+        benchmark: 'lsp.hover',
+        measures: 'x',
+        setup: async (s) => {
+          if (s.role === 'baseline') await new Promise((r) => setTimeout(r, 2_000));
+        },
+        sample: async () => 5,
+      }, { thresholds: NONE, env: {} });
+    } finally {
+      (perf.SETUP_STEP as { timeoutMs: number }).timeoutMs = guard;
+    }
+    const rec = JSON.parse(await readFile(join(out, 'bench', 'lsp.hover.json'), 'utf8'));
+    expect(rec.baseline).toBeNull();
+    expect(rec.baselineNote).toMatch(/the baseline's set-up failed: .*(hang|exceeded|200)/i);
+  } finally {
+    if (saved === undefined) delete process.env.BEAMTALK_UAT_DIR;
+    else process.env.BEAMTALK_UAT_DIR = saved;
+    await rm(out, { recursive: true, force: true });
+    await done();
+  }
+});
+
+test('runBenchmark interleaves, writes the record, and turns a breach into a performance red', async () => {
+  const { uat, done } = await fakeUat();
+  const out = await mkdtemp(join(tmpdir(), 'btuat-bench-'));
+  const saved = process.env.BEAMTALK_UAT_DIR;
+  process.env.BEAMTALK_UAT_DIR = out;
+  try {
+    // No baseline prepared: the record says why, and only the candidate runs.
+    const calls: string[] = [];
+    const info = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
+    await runBenchmark(uat, info, { benchmark: 'lsp.hover', measures: 'x', setup: async (s) => s.role, sample: async (s, c, i) => (calls.push(`${c}${i}`), 10 + i) }, { thresholds: NONE, env: {} });
+    expect(calls).toEqual(['candidate0', 'candidate1', 'candidate2', 'candidate3', 'candidate4', 'candidate5', 'candidate6']);
+    const rec = JSON.parse(await readFile(join(out, 'bench', 'lsp.hover.json'), 'utf8'));
+    expect(rec.candidate.samples).toEqual([12, 13, 14, 15, 16]);
+    expect(rec.baseline).toBeNull();
+    expect(rec.baselineNote).toMatch(/no baseline prepared/);
+    expect(rec.runnerClass).toBe('local');
+    expect(info.annotations.find((a) => a.type === 'perf')?.description).toMatch(/^lsp\.hover on .*: p50 14\.0 \/ p75 15\.0 \/ p95 16\.0 ms; no baseline/);
+    // A breach on a gated target (a local run, so the override applies): red, class performance.
+    const gated: ThresholdsFile = { multiplier: {}, threshold: { 'lsp.hover': { 'linux-x86_64': 1, 'macos-arm64': 1 } } };
+    const info2 = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
+    const run = runBenchmark(uat, info2, { benchmark: 'lsp.hover', measures: 'x', sample: async () => 50 }, { thresholds: gated, env: { [MULTIPLIER_ENV]: '1' } });
+    if ((GATED_TARGETS as readonly string[]).includes(hostTarget())) {
+      await expect(run).rejects.toThrow(/breach/);
+      expect(classify(info2.annotations)).toBe('performance');
+    } else {
+      await run; // a report-only target never breaches
+    }
+  } finally {
+    if (saved === undefined) delete process.env.BEAMTALK_UAT_DIR;
+    else process.env.BEAMTALK_UAT_DIR = saved;
+    await rm(out, { recursive: true, force: true });
+    await done();
+  }
+});
+
+test('prepareBaseline: none without a baseline; a local selector; a broken one is a reason, never a throw', async () => {
+  const out = await mkdtemp(join(tmpdir(), 'btuat-base-'));
+  const saved = process.env.BEAMTALK_UAT_DIR;
+  process.env.BEAMTALK_UAT_DIR = out;
+  try {
+    expect(await prepareBaseline({})).toEqual({ none: 'no baseline: neither BEAMTALK_UAT_BASELINE_DIR nor BEAMTALK_UAT_BASELINE is set' });
+    expect(await loadBaseline()).toEqual({ none: 'no baseline: neither BEAMTALK_UAT_BASELINE_DIR nor BEAMTALK_UAT_BASELINE is set' });
+    expect(await prepareBaseline({ BEAMTALK_UAT_BASELINE_DIR: join(out, 'missing') })).toMatchObject({ none: expect.stringMatching(/no previous stable release was resolved/) });
+    expect(await prepareBaseline({ BEAMTALK_UAT_BASELINE: 'local:/no/such/beamtalk' })).toMatchObject({ none: expect.stringMatching(/did not install: local toolchain does not exist/) });
+    if (process.platform !== 'win32') {
+      const bin = join(out, 'beamtalk');
+      await writeFile(bin, '#!/bin/sh\necho "beamtalk 0.6.0"\n');
+      await chmod(bin, 0o755);
+      const b = await prepareBaseline({ BEAMTALK_UAT_BASELINE: `local:${bin}` });
+      expect(b).toMatchObject({ toolchain: { bin, version: 'beamtalk 0.6.0' } });
+      expect(await loadBaseline()).toEqual(b);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.BEAMTALK_UAT_DIR;
+    else process.env.BEAMTALK_UAT_DIR = saved;
+    await rm(out, { recursive: true, force: true });
+  }
+});
+
+// ── REPL timings ───────────────────────────────────────────────────────────
+
+/** A fake REPL: a prompt after a delay, then `<a> + 1` answers `a+1` after a delay. */
+const FAKE_REPL = `
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  await delay(300);
+  process.stdout.write('> ');
+  let buf = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', async (d) => {
+    buf += d;
+    let nl;
+    while ((nl = buf.search(/[\\r\\n]/)) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      const m = /^(\\d+) \\+ 1$/.exec(line);
+      if (!m) continue;
+      await delay(200);
+      process.stdout.write('\\n' + (Number(m[1]) + 1) + '\\n> ');
+    }
+  });
+  process.stdin.on('end', () => process.exit(0));
+})();
+`;
+
+test('the hang guards cover the per-command budgets inside them', async () => {
+  const { SETUP_STEP, MEASURE_STEP, TEARDOWN_STEP, BENCH_TEST_TIMEOUT_MS } = await import('../../lib/perf.ts');
+  // hello_web's set-up: new (60 s) + deps add (170 s) + build (290 s)
+  expect(SETUP_STEP.timeoutMs).toBeGreaterThan((60 + 170 + 290) * 1000);
+  expect(BENCH_TEST_TIMEOUT_MS).toBeGreaterThan(2 * SETUP_STEP.timeoutMs + MEASURE_STEP.timeoutMs + 2 * TEARDOWN_STEP.timeoutMs);
+  // the pty marks are on the monotonic clock
+  expect(readFileSync(join(ROOT, 'lib', 'pty.ts'), 'utf8')).not.toMatch(/time\.time\(\) - t0|t0 = time\.time\(\)/);
+});
+
+test('the pty helper timestamps each wait and send (POSIX)', async () => {
+  if (process.platform === 'win32') return; // no pty there: replTimings pipes stdio (tested below)
+  const dir = await mkdtemp(join(tmpdir(), 'btuat-ptymarks-'));
+  try {
+    const r = await runInPty(dir, process.execPath, ['-e', FAKE_REPL], [
+      { waitFor: '> ', send: '41 + 1\r' },
+      { waitFor: '42' },
+      { waitFor: '> ', send: '\x04' },
+    ], { cwd: dir, env: process.env, exitTimeoutSeconds: 10 });
+    expect(r.allWaitsMet, r.output).toBe(true);
+    const m = r.marks!;
+    expect(m).toHaveLength(3);
+    expect(m[0]!.met!).toBeGreaterThanOrEqual(250); // the 300 ms start-up
+    expect(m[0]!.sent!).toBeGreaterThanOrEqual(m[0]!.met!);
+    const rtt = m[1]!.met! - m[0]!.sent!;
+    expect(rtt).toBeGreaterThanOrEqual(150); // the 200 ms evaluation
+    expect(rtt).toBeLessThan(5_000);
+    expect(m[2]!.sent).toBeDefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('replTimings measures start-up and an eval round trip from the REPL output', async () => {
+  const { uat, done } = await fakeUat();
+  try {
+    // A side whose `beamtalk` is node: `beamtalk repl` runs ./repl in the session's cwd, the fake.
+    const side = await new Side(uat, 'candidate', { bin: process.execPath, version: 'fake', selector: 'local:fake' }).init();
+    await writeFile(join(side.work, 'repl'), FAKE_REPL);
+    const marks = await replTimings(side, side.work, [
+      { waitFor: '> ', send: '41 + 1\r', timeoutSeconds: 10 },
+      { waitFor: '42', timeoutSeconds: 10 },
+      { waitFor: '> ', send: '\x04', timeoutSeconds: 10 },
+    ]);
+    expect(marks[0]!.met!).toBeGreaterThanOrEqual(250);
+    expect(marks[1]!.met! - marks[0]!.sent!).toBeGreaterThanOrEqual(150);
+    // the REPL exited on end of input, and nothing of the sandbox is left running (the epmd
+    // half of the sweep needs Erlang, which the hermetic harness job does not have)
+    expect(uat.procs.every((p) => p.exited), 'the REPL exited').toBe(true);
+    expect(await findProcessesMentioning([uat.env.root])).toEqual([]);
+  } finally {
+    await done();
+  }
+});

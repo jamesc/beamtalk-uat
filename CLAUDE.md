@@ -218,6 +218,24 @@ exactly then (`tests/harness/adversarial.test.ts`); it runs in edge-fast, the re
 gate run (nightly included). An isolated test (`isolated = "adv"`) cannot be fast: the fast
 set excludes `@thirdparty`. `release --output /` runs only in CI (a disposable runner).
 
+## User-level perf (`lib/bench.ts`, ADR § 8, BT-5321)
+
+`tests/bench/perf.test.ts` (project `bench`) holds the 14 measurements. They run **only** in
+`.github/workflows/perf.yml`, one dedicated job per target (`[[perf.leg]]`; never edge). They
+build and run registry code, so they are `@perf @thirdparty`, listed in `ISOLATED_SUITES`,
+and perf.yml's jobs have `permissions: {}` and no secrets, like j9.yml's. Never pass
+`secrets:` to `perf.yml`.
+
+- **The method is governed.** Every top-level `UPPER_SNAKE` constant in `lib/bench.ts` is
+  watched by the tripwire: runs, percentiles, `GATED_TARGETS`, the list of `BENCHMARKS`.
+  Changing one is weakening unless the owner asks.
+- **Thresholds and multipliers** live in the owner-gated `bench/thresholds.toml`. It is empty
+  (report-only) until BT-5407 calibrates it. Raising a threshold or a multiplier is weakening.
+- **Never trust a perf job's own gate.** perf.yml's report job recomputes every statistic and
+  gate from the raw samples (`verifyRecord`), against its own checkout's thresholds.
+- A breach is class `performance`. Like any perf red, it is incubating until the test
+  graduates on that target.
+
 ## Filing a Bug
 
 **`triage.yml` files the reds of Gate runs for you** (ADR 0154 § 11, `lib/triage.ts`).
@@ -291,7 +309,8 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
   file per category, BT-5319) and `smoke/` are **gated** (the
   Playwright projects in `GATED_PROJECTS`, `lib/targets.ts`; listed in `targets.toml`);
   `promotion/` is J1 unflagged, run only by `post-promotion.yml` (listed in `targets.toml`,
-  never a gate project); `harness/` holds tests *of the harness* (hermetic, not gated by
+  never a gate project); `bench/` is user-level perf, run only by `perf.yml` (project `bench`,
+  listed in `targets.toml`, never a gate project); `harness/` holds tests *of the harness* (hermetic, not gated by
   `targets.toml`).
   Import `test`/`expect` from `lib/index.ts`; drive the toolchain through the `uat`
   handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). Stop every process you spawn.

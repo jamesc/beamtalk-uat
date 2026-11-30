@@ -1,0 +1,14 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The perf fixture (ADR 0154 § 8, BT-5321): an application package (a release needs a root
+# supervisor) with an actor and the in-VM measurements. tests/bench/perf.test.ts copies it.
+
+[package]
+name = "bench_app"
+version = "1.0.0"
+
+[application]
+supervisor = "BenchAppSup"
+
+[dependencies]

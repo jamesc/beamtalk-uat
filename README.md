@@ -51,13 +51,16 @@ on `PATH` is that major.
 | `tests/harness/` | Tests **of the harness** (project `harness`): resolver, matrix, selector, proc, env, and a nested run that proves the failure bundle and leak checks. |
 | `tests/cli/` | Layer 1 (project `cli`): one file per command, path mirroring it (`new`, `fmt`, `fmt-check`, `lint`, `type-coverage`, `build`, `--help`): global flags, exit codes, stream routing, file-system effects, Zod-validated `--format json`. |
 | `tests/smoke/` | A plumbing smoke against the real bundle (project `smoke`), and pinned regression fixtures (`regressions.test.ts`). |
-| `tests/journeys/` | User journeys (ADR § 6, project `journeys`): J1 install (the documented `install.sh`, plus its edge cases: install twice, a prefix with a space or without write permission, two OTPs, OTP 27), J2 project lifecycle (including `build --escript`), `j10-workspaces.test.ts` (a named workspace across shells, create to prune), `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade), `j6-live-dev.test.ts` (J6: REPL `:sync` hot reload of a running actor, the MCP agent flow through the official SDK, the LSP in workspace mode on a project with a path dependency; also in edge-hourly on linux), `j7-liveview.test.ts` (J7: the published LiveView IDE archive, and on Linux the candidate image, attached to a workspace of the installed bundle: page, eval, System Browser, a method edited in the IDE seen by the CLI; skips where the channel publishes no IDE archive or image, and on Windows), the interim LSP/MCP tests (`j6-interim`, kept until J6 graduates), `j3-packages.test.ts` (J3: a registry package serving HTTP, and offline builds; run only in `j9.yml`) and `j9-canaries.test.ts` (downstream canaries, run only in `j9.yml`). |
+| `tests/journeys/` | User journeys (ADR § 6, project `journeys`): J1 install (the documented `install.sh`, plus its edge cases: install twice, a prefix with a space or without write permission, two OTPs, OTP 27), J2 project lifecycle (including `build --escript`), `j10-workspaces.test.ts` (a named workspace across shells, create to prune), `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade), `j5-cluster.test.ts` (J5: two release nodes connect, a named send and a class reference cross the wire, a hot reload announces skew, a killed node is seen `NodeDown`), `j6-live-dev.test.ts` (J6: REPL `:sync` hot reload of a running actor, the MCP agent flow through the official SDK, the LSP in workspace mode on a project with a path dependency; also in edge-hourly on linux), `j7-liveview.test.ts` (J7: the published LiveView IDE archive, and on Linux the candidate image, attached to a workspace of the installed bundle: page, eval, System Browser, a method edited in the IDE seen by the CLI; skips where the channel publishes no IDE archive or image, and on Windows), the interim LSP/MCP tests (`j6-interim`, kept until J6 graduates), `j3-packages.test.ts` (J3: a registry package serving HTTP, and offline builds; run only in `j9.yml`) and `j9-canaries.test.ts` (downstream canaries, run only in `j9.yml`). |
 | `tests/adversarial/` | The adversarial layer (ADR § 7, BT-5319, project `adversarial`): one file per category (path traversal, injection, signals and atomic writes, locks, concurrency and hot reload, exhaustion and corrupt state). The fast subset is `fast = true` in `targets.toml` (tag `@fast`, edge-fast); the tests that point the toolchain at a malicious registry are `isolated = "adv"` (tag `@thirdparty @adv`) and run only in `j9.yml`'s `[[adv.leg]]` jobs. Fixtures are local (`lib/adversarial.ts`, `lib/tarball.ts`). |
 | `playwright.config.ts` | Projects: `harness` (tests of the harness) and the gated `smoke`, `cli`, `journeys`, `editors` and `adversarial` (`GATED_PROJECTS` in `lib/targets.ts`: what `gate.yml` and `npm run uat` run, with `--grep-invert @thirdparty`). |
-| `fixtures/` | Real Beamtalk packages the journeys copy and drive (`hello_release`: J4). |
+| `fixtures/` | Real Beamtalk packages the journeys copy and drive (`hello_release`: J4; `farm_cluster`: J5). |
 | `lib/release.ts`, `lib/node.ts`, `lib/tls.ts`, `lib/erlterm.ts` | Build a release and drive its launcher (`bin/<n>`, `bin/<n>.cmd`); node readiness, bounded exit and the per-test private epmd; a test CA + `ssl_dist` option file via `openssl`; a reader for the Erlang terms `rpc` prints. |
 | `lib/registry.ts`, `lib/canary.ts` | J9: the registry index (latest tag, `min-beamtalk`, sharding), the consumer and `--warnings-as-errors` passes, and the per-package records. |
 | `lib/j9-report.ts`, `scripts/j9-report.ts` | The J9 report job: reads the isolated jobs' artifacts as data and computes the result. |
+| `lib/bench.ts`, `bench/thresholds.toml` | User-level perf (BT-5321): the method (2 warmup + 5 measured runs, p50/p75/p95, the gate `p75 <= threshold x multiplier` on linux-x86_64 and macos-arm64; its constants are governed) and the owner-gated thresholds (empty: report-only until BT-5407 calibrates them). |
+| `tests/bench/`, `lib/perf.ts`, `fixtures/bench_app` | The 14 measurements (project `bench`, `@perf @thirdparty`), the candidate and the previous stable release measured interleaved, and the in-VM actor/cluster fixture. |
+| `.github/workflows/perf.yml`, `lib/perf-report.ts`, `scripts/perf-report.ts` | One isolated perf job per target (`permissions: {}`, no secrets) and the trusted report job that recomputes every gate from the raw samples. |
 | `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) + `j9` -> `result` (success/failure/inconclusive). Also weekly on `latest`. |
 | `.github/workflows/handshake.yml` | After a beamtalk-dispatched Gate run completes: the `uat/<channel>/<version>` status and the `uat-gate` dispatch to beamtalk. |
 | `.github/workflows/post-promotion.yml`, `tests/promotion/` | After a promotion: J1 unflagged on every target (project `promotion`, never a gate project); a red is a priority-2 Bug. |
@@ -247,6 +250,37 @@ J3 runs registry code, so it is `@thirdparty` and runs only in `j9.yml`, on its 
 (`[[j3.leg]]`: linux, min-major; edge-hourly, nightly, weekly). The J9 report job reads
 its result like a J9 shard's. Local run: `npm run uat:j3`.
 
+## User-level perf (ADR 0154 § 8, BT-5321)
+
+`tests/bench/perf.test.ts` measures what a user waits for, on the released bundle:
+`compile.cold`, `compile.warm` (hello_web on buccaneer, offline), `lifecycle.new_build_test`,
+`repl.startup`, `repl.eval_rtt`, `release.start`, `actor.throughput`, `actor.latency`,
+`cluster.send` (in-VM, `fixtures/bench_app`), `registry.resolve.cold`/`.warm` (the real
+registry) and `lsp.hover`/`.completion`/`.definition`. Each is a duration in ms.
+
+- **Method** (`lib/bench.ts`, governed): 2 warmup + 5 measured runs; nearest-rank p50, p75,
+  p95; the gate `p75 <= threshold[benchmark][target] x multiplier[runner_class]`, only on
+  linux-x86_64 and macos-arm64. `BEAMTALK_UAT_BENCH_MULTIPLIER` overrides the multiplier
+  locally and is ignored under `CI`.
+- **Paired ratio**: the previous stable release (resolved and verified by the resolve job)
+  runs interleaved with the candidate, iteration by iteration, alternating which goes
+  first. The report shows the median of the per-iteration ratios. A diagnostic: it never
+  gates.
+- **Where**: `perf.yml`, one dedicated job per target that runs nothing else (`[[perf.leg]]`:
+  linux and macos-arm64 every nightly; every target on a release candidate and the weekly
+  run; never edge). The measurements run registry code, so the jobs are isolated like J9's;
+  perf.yml's report job reads their records as data and recomputes every statistic and gate
+  against its own `bench/thresholds.toml`.
+- **Result**: a breach is a `performance` red (triage files a performance Bug). It fails the
+  gate result only once the test has graduated to `blocking` on that target.
+- **Report-only until calibrated**: `bench/thresholds.toml` is empty, so every gate is
+  `report-only`. BT-5407 proposes the thresholds from 10 report-only nightlies (observed
+  p75 x 1.25, rounded up) for the owner to approve.
+- ci.yml's non-required **Perf suite vs edge** runs the linux leg against edge on a PR that
+  changes the perf code, so a measurement meets a real toolchain before merge.
+- Local run: `BEAMTALK_UAT_BASELINE=v0.6.0 npm run uat:perf` (no `BEAMTALK_UAT_BASELINE`:
+  no ratio).
+
 ## The promotion handshake (ADR 0154 § 10 step 3, BT-5314)
 
 ```
@@ -326,6 +360,8 @@ harness self-tests (Linux and Windows) and a smoke against `edge` on every PR.
 `governance.yml` runs on every PR and review; `graduate.yml` runs daily.
 A `repository_dispatch` of any other type (the retired `beamtalk-release` included) triggers nothing, silently.
 `gate.yml` also runs weekly on `latest`; `edge-hourly.yml` runs hourly (J9 on edge).
+`gate.yml` calls `perf.yml` (user-level perf, BT-5321) on a nightly, a release candidate and
+the weekly run, never on edge.
 
 The fast set (ADR § 10, through `fast-set.yml`): `edge-fast.yml` runs on every
 `beamtalk-artifact` dispatch for the **edge** channel (linux-x86_64, OTP min-major,
