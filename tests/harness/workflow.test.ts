@@ -15,8 +15,9 @@ const wf = (name: string) => readFileSync(join(ROOT, '.github', 'workflows', nam
 const yml = wf('gate.yml');
 const projectArgs = GATED_PROJECTS.map((p) => `--project=${p}`).join(' ');
 
-test('accepts both the new and the legacy dispatch types', () => {
-  expect(yml).toMatch(/types:\s*\[beamtalk-artifact,\s*beamtalk-release\]/);
+test('accepts only the beamtalk-artifact dispatch type (the legacy beamtalk-release path is gone, BT-5335)', () => {
+  expect(yml).toMatch(/repository_dispatch:\s*\n\s*types:\s*\[beamtalk-artifact\]/);
+  expect(yml).not.toContain('beamtalk-release');
 });
 
 test('rolling channels cancel the older run; a release run is never cancelled', () => {

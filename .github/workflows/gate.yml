@@ -27,9 +27,6 @@
 #
 # Triggers
 #   repository_dispatch `beamtalk-artifact`  the ADR § 3 payload (edge/nightly/release)
-#   repository_dispatch `beamtalk-release`   the legacy {version, tag} payload; verified
-#                                            against the published .sha256 files. Accepted
-#                                            until the release after Phase 0 ships.
 #   workflow_dispatch                        a version selector: latest|edge|nightly|vX.Y.Z
 #   schedule (weekly)                        `latest`: every layer plus J9 on every target
 #                                            (ADR § 10, "catches drift in OS images, the
@@ -50,7 +47,7 @@ run-name: ${{ format('Gate · {0} · {1}', github.event.client_payload.channel |
 
 on:
   repository_dispatch:
-    types: [beamtalk-artifact, beamtalk-release]
+    types: [beamtalk-artifact]
   workflow_dispatch:
     inputs:
       version:
@@ -369,8 +366,8 @@ jobs:
     name: Report uat-gate onto the beamtalk release
     needs: [resolve, result]
     # `resolve` writes no outputs when it fails outright (e.g. an integrity failure on a tagged
-    # release), so fall back to the payload: a legacy beamtalk-release payload has no channel
-    # and is always a release. A failed resolve must still report `failure`, as uat.yml did.
+    # release), so fall back to the payload: a dispatch whose payload has no channel is
+    # treated as a release. A failed resolve must still report `failure`, as uat.yml did.
     if: ${{ always() && github.event_name == 'repository_dispatch' && (needs.resolve.outputs.channel || github.event.client_payload.channel || 'release') == 'release' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

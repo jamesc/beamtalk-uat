@@ -11,8 +11,8 @@
  *   2. for `channel: release` only, sends `repository_dispatch` `uat-gate` back to
  *      jamesc/beamtalk with {tag, sha, version, assets, ide_image, result, run_id}.
  *      beamtalk's promote.yml (BT-5315) verifies it and promotes only on `success`.
- * A superseded or skipped run sends nothing. A legacy `beamtalk-release` dispatch, a
- * manual run and the weekly run send nothing either: they are not candidates.
+ * A superseded or skipped run sends nothing. A manual run and the weekly run send nothing
+ * either: they are not candidates.
  *
  * Pure: the workflow does the HTTP with tokens read by name (scripts/handshake.ts).
  */
@@ -131,7 +131,7 @@ export const MAX_ARTIFACT_PAGES = 50;
 /**
  * The newest `handshake-input-<n>` with n <= `attempt` across ALL pages of the run's
  * artifacts (BT-5385: one page of 100 missed it silently, so a `success` was never sent).
- * `undefined` when the run recorded none (a legacy dispatch). Throws if the listing does
+ * `undefined` when the run recorded none (not a candidate run). Throws if the listing does
  * not end within MAX_ARTIFACT_PAGES, so a truncated lookup is red, not quiet.
  */
 export async function findHandshakeAttempt(
