@@ -5,7 +5,7 @@
 // Bugs, once per fingerprint.
 //
 //   tsx scripts/triage/run.ts --dir <downloaded report-* artifacts> --run-id N --attempt N
-//        [--conclusion failure|success] [--out triage-out] [--dry-run]
+//        [--conclusion failure|success] [--out triage-out] [--priority 1-4] [--dry-run]
 //   tsx scripts/triage/run.ts --post-analysis <dir of <fingerprint>.md> --run-id N
 //
 // Live only when LINEAR_API_KEY is set and --dry-run is not: without the secret it
@@ -41,6 +41,15 @@ const arg = (name: string): string | undefined => {
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
 const flag = (name: string): boolean => process.argv.includes(`--${name}`);
+
+/** `--priority N`: the Linear priority floor for this run's new Bugs (1 urgent .. 4 low). */
+function priorityArg(): number | undefined {
+  const v = arg('priority');
+  if (v === undefined || v === '') return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 4) throw new Error(`--priority must be 1..4, got ${JSON.stringify(v)}`);
+  return n;
+}
 
 interface LegFile extends Leg {
   blocking_not_run?: string[];
@@ -135,6 +144,8 @@ async function main(): Promise<void> {
     runUrl,
     releaseRepo: 'jamesc/beamtalk',
     toolchain: (t) => facts.get(t) ?? null,
+    // --priority 2: triage.yml passes it for a Post-promotion run (BT-5314).
+    priority: priorityArg(),
   };
 
   const ghToken = process.env.GH_TOKEN;

@@ -99,7 +99,29 @@ Bug for a repeat, so do not file those by hand. Every red has one failure class
 `infra` is re-run once then escalated, `superseded` files nothing, red-then-green on a
 rerun is `flaky`, and an incubating red's Bug is linked from `targets.toml`. Reds the
 gate cannot see (a crash while developing a test, contract drift by hand) are still
-yours to file with the Linear MCP; the full recipe is in `CLAUDE.md`.
+yours to file with the Linear MCP; the full recipe is in `CLAUDE.md`. A red in a
+`Post-promotion` run is filed at priority 2.
+
+## The promotion handshake (BT-5314)
+
+Only `blocking` tests decide a gate run, and the result is one of three values:
+- `success`.
+- `failure`.
+- `inconclusive`: only `infra` reds, a leg with no result, or a report error. It is
+  re-run once.
+
+Incubating and advisory reds never enter it.
+
+Once a `beamtalk-artifact` Gate run has completed, `handshake.yml` (on `workflow_run`)
+posts `uat/<channel>/<version>` on beamtalk (release and nightly; display only). For `channel: release` it also sends
+`repository_dispatch` `uat-gate` back to jamesc/beamtalk with
+`{tag, sha, version, assets, ide_image, result, run_id}`. Both use one token,
+`BEAMTALK_STATUS_TOKEN`, which needs Commit statuses: write and Contents: write.
+
+After promote.yml promotes, it dispatches `beamtalk-promoted` `{tag, version, sha}`, and
+`post-promotion.yml` runs J1 unflagged on every target. The initial blocking set is
+marked `blocking_set = "phase2"` in `targets.toml`. Since BT-5314 every new test lands
+`incubating`. The full description is in `CLAUDE.md` § "The promotion handshake".
 
 ## Everything else
 

@@ -69,3 +69,53 @@ export async function verifiedArchive(c: Candidate): Promise<string> {
   if (got !== c.archiveSha256) throw new Error(`archive ${c.archive} sha256 ${got} != payload ${c.archiveSha256}`);
   return c.archive;
 }
+
+/**
+ * The UNFLAGGED install (post-promotion, BT-5314), as docs/beamtalk-installation.md gives
+ * it: `curl -fsSL https://beamtalk.dev/install.sh | sh` on Linux and macOS. The URL
+ * redirects (to www.beamtalk.dev) and the script installs `releases/latest`. Windows has no
+ * install.sh: the documented route is the latest release's zip, extracted, `bin\` on PATH.
+ */
+export const UNFLAGGED_INSTALLER = 'https://beamtalk.dev/install.sh';
+
+export const RELEASES_API = 'https://api.github.com/repos/jamesc/beamtalk/releases';
+
+export interface LatestRelease {
+  tag: string;
+  assets: Array<{ name: string; url: string }>;
+}
+
+/**
+ * What `releases/latest` is now, from the API (anonymous, or with `token` for the rate
+ * limit). After a promotion it must be the promoted tag.
+ */
+export async function latestRelease(token?: string, fetchImpl: typeof fetch = fetch): Promise<LatestRelease> {
+  const headers: Record<string, string> = { accept: 'application/vnd.github+json', 'user-agent': 'beamtalk-uat' };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetchImpl(`${RELEASES_API}/latest`, { headers });
+  if (!res.ok) throw new Error(`GET ${RELEASES_API}/latest: ${res.status}`);
+  const body = (await res.json()) as { tag_name?: unknown; assets?: Array<{ name?: unknown; browser_download_url?: unknown }> };
+  if (typeof body.tag_name !== 'string' || !body.tag_name) throw new Error(`GET ${RELEASES_API}/latest: no tag_name`);
+  const assets = (body.assets ?? []).flatMap((a) =>
+    typeof a.name === 'string' && typeof a.browser_download_url === 'string' ? [{ name: a.name, url: a.browser_download_url }] : [],
+  );
+  return { tag: body.tag_name, assets };
+}
+
+/** The promoted release this post-promotion run checks (post-promotion.yml sets these from the dispatch). */
+export function promoted(): { tag: string; version: string } {
+  const tag = process.env.BEAMTALK_UAT_PROMOTED_TAG;
+  const version = process.env.BEAMTALK_UAT_PROMOTED_VERSION;
+  if (!tag || !version) {
+    throw new Error('J1 unflagged checks a promotion: set BEAMTALK_UAT_PROMOTED_TAG and BEAMTALK_UAT_PROMOTED_VERSION (post-promotion.yml does)');
+  }
+  return { tag, version };
+}
+
+/** Executables named `name` directly under a `bin/` directory below `root` (relative paths). */
+export function binariesNamed(files: string[], name: string): string[] {
+  return files.filter((f) => {
+    const parts = f.split('/');
+    return parts.at(-1) === name && parts.at(-2) === 'bin';
+  });
+}

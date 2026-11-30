@@ -1,0 +1,147 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Handshake (ADR 0154 § 10 step 3, BT-5314)
+# =========================================
+# uat's answer to beamtalk, sent once a Gate run dispatched by beamtalk (`beamtalk-artifact`)
+# has COMPLETED. It runs on workflow_run, not inside the Gate run, because beamtalk's
+# promote.yml checks that `run_id` is a completed, successful Gate run when the dispatch
+# arrives; from inside the run that run is still in progress.
+#
+#   - a `uat/<channel>/<version>` commit status on the payload's commit (release and
+#     nightly; DISPLAY ONLY; a failure to post it is a warning, never a red run);
+#   - for `channel: release`, repository_dispatch `uat-gate` to jamesc/beamtalk with
+#     exactly {tag, sha, version, assets, ide_image, result, run_id}
+#     (lib/handshake.ts, schemas/dispatch.ts UatGatePayload).
+# A re-run of the Gate run's failed jobs (triage.yml, `infra`) completes the run again and
+# sends a fresh dispatch with the final result. A cancelled run (superseded, or a newer
+# nightly) sends nothing.
+#
+# SECRET (owner decision: one token), read by name: BEAMTALK_STATUS_TOKEN, fine-grained,
+# jamesc/beamtalk only, with Commit statuses: Read and write AND Contents: Read and write
+# (POST /repos/jamesc/beamtalk/dispatches needs it; GitHub has no dispatch-only
+# permission). Absent: each step skips with a notice.
+#
+# Only this repository's own code runs here (workflow_run runs the default branch's copy of
+# this file). The Gate run's handshake-input artifact is read as data and Zod-checked.
+
+name: Handshake
+
+run-name: ${{ format('Handshake · {0}', github.event.workflow_run.display_title) }}
+
+on:
+  workflow_run:
+    workflows: [Gate]
+    types: [completed]
+
+# One per Gate run attempt, never cancelled: a cancelled handshake could lose the dispatch.
+concurrency:
+  group: handshake-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  handshake:
+    name: Hand the result back to beamtalk
+    # main only, a beamtalk dispatch only, never a fork or a PR; a cancelled run sends nothing.
+    if: >-
+      github.repository == 'jamesc/beamtalk-uat' &&
+      github.event.workflow_run.event == 'repository_dispatch' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the Gate run's handshake-input artifact
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # The newest `handshake-input-<n>` with n <= this attempt: a re-run of failed jobs that
+      # did not re-run the `result` job (only the legacy `report` failed, say) keeps the
+      # earlier attempt's input. A `beamtalk-release` (legacy) dispatch has none: nothing to send.
+      - name: Download the run's handshake input
+        id: input
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          name="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.expired | not) | .name | select(test(\"^handshake-input-[0-9]+$\")) | ltrimstr(\"handshake-input-\") | tonumber | select(. <= ${ATTEMPT})] | max // empty")"
+          if [ -z "$name" ]; then
+            echo "::notice title=handshake::gate run $RUN_ID (attempt $ATTEMPT) recorded no handshake input (not a beamtalk-artifact dispatch); nothing to send"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "handshake-input-${name}" --dir handshake-in
+          echo "using handshake-input-${name}"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Plan the status and the dispatch
+        id: plan
+        if: steps.input.outputs.found == 'true'
+        env:
+          HANDSHAKE_INPUT: handshake-in/handshake.json
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          OUT_DIR: handshake
+        run: npx tsx scripts/handshake.ts
+
+      # Display only: a failure here is a warning and never stops the dispatch.
+      - name: Post uat/<channel>/<version> on beamtalk (display only)
+        if: steps.plan.outputs.status == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+          REF: ${{ steps.plan.outputs.sha }}
+          CONTEXT: ${{ steps.plan.outputs.context }}
+          STATE: ${{ steps.plan.outputs.state }}
+          DESCRIPTION: ${{ steps.plan.outputs.description }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::notice title=no token::BEAMTALK_STATUS_TOKEN is not set; not posting $CONTEXT ($STATE: $DESCRIPTION)"
+            exit 0
+          fi
+          if ! { sha="$(gh api "repos/jamesc/beamtalk/commits/${REF}" --jq .sha)" &&
+                 gh api -X POST "repos/jamesc/beamtalk/statuses/${sha}" \
+                   -f state="$STATE" -f context="$CONTEXT" -f description="$DESCRIPTION" -f target_url="$TARGET_URL" >/dev/null; }; then
+            echo "::warning title=status not posted::$CONTEXT=$STATE could not be posted on jamesc/beamtalk@${REF} (display only; the dispatch is unaffected)"
+            exit 0
+          fi
+          echo "posted $CONTEXT=$STATE on jamesc/beamtalk@${sha}"
+
+      - name: Send repository_dispatch uat-gate to beamtalk
+        if: steps.plan.outputs.dispatch == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::notice title=no token::BEAMTALK_STATUS_TOKEN is not set; not sending uat-gate:"
+            cat handshake/dispatch.json
+            exit 0
+          fi
+          if ! gh api -X POST repos/jamesc/beamtalk/dispatches --input handshake/dispatch.json 2> dispatch.err; then
+            cat dispatch.err
+            if grep -Eq 'HTTP (403|404)' dispatch.err; then
+              echo "::error title=uat-gate not sent::token lacks Contents: write on jamesc/beamtalk (BEAMTALK_STATUS_TOKEN needs Commit statuses: write AND Contents: Read and write)"
+            else
+              echo "::error title=uat-gate not sent::POST repos/jamesc/beamtalk/dispatches failed"
+            fi
+            exit 1
+          fi
+          echo "sent uat-gate to jamesc/beamtalk:"
+          cat handshake/dispatch.json

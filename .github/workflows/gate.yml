@@ -12,7 +12,13 @@
 #   gate     one job per (target x OTP major x shard) leg from targets.toml. Every
 #            leg installs the bundle from the resolve artifact; none touches the
 #            release again.
-#   result   one required-check-shaped summary of the legs.
+#   result   the run's gate result, success | failure | inconclusive (scripts/gate-verdict.ts):
+#            success only if every BLOCKING test in targets.toml passed on every leg it gates
+#            on; incubating and advisory reds never fail it, an infra-only red is inconclusive.
+#            For a beamtalk-artifact dispatch it uploads `handshake-input-<attempt>`, and
+#            handshake.yml, once this run has COMPLETED, posts `uat/<channel>/<version>` on
+#            beamtalk and (channel release) sends repository_dispatch `uat-gate` back
+#            (ADR § 10 step 3, BT-5314; CLAUDE.md "The promotion handshake").
 #   j9       J9 downstream canaries (BT-5310) in ISOLATED jobs (j9.yml: permissions: {},
 #            no secrets), on linux for a nightly or a release candidate and on every
 #            target for the weekly run (targets.toml [[j9.leg]]). j9-report (report.yml)
@@ -28,9 +34,13 @@
 #                                            (ADR § 10, "catches drift in OS images, the
 #                                            registry and GitHub")
 #
-# Phase 0 note: BT-5305 switched over from the legacy Rust harness (uat.yml, deleted). The
-# `report` job below posts the same `uat-gate` status uat.yml did. Its only schedule is the
-# weekly run on `latest`.
+# A release candidate (`beamtalk-artifact`, channel `release`) runs every [[leg]] of
+# targets.toml (every target and OTP role) and the release-cadence J9 legs, all against
+# the payload's assets, which resolve downloads once and verifies.
+#
+# Legacy (BT-5305 removed uat.yml): the `report` job below posts the old `uat-gate` commit
+# status, as uat.yml did, until beamtalk's promote.yml (BT-5315) consumes the `uat-gate`
+# dispatch that handshake.yml sends. Its only schedule is the weekly run on `latest`.
 
 name: Gate
 
@@ -78,6 +88,9 @@ jobs:
       contents: read
       actions: write # `gh run cancel` for a superseded run
     outputs:
+      # The run artifact is named for RESOLVE's attempt: a re-run of failed jobs keeps this
+      # job's outputs from the attempt that made the artifact (BT-5314).
+      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
       superseded: ${{ steps.resolve.outputs.superseded }}
       skipped: ${{ steps.resolve.outputs.skipped }}
       matrix: ${{ steps.resolve.outputs.matrix }}
@@ -161,7 +174,7 @@ jobs:
       - name: Download the run's artifact
         uses: actions/download-artifact@v5
         with:
-          name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
 
       # setup-beam installs through the runner tool cache; key that cache by target
@@ -241,7 +254,7 @@ jobs:
     uses: ./.github/workflows/j9.yml
     with:
       matrix: ${{ needs.resolve.outputs.j9_matrix }}
-      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      artifact: ${{ needs.resolve.outputs.artifact }}
       registry-ref: ${{ needs.resolve.outputs.j9_registry_ref }}
 
   # Reads the J9 artifacts as data; never runs anything from them.
@@ -258,38 +271,86 @@ jobs:
       version: ${{ needs.resolve.outputs.version }}
       tag: ${{ needs.resolve.outputs.tag }}
 
+  # The gate's result for the run (ADR 0154 § 10, BT-5314): `success` only if every BLOCKING
+  # test that gates on a leg passed, J9's blocking canaries included. Incubating and
+  # advisory reds never fail it; an `infra` red, a leg with no result or a report error
+  # make it `inconclusive` (triage.yml re-runs the failed jobs once). The job, and so the
+  # run, is green only on `success` (promote.yml checks the run concluded successfully);
+  # its result is what handshake.yml sends once the run has completed.
   result:
     name: Gate result
     needs: [resolve, gate, j9-report]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # download this run's gate-result artifacts
+    outputs:
+      result: ${{ steps.verdict.outputs.result }}
     steps:
-      - name: Summarise
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # Every attempt's leg results (a re-run of failed jobs adds `-<attempt>` ones; the
+      # newest attempt of a leg counts). One directory per artifact. J9's are not read
+      # here: the J9 report job's verdict is.
+      - name: Download the legs' gate results
+        if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true'
+        uses: actions/download-artifact@v5
+        with:
+          pattern: gate-result-*-otp*
+          path: gate-results
+
+      - name: Decide the run's result
+        id: verdict
         env:
+          RESULTS_DIR: gate-results
+          MATRIX: ${{ needs.resolve.outputs.matrix }}
+          RESOLVE: ${{ needs.resolve.result }}
           SUPERSEDED: ${{ needs.resolve.outputs.superseded }}
           SKIPPED: ${{ needs.resolve.outputs.skipped }}
-          RESOLVE: ${{ needs.resolve.result }}
-          GATE: ${{ needs.gate.result }}
           J9: ${{ needs.resolve.outputs.j9 }}
           J9_REPORT: ${{ needs.j9-report.result }}
           J9_VERDICT: ${{ needs.j9-report.outputs.verdict }}
+        run: npx tsx scripts/gate-verdict.ts
+
+      # What handshake.yml needs once this run has COMPLETED (it runs on workflow_run, so
+      # promote.yml can check the run's conclusion when the dispatch arrives): the trigger,
+      # the payload and the result. Named for this attempt; a re-run uploads its own.
+      - name: Record the handshake input
+        if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact'
+        env:
+          PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
+          RESULT: ${{ steps.verdict.outputs.result }}
         run: |
-          if [ "$SUPERSEDED" = "true" ]; then
-            echo "superseded: the release moved on; this run is cancelled and files nothing"
-            exit 0
-          fi
-          if [ "$SKIPPED" = "true" ]; then
-            echo "skipped: the rolling release is not published yet"
-            exit 0
-          fi
-          echo "resolve=$RESOLVE gate=$GATE j9=$J9 j9-report=$J9_REPORT j9-verdict=$J9_VERDICT"
-          [ "$RESOLVE" = "success" ] && [ "$GATE" = "success" ] || exit 1
-          # A blocking J9 red (latest-tag build/test, once graduated) fails the gate; an
-          # incubating or advisory one (new warnings, default branch) never does.
-          if [ "$J9" = "true" ]; then
-            [ "$J9_REPORT" = "success" ] && [ "$J9_VERDICT" = "pass" ]
-          fi
+          mkdir -p handshake-input
+          jq -n --arg event "$GITHUB_EVENT_NAME" --arg result "$RESULT" --argjson payload "$PAYLOAD_JSON" \
+            '{event_name: $event, action: "beamtalk-artifact", result: $result, payload: $payload}' > handshake-input/handshake.json
+          cat handshake-input/handshake.json
+      - name: Upload the handshake input
+        if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact'
+        uses: actions/upload-artifact@v5
+        with:
+          name: handshake-input-${{ github.run_attempt }}
+          path: handshake-input/handshake.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Fail unless the gate passed
+        env:
+          RESULT: ${{ steps.verdict.outputs.result }}
+        run: |
+          case "$RESULT" in
+            success|superseded|skipped) echo "gate: $RESULT" ;;
+            *) echo "::error title=gate::the gate result is ${RESULT:-unknown}"; exit 1 ;;
+          esac
 
   # ─── The `uat-gate` commit status on the beamtalk release (parity with uat.yml) ──
   # Same context (`uat-gate`), same states (success / failure), same trigger condition
@@ -298,8 +359,11 @@ jobs:
   # flow keys off this status. Reads BEAMTALK_STATUS_TOKEN (a token with commit
   # statuses: write on jamesc/beamtalk; GITHUB_TOKEN cannot write to another repo) by name
   # and skips cleanly when it is absent.
-  # Deliberately NOT redesigned here: per-channel statuses and the repository_dispatch back
-  # to beamtalk belong to BT-5314.
+  # BT-5314: kept for backward compatibility until promote.yml (BT-5315) reads the
+  # `uat-gate` DISPATCH (handshake.yml), which supersedes this status; `needs.result.result`
+  # is `success` exactly when the gate result is `success`. A failure to POST is a warning
+  # (continue-on-error): inside the run it would otherwise turn a passed gate red, and
+  # promote.yml refuses a run that did not conclude successfully.
   report:
     name: Report uat-gate onto the beamtalk release
     needs: [resolve, result]
@@ -311,6 +375,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Post the commit status on the beamtalk tag
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
           TAG: ${{ needs.resolve.outputs.tag || github.event.client_payload.tag }}

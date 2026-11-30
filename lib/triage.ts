@@ -192,6 +192,17 @@ export interface RunContext {
   releaseRepo: string;
   /** What the leg for `target` installed (null when no leg reported it). */
   toolchain: (target: TargetName) => ToolchainFacts | null;
+  /**
+   * The Linear priority this run's Bugs get at least (lower is more urgent): 2 for a
+   * Post-promotion run, whose red means users already install a broken release
+   * (BT-5314). Unset: 3, and `security` is always 2.
+   */
+  priority?: number;
+}
+
+/** A new Bug's Linear priority: the run's floor, at most 3; `security` is always 2. */
+export function priorityFor(red: Pick<Red, 'cls'>, ctx: Pick<RunContext, 'priority'>): number {
+  return Math.min(red.cls === 'security' ? 2 : 3, ctx.priority ?? 3);
 }
 
 export type Action =
@@ -344,7 +355,7 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
       title: titleFor(red, kind),
       description: `${bodyFor(red, ctx, kind, related)}\n\n${runToken(ctx, red)}`,
       labels: labelsFor(red, dest),
-      priority: red.cls === 'security' ? 2 : 3,
+      priority: priorityFor(red, ctx),
     });
     return { kind: 'created', red, issue };
   }

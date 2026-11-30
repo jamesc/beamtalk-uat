@@ -55,7 +55,11 @@ on `PATH` is that major.
 | `lib/release.ts`, `lib/node.ts`, `lib/tls.ts`, `lib/erlterm.ts` | Build a release and drive its launcher (`bin/<n>`, `bin/<n>.cmd`); node readiness, bounded exit and the per-test private epmd; a test CA + `ssl_dist` option file via `openssl`; a reader for the Erlang terms `rpc` prints. |
 | `lib/registry.ts`, `lib/canary.ts` | J9: the registry index (latest tag, `min-beamtalk`, sharding), the consumer and `--warnings-as-errors` passes, and the per-package records. |
 | `lib/j9-report.ts`, `scripts/j9-report.ts` | The J9 report job: reads the isolated jobs' artifacts as data and computes the result. |
-| `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) + `j9` -> `result`. Also weekly on `latest`. |
+| `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) + `j9` -> `result` (success/failure/inconclusive). Also weekly on `latest`. |
+| `.github/workflows/handshake.yml` | After a beamtalk-dispatched Gate run completes: the `uat/<channel>/<version>` status and the `uat-gate` dispatch to beamtalk. |
+| `.github/workflows/post-promotion.yml`, `tests/promotion/` | After a promotion: J1 unflagged on every target (project `promotion`, never a gate project); a red is a priority-2 Bug. |
+| `lib/gate-result.ts`, `scripts/gate-verdict.ts` | A leg's gate result from its report and `targets.toml`, and the run's result from every leg (`runVerdict`). |
+| `lib/handshake.ts`, `scripts/handshake.ts` | What a decided run sends back to beamtalk: the `uat/<channel>/<version>` status and the `uat-gate` dispatch. |
 | `.github/workflows/fast-set.yml` | Reusable: the `@fast` tests on one target and OTP role over N shards, with the gate's resolve/superseded/verdict rules. Called by `edge-fast.yml` and `edge-hourly-macos.yml`. |
 | `.github/workflows/j9.yml`, `report.yml` | J9's isolated jobs (`permissions: {}`, no secrets) and the report job that reads their artifacts as data (ADR § 7). |
 | `.github/workflows/edge-hourly.yml` | Hourly, if edge moved: J9 on the latest edge (4 shards) and a `uat/edge/<version>` status on the merged commit. |
@@ -224,7 +228,78 @@ fine-grained token on `jamesc/beamtalk` with *Commit statuses: write*. `edge-hou
 report job uses it to post `uat/edge/<version>`; without it the status is skipped with a
 notice. It is passed to the report job only, never to a J9 job.
 
+## The promotion handshake (ADR 0154 § 10 step 3, BT-5314)
+
+```
+beamtalk release.yml ──beamtalk-artifact {channel: release, …}──▶ uat gate.yml
+                                                                   │ resolve: download once, verify sha256
+                                                                   │ every [[leg]] × layer, + J9 (release cadence)
+                                                                   │ result: success | failure | inconclusive
+                                                                   │ (run completes)
+beamtalk ◀── status uat/release/<version> (display only) ──────────┤ handshake.yml (workflow_run)
+beamtalk promote.yml ◀── uat-gate {tag, sha, version, assets, ─────┘
+                          ide_image, result, run_id}
+beamtalk promote.yml ──beamtalk-promoted {tag, version, sha}──▶ uat post-promotion.yml
+                                                                   J1 unflagged on every target; red ⇒ P2 Bug
+```
+
+- **Result.** Only `blocking` tests count; incubating and advisory reds never do.
+  - `success`: every blocking test passed on every leg it gates on, including J9's
+    latest-tag canaries.
+  - `failure`: a blocking red of any class but `infra`/`superseded`, a blocking test that
+    did not run, an unlisted test, or a failed resolve.
+  - `inconclusive`: nothing failed, but a blocking red is `infra`/`superseded`, a leg
+    left no result, or a report has errors. For `infra`, triage.yml re-runs the failed
+    jobs once. Legs install from resolve's artifact, and the re-run sends a fresh result.
+  - The run is green only on `success`.
+- **When.** `handshake.yml` runs on `workflow_run` once the Gate run has **completed**,
+  so promote.yml sees a concluded run. It reads the `result` job's
+  `handshake-input-<attempt>` artifact. `success` is sent only for a run that concluded
+  `success`. A cancelled run sends nothing.
+- **Status.** `uat/<channel>/<version>` on the payload's commit, for release and nightly
+  runs (`success` / `failure` / `error`). Display only: a failed post is a warning.
+  `uat/edge/<version>` is edge-hourly's.
+- **Dispatch.** `channel: release` only: `repository_dispatch` `uat-gate` to
+  jamesc/beamtalk.
+  - Payload: `schemas/dispatch.ts` `UatGatePayload`, which is strict. `assets` is echoed
+    unchanged, `ide_image` is `null` when the candidate had none, and `run_id` is a number.
+  - promote.yml (BT-5315) verifies it and promotes only on `success`.
+- **Post-promotion.** `post-promotion.yml` runs on `beamtalk-promoted` `{tag, version,
+  sha}`, or by hand with the same inputs. One leg per target follows
+  docs/beamtalk-installation.md with no flags:
+  - Linux and macOS: `curl -fsSL https://beamtalk.dev/install.sh | sh`.
+  - Windows: the latest release's zip, with `bin\` on PATH.
+  It asserts:
+  - `releases/latest` is the promoted tag;
+  - the installed binaries are that tag's archive bytes;
+  - `--version` is the dispatched version;
+  - `doctor` is healthy.
+  Any red fails the leg; triage.yml files it at priority 2.
+- **Blocking set.** `blocking_set = "phase2"` in `targets.toml` marks the initial set:
+  - contracts for the 7 commands;
+  - J1;
+  - J2;
+  - J4 on linux and macOS;
+  - J9's latest-tag build and test.
+  Each member is `blocking`, or `incubating` with its Bug linked.
+- **Legacy.** gate.yml's `report` job still posts the old `uat-gate` *commit status*. It stays until
+  promote.yml consumes the dispatch.
+
+**Secret the owner sets** (owner decision: one token). `BEAMTALK_STATUS_TOKEN` is a
+repository secret of beamtalk-uat. Without it, each handshake step skips with a notice.
+
+| Token | Permissions on `jamesc/beamtalk` only | Used for |
+| --- | --- | --- |
+| Fine-grained PAT, resource owner `jamesc`, *Only select repositories*: `jamesc/beamtalk` | **Commit statuses: Read and write** and **Contents: Read and write** (`POST /repos/{owner}/{repo}/dispatches` requires Contents: write; GitHub has no dispatch-only permission) | the `uat/<channel>/<version>` status, the `uat-gate` dispatch, and gate.yml's legacy `uat-gate` status |
+
+If the dispatch answers 403 or 404, the job logs "token lacks Contents: write on
+jamesc/beamtalk". Widen the token at *GitHub → Settings → Developer settings →
+Fine-grained tokens*.
+
 ## Workflow triggers
+
+`post-promotion.yml` runs on `repository_dispatch` `beamtalk-promoted` (from beamtalk's
+promote.yml) and `workflow_dispatch` with a tag.
 
 `gate.yml` runs on `repository_dispatch` `beamtalk-artifact` (the ADR § 3 payload),
 `repository_dispatch` `beamtalk-release` (legacy `{version, tag}`, accepted until the
@@ -261,5 +336,7 @@ installed. A `SessionStart` hook (`.claude/settings.json`) runs it on the first 
   tag, for **release-channel `repository_dispatch` runs only**: the same status, context and
   trigger condition the retired `uat.yml` posted, and the signal beamtalk's promotion flow
   keys off. It reads the secret `BEAMTALK_STATUS_TOKEN` (commit statuses: write on
-  `jamesc/beamtalk`) by name and skips cleanly when it is absent. BT-5314 owns the
-  per-channel statuses and the dispatch back to beamtalk.
+  `jamesc/beamtalk`) by name and skips cleanly when it is absent. It stays for backward
+  compatibility until promote.yml (BT-5315) reads the `uat-gate` dispatch; a failure to post
+  it is a warning (see [The promotion handshake](#the-promotion-handshake-adr-0154--10-step-3-bt-5314)).
+- **`handshake.yml`** and **`post-promotion.yml`**: the promotion handshake (above).

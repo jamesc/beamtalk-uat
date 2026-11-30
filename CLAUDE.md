@@ -86,6 +86,84 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
   and default-branch passes, ADR § 10): its red is filed like an incubating one, it
   never graduates, and it carries an `advisory` reason. Moving any other test to
   `advisory` is weakening (rule 2) and needs the owner.
+- **Since BT-5314 the exception is closed:** every new test lands `incubating`, with
+  no exceptions.
+
+## The promotion handshake (ADR § 10 step 3, BT-5314)
+
+uat decides whether a release candidate reaches users. beamtalk only acts on uat's answer.
+
+1. **beamtalk → uat.** `release.yml` publishes the candidate as a pre-release and sends
+   `repository_dispatch` `beamtalk-artifact` with `channel: release` and the ADR § 3
+   payload `{channel, version, tag, sha, otp, assets: {name: sha256}}`, plus `ide_image`
+   only when an rc image was pushed (`schemas/dispatch.ts` `ArtifactPayload`).
+2. **The gate (`gate.yml`).** `resolve` downloads every asset in the payload once and
+   checks each sha256. On a tagged release a mismatch is an integrity failure, not
+   `superseded`. A candidate runs every `[[leg]]` of `targets.toml` (every target and OTP
+   role, every layer) plus the release-cadence J9 legs. The run is never cancelled.
+3. **The result (`result` job, `scripts/gate-verdict.ts`, `lib/gate-result.ts`
+   `runVerdict`).** Only **blocking** tests count. The values are the ADR's:
+   - **`success`**: every blocking test that gates on a leg passed, including J9's.
+   - **`failure`**: a blocking test is red (any class except `infra`/`superseded`), a
+     blocking test was skipped or did not run, a test is unlisted, or resolve failed.
+   - **`inconclusive`**: nothing failed, but every red blocking observation is `infra`:
+     a blocking red classed `infra` (or `superseded`), a leg with no result, or a report
+     with global errors (triage classes those `infra` too). For an `infra` red triage.yml
+     re-runs the failed jobs once. The re-run installs from resolve's artifact, completes
+     the same run, and sends a fresh dispatch. A `superseded` red is not re-run, because
+     the release moved on; the next candidate's run decides.
+   - `incubating` and `advisory` reds never enter the result. The run (and its `result`
+     job) is green only on `success`. promote.yml checks the run concluded successfully.
+4. **uat → beamtalk (`handshake.yml`, `lib/handshake.ts`).** This runs on `workflow_run`
+   once the Gate run has **completed**, so promote.yml can verify the run's conclusion
+   when the dispatch arrives. It reads the run's `handshake-input-<attempt>` artifact,
+   written by the `result` job, as data. `success` is sent only for a run that concluded
+   `success`. A cancelled run sends nothing.
+   - A `uat/<channel>/<version>` commit status on the payload's `sha`:
+     `success`/`failure`/`error`. It goes out for release and nightly runs and is
+     **display only**: a failure to post it is a warning. `uat/edge/<version>` belongs to
+     edge-hourly.
+   - For `channel: release`, `repository_dispatch` **`uat-gate`** back to jamesc/beamtalk
+     with exactly `{tag, sha, version, assets, ide_image, result, run_id}`
+     (`schemas/dispatch.ts` `UatGatePayload`, strict). `assets` is echoed unchanged;
+     `ide_image` is `null` when the payload had none, so the key always exists; `run_id`
+     is a number.
+   - Superseded or skipped runs, legacy `beamtalk-release` dispatches, manual runs and
+     the weekly run send nothing.
+5. **Promotion (beamtalk `promote.yml`, BT-5315, not this repo).** It refuses unless the
+   tag still resolves to `sha`, every asset re-hashes to `assets`, the image digest matches
+   `ide_image`, `run_id` is a successful gate.yml run on uat's main for this `version` and
+   `sha`, and `result` is `success`. Then it makes the release `latest`.
+6. **Post-promotion (`post-promotion.yml`).** promote.yml then sends
+   `repository_dispatch` **`beamtalk-promoted`** with `{tag, version, sha}`. That is the
+   interface BT-5315 must send; `workflow_dispatch` takes the same inputs. uat runs **J1
+   unflagged** on every target (`tests/promotion/`; the `promotion` project, never a gate
+   project), as docs/beamtalk-installation.md gives it:
+   - Linux and macOS: `curl -fsSL https://beamtalk.dev/install.sh | sh`.
+   - Windows: the latest release's zip, with `bin\` on PATH.
+   It asserts that `releases/latest` is the promoted tag, that the installed binaries are
+   that tag's bytes, that `--version` is the dispatched version, and that `doctor` is
+   healthy. Any red fails the leg, and triage.yml files it as a **priority-2 Bug**.
+
+**The blocking set** (`blocking_set = "phase2"` in `targets.toml`) is what the issue lists:
+- contracts for the 7 commands;
+- J1 (install.sh, and the Windows zip);
+- J2;
+- J4 on linux and macOS;
+- J9's latest-tag build and test.
+Each member is `blocking`, or `incubating` with the Bug that keeps it red linked
+(`tests/harness/blocking-set.test.ts`). Removing a member is weakening.
+
+**Secret** (owner decision: one token). `BEAMTALK_STATUS_TOKEN` is a repository secret of
+beamtalk-uat, read by name. It is fine-grained, on jamesc/beamtalk only, with **Commit
+statuses: Read and write** (the status) **and Contents: Read and write** (`POST
+/repos/{owner}/{repo}/dispatches` requires it; GitHub has no dispatch-only permission).
+Without the secret, each step skips with a notice. A 403/404 on the dispatch is logged as
+"token lacks Contents: write on jamesc/beamtalk".
+
+**Legacy, kept until promote.yml reads `uat-gate`:** gate.yml's `report` job (moved from
+uat.yml by BT-5305) still posts the old `uat-gate` commit status on release dispatches. A
+failure to post it is a warning. Do not remove it before BT-5315 lands in beamtalk.
 
 ## Third-party code (J9, ADR § 7)
 
@@ -115,6 +193,8 @@ anything the gate cannot see, are still yours to file as below.
   toolchain failure.
 - **Flaky.** A test red then green on a rerun of the same run is filed with the `flaky`
   label. There are no automatic retries.
+- **Post-promotion.** A red in a `Post-promotion` run (J1 unflagged after a promotion)
+  is filed at priority 2: users on the default install path already have that release.
 - **Routing (ADR § 11).** `toolchain`/`performance`/`docs`/`security` file BT Bugs (`performance` label, area `docs`, security priority 2 with no log); `harness` files an issue in this repo; `downstream` files in the package repo (`annotateDownstream(info, "owner/name")`) with a BT Bug linking it; `infra` and `superseded` file nothing in BT.
 - **Incubating reds** file a Bug too; `triage.yml` opens a bot PR that links it from
   `targets.toml` (`issues = ["BT-n"]`).
@@ -168,7 +248,9 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
 - Tests live under `tests/`: `cli/` (Layer 1, one file per command, path mirroring it),
   `journeys/` (Layer 2: J1, J2, J4, the interim LSP/MCP tests) and `smoke/` are **gated** (the
   Playwright projects in `GATED_PROJECTS`, `lib/targets.ts`; listed in `targets.toml`);
-  `harness/` holds tests *of the harness* (hermetic, not gated by `targets.toml`).
+  `promotion/` is J1 unflagged, run only by `post-promotion.yml` (listed in `targets.toml`,
+  never a gate project); `harness/` holds tests *of the harness* (hermetic, not gated by
+  `targets.toml`).
   Import `test`/`expect` from `lib/index.ts`; drive the toolchain through the `uat`
   handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). Stop every process you spawn.
   A test that starts Erlang nodes takes its own epmd port from `uat.privateEpmd()`

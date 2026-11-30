@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FAST_GREP } from '../../lib/resolve.ts';
-import { GATED_PROJECTS } from '../../lib/targets.ts';
+import { GATED_PROJECTS, PROMOTION_PROJECT } from '../../lib/targets.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const wf = (name: string) => readFileSync(join(ROOT, '.github', 'workflows', name), 'utf8');
@@ -54,10 +54,13 @@ test('the gate, the fast set and `npm run uat` run every gated project', () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   expect(pkg.scripts.uat).toContain(projectArgs);
   expect(pkg.scripts['uat:local']).toContain(projectArgs);
-  // ...and the Playwright config has no other project besides the hermetic `harness`.
+  // ...and the Playwright config has no other project besides the hermetic `harness` and
+  // post-promotion.yml's `promotion` (BT-5314), which no gate leg runs.
   const config = readFileSync(join(ROOT, 'playwright.config.ts'), 'utf8');
   const projects = [...config.matchAll(/^\s{6}name: '([^']+)'/gm)].map((m) => m[1]).sort();
-  expect(projects).toEqual(['harness', ...GATED_PROJECTS].sort());
+  expect(projects).toEqual(['harness', PROMOTION_PROJECT, ...GATED_PROJECTS].sort());
+  for (const f of ['gate.yml', 'fast-set.yml', 'j9.yml']) expect(wf(f), f).not.toContain(`--project=${PROMOTION_PROJECT}`);
+  for (const s of Object.values(pkg.scripts)) expect(s).not.toContain(`--project=${PROMOTION_PROJECT}`);
 });
 
 test('fast-set.yml: download once, superseded cancels, shards install from the artifact, targets.toml decides', () => {

@@ -50,6 +50,9 @@ jobs:
       contents: read
       actions: write # `gh run cancel` for a superseded run
     outputs:
+      # The run artifact is named for RESOLVE's attempt: a re-run of failed jobs keeps this
+      # job's outputs from the attempt that made the artifact (BT-5314).
+      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
       superseded: ${{ steps.resolve.outputs.superseded }}
       skipped: ${{ steps.resolve.outputs.skipped }}
       matrix: ${{ steps.resolve.outputs.matrix }}
@@ -144,7 +147,7 @@ jobs:
       - name: Download the run's artifact
         uses: actions/download-artifact@v5
         with:
-          name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
 
       - name: Cache OTP (per target and major)

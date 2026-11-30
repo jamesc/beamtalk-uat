@@ -58,5 +58,13 @@ export default defineConfig({
       testDir: 'tests/journeys',
       testMatch: '*.test.ts',
     },
+    // J1 unflagged after a promotion (BT-5314): runs ONLY in post-promotion.yml, against the
+    // promoted tag. Never a gate project: during a candidate's gate `releases/latest` is the
+    // previous release. Listed in targets.toml (lib/targets.ts LISTED_PROJECTS) for triage.
+    {
+      name: 'promotion',
+      testDir: 'tests/promotion',
+      testMatch: '*.test.ts',
+    },
   ],
 });
