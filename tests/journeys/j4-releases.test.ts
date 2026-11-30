@@ -227,6 +227,8 @@ test('--upgrade-from reports an unmigrated shape bump as an error', TAGS, async 
 });
 
 // Hot relup is not tested (ADR 0125 § 2.1): the supported upgrade is a restart.
+// Red on Windows until BT-5381: the epmd the 1.0 node started runs from
+// <deploy>\erts-*\bin and keeps the directory locked, so the 1.1 release cannot replace it.
 test('restart upgrade: stop 1.0, start 1.1 in place, and the node answers', TAGS, async ({ uat }) => {
   const { project, env } = await setup(uat);
   const deploy = join(uat.env.work, 'deploy'); // where the operator installs the service

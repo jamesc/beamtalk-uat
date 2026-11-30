@@ -384,27 +384,34 @@ export function findEpmdUnder(root: string, platform: NodeJS.Platform = process.
   return undefined;
 }
 
-let epmdPath: Promise<string | undefined> | undefined;
+const erlRootEpmd = new Map<string, Promise<string | undefined>>();
+
+/** The value of `PATH` in `env`, whatever its case (Windows has `Path`). */
+function pathOf(env: NodeJS.ProcessEnv): string {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  return (key && env[key]) || '';
+}
 
 /**
- * The host's `epmd`: on `PATH` (Linux and macOS installs put it in `<otp>/bin`), else
- * under the root of the `erl` on `PATH`. A Windows OTP install has `erl.exe` in
- * `<otp>/bin` but `epmd.exe` only in `<otp>/erts-<vsn>/bin`, so `epmd` is not on PATH
- * there. `undefined` when there is no Erlang at all.
+ * The `epmd` that `env` would run: on its `PATH` (Linux and macOS installs put it in
+ * `<otp>/bin`), else under the root of the `erl` on that `PATH`. A Windows OTP install
+ * has `erl.exe` in `<otp>/bin` but `epmd.exe` only in `<otp>/erts-<vsn>/bin`, so
+ * `epmd` is not on PATH there. `undefined` when there is no Erlang at all.
  */
-export function epmdExecutable(): Promise<string | undefined> {
-  epmdPath ??= (async () => {
-    const pathValue = process.env.PATH ?? process.env.Path ?? '';
-    const found = findOnPath('epmd', pathValue);
-    if (found) return found;
-    try {
-      const { stdout } = await execP('erl', ['-noshell', '-eval', 'io:format("~ts",[code:root_dir()]),halt().'], { timeout: 60_000 });
-      return findEpmdUnder(stdout.trim());
-    } catch {
-      return undefined;
-    }
-  })();
-  return epmdPath;
+export async function epmdExecutable(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+  const path = pathOf(env);
+  const found = findOnPath('epmd', path);
+  if (found) return found;
+  const erl = findOnPath('erl', path);
+  if (!erl) return undefined;
+  let p = erlRootEpmd.get(erl);
+  if (!p) {
+    p = execP(erl, ['-noshell', '-eval', 'io:format("~ts",[code:root_dir()]),halt().'], { env, timeout: 60_000 })
+      .then(({ stdout }) => findEpmdUnder(stdout.trim()))
+      .catch(() => undefined);
+    erlRootEpmd.set(erl, p);
+  }
+  return p;
 }
 
 /**
@@ -413,7 +420,7 @@ export function epmdExecutable(): Promise<string | undefined> {
  * that started nodes must treat that as "could not check", not "nothing there").
  */
 export async function epmdNames(env: NodeJS.ProcessEnv): Promise<{ names: string[]; raw: string; missing?: boolean }> {
-  const epmd = await epmdExecutable();
+  const epmd = await epmdExecutable(env);
   if (!epmd) return { names: [], raw: 'no epmd executable found (not on PATH, nor under the root of `erl`)', missing: true };
   try {
     const { stdout } = await execP(epmd, ['-names'], { env, timeout: 10_000 });
@@ -426,13 +433,13 @@ export async function epmdNames(env: NodeJS.ProcessEnv): Promise<{ names: string
 
 /** Deregister a leaked node name so one leak doesn't cascade into later tests. */
 export async function epmdStop(name: string, env: NodeJS.ProcessEnv): Promise<void> {
-  const epmd = await epmdExecutable();
+  const epmd = await epmdExecutable(env);
   if (epmd) await execP(epmd, ['-stop', name], { env, timeout: 10_000 }).catch(() => {});
 }
 
 /** Kill the epmd that `env` points at (its `ERL_EPMD_PORT`). Ignores an epmd that isn't running. */
 export async function epmdKill(env: NodeJS.ProcessEnv): Promise<void> {
-  const epmd = await epmdExecutable();
+  const epmd = await epmdExecutable(env);
   if (epmd) await execP(epmd, ['-kill'], { env, timeout: 10_000 }).catch(() => {});
 }
 

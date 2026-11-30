@@ -132,6 +132,8 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 status_by_target = { windows-x86_64 = "incubating" }
 
+# Red on windows-x86_64 (incubating there) until BT-5381: the epmd the release started
+# runs from <deploy>\erts-*\bin and locks the directory, so the in-place 1.1 release fails.
 [[test]]
 id = "journeys/j4-releases.test.ts::restart upgrade: stop 1.0, start 1.1 in place, and the node answers"
 status = "blocking"
