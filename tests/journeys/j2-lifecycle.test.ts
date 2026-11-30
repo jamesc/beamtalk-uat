@@ -128,7 +128,8 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
       const r = await uat.bt(['workspace', 'list'], { cwd: dir });
       expect(r.code, r.stderr).toBe(0);
       expect(r.stdout).toMatch(/running/);
-      expect(r.stdout).toContain(dir);
+      // `workspace list` elides the front of a long path with an ellipsis, so match the tail.
+      expect(r.stdout).toMatch(/work[\\/]svc\s/);
     });
 
     await uat.step('a REPL in a pty exits 0 on Ctrl+D', async () => {
