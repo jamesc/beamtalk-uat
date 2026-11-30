@@ -375,9 +375,9 @@ build. Both also take `workflow_dispatch` (against `edge`).
 `pr-gate.yml` (BT-5327, ADR 0154 § 10 Phase 8) runs the **edge-fast set** (contracts, J2, J4:
 the `@fast` tests, `--grep-invert '@thirdparty|@install'`) on **linux-x86_64, OTP min-major,
 2 shards** against a bundle a beamtalk PR built itself. The result is informational: beamtalk
-decides whether to require it. **J1 does not run here:** it drives `install.sh` against a
-*published* release (`lib/install.ts`), which a local bundle is not; J1 is covered by the
-release gate and post-promotion. It is a separate reusable workflow, not `fast-set.yml` or
+decides whether to require it. **J1 and J8 do not run here:** every `@install` test
+(J1, J8) drives `install.sh` or the previous *published* release (`lib/install.ts`), which a local
+bundle is not; they are covered by the release gate and post-promotion. It is a separate reusable workflow, not `fast-set.yml` or
 `gate.yml`: a called workflow gets at most the caller's token, and fast-set's resolve job holds
 `actions: write` (to cancel a superseded rolling release), so a caller granting only
 `contents: read` could not start it. A local bundle is never superseded, so this one needs no write
