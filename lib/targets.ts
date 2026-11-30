@@ -103,7 +103,16 @@ const TargetsFile = z.object({
   // J3 (registry packages, BT-5317) legs: J3 builds and runs registry packages, so it runs
   // in the same isolated jobs as J9 (ADR § 7), one job per leg.
   j3: IsolatedLegs,
+  // User-level perf (BT-5321, ADR § 8) legs: one dedicated job per target in perf.yml, which
+  // runs nothing else. The measurements build and run registry code (hello_web on
+  // buccaneer, `deps add`), so perf.yml is isolated like j9.yml (ADR § 7). Edge runs skip
+  // perf: a perf leg never has the `edge-hourly` cadence.
+  perf: IsolatedLegs,
 }).superRefine((f, ctx) => {
+  for (const l of f.perf.leg) {
+    if (l.cadences.includes('edge-hourly')) ctx.addIssue({ code: 'custom', message: `perf leg ${l.target}: edge runs skip perf (no edge-hourly cadence)` });
+    if (l.shards !== 1) ctx.addIssue({ code: 'custom', message: `perf leg ${l.target}: one dedicated job per target (shards = 1)` });
+  }
   const seen = new Set<string>();
   for (const t of f.test) {
     if (seen.has(t.id)) ctx.addIssue({ code: 'custom', message: `duplicate test id: ${t.id}` });
@@ -150,8 +159,9 @@ export const THIRDPARTY_TAG = '@thirdparty';
  * {@link THIRDPARTY_TAG}; tests/harness/j9.test.ts checks both ways.
  */
 export const ISOLATED_SUITES = {
-  j9: { file: 'journeys/j9-canaries.test.ts', grep: '@j9' },
-  j3: { file: 'journeys/j3-packages.test.ts', grep: '@j3' },
+  j9: { file: 'journeys/j9-canaries.test.ts', grep: '@j9', workflow: 'j9.yml' },
+  j3: { file: 'journeys/j3-packages.test.ts', grep: '@j3', workflow: 'j9.yml' },
+  perf: { file: 'bench/perf.test.ts', grep: '@perf', workflow: 'perf.yml' },
 } as const;
 export type IsolatedSuite = keyof typeof ISOLATED_SUITES;
 
@@ -161,8 +171,14 @@ export type IsolatedSuite = keyof typeof ISOLATED_SUITES;
  */
 export const PROMOTION_PROJECT = 'promotion';
 
-/** Every project whose tests are listed in targets.toml: the gated ones plus `promotion`. */
-export const LISTED_PROJECTS = [...GATED_PROJECTS, PROMOTION_PROJECT] as const;
+/**
+ * User-level perf (BT-5321): runs ONLY in perf.yml's isolated jobs (one per target), never
+ * a gate project. Listed in targets.toml like any gated test.
+ */
+export const PERF_PROJECT = 'bench';
+
+/** Every project whose tests are listed in targets.toml: the gated ones, `promotion` and `bench`. */
+export const LISTED_PROJECTS = [...GATED_PROJECTS, PROMOTION_PROJECT, PERF_PROJECT] as const;
 
 export const TARGETS_TOML = fileURLToPath(new URL('../targets.toml', import.meta.url));
 

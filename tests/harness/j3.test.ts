@@ -16,7 +16,7 @@ import { httpGet, refusesConnections, waitForHttp } from '../../lib/http.ts';
 import { buildJ9Report, legArtifact, statusFor, triageLegs, type LegInput } from '../../lib/j9-report.ts';
 import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
 import { buildJ9Matrix, type MatrixLeg } from '../../lib/resolve.ts';
-import { GATED_PROJECTS, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
+import { GATED_PROJECTS, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PROJECT, THIRDPARTY_TAG } from '../../lib/targets.ts';
 import type { Manifest } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -75,7 +75,8 @@ test("j9.yml greps the leg's own suite, from the matrix through the environment,
   expect(run).not.toContain('${{');
   // ...and anything but an isolated suite's tag stops the job before Playwright runs
   const allow = /case "\$SUITE_GREP" in ([^)]+)\)/.exec(run)![1]!.split('|');
-  expect(new Set(allow)).toEqual(new Set(Object.values(ISOLATED_SUITES).map((s) => s.grep)));
+  // (j9.yml's suites; perf runs in its own isolated perf.yml, BT-5321)
+  expect(new Set(allow)).toEqual(new Set(Object.values(ISOLATED_SUITES).filter((s) => s.workflow === 'j9.yml').map((s) => s.grep)));
 });
 
 // ── the report job: each leg is scoped to its suite ─────────────────────────
@@ -157,7 +158,8 @@ test('no other listed test touches the registry or claims an isolated tag', () =
       expect(src, rel).not.toMatch(/['"]@(thirdparty|j9|j3)['"]/);
     }
   }
-  expect([...isolated].every((f) => GATED_PROJECTS.some((p) => f.startsWith(`${p}/`)))).toBe(true);
+  // An isolated file is in a gated project (whose runs exclude @thirdparty) or the perf project (run only by perf.yml).
+  expect([...isolated].every((f) => [...GATED_PROJECTS, PERF_PROJECT].some((p) => f.startsWith(`${p}/`)))).toBe(true);
 });
 
 test('targets.toml lists J3 incubating on its leg only, with the Bugs that keep it red', () => {

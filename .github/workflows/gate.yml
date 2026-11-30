@@ -24,6 +24,13 @@
 #            target for the weekly run (targets.toml [[j9.leg]]). j9-report (report.yml)
 #            reads their artifacts as data; a blocking J9 red fails `result`. The same isolated
 #            jobs run J3 (registry packages, BT-5317) on its own leg (targets.toml [[j3.leg]]).
+#   perf     user-level perf (BT-5321, ADR § 8): perf.yml, one DEDICATED isolated job per
+#            target (targets.toml [[perf.leg]]: linux and macos-arm64 on a nightly, every
+#            target on a release candidate and the weekly run; never edge), the candidate
+#            measured interleaved with the previous stable release, which resolve also
+#            downloads and verifies. perf.yml's trusted report job recomputes every gate from
+#            the raw samples; a blocking perf red (a breach, once graduated) fails `result`.
+#            Report-only until bench/thresholds.toml is calibrated (BT-5321b).
 #
 # Triggers
 #   repository_dispatch `beamtalk-artifact`  the ADR § 3 payload (edge/nightly/release)
@@ -98,6 +105,10 @@ jobs:
       j9: ${{ steps.resolve.outputs.j9 }}
       j9_matrix: ${{ steps.resolve.outputs.j9_matrix }}
       j9_registry_ref: ${{ steps.resolve.outputs.j9_registry_ref }}
+      perf: ${{ steps.resolve.outputs.perf }}
+      perf_matrix: ${{ steps.resolve.outputs.perf_matrix }}
+      perf_baseline: ${{ steps.resolve.outputs.perf_baseline }}
+      baseline_artifact: beamtalk-baseline-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -117,6 +128,7 @@ jobs:
           PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
           SELECTOR: ${{ inputs.version }}
           OUT_DIR: resolved
+          BASELINE_DIR: baseline
         run: npx tsx scripts/resolve.ts
 
       - name: Upload the run's artifact
@@ -125,6 +137,17 @@ jobs:
         with:
           name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved
+          retention-days: 7
+          if-no-files-found: error
+
+      # The perf baseline (the previous stable release), verified like the candidate. Only the
+      # perf jobs download it.
+      - name: Upload the perf baseline
+        if: steps.resolve.outputs.perf_baseline != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: beamtalk-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: baseline
           retention-days: 7
           if-no-files-found: error
 
@@ -269,6 +292,23 @@ jobs:
       version: ${{ needs.resolve.outputs.version }}
       tag: ${{ needs.resolve.outputs.tag }}
 
+  # User-level perf (BT-5321): isolated jobs, one per target, plus their trusted report job.
+  # It builds and runs registry code: do not pass `secrets:` here.
+  perf:
+    name: Perf
+    needs: resolve
+    if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true' && needs.resolve.outputs.perf == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/perf.yml
+    with:
+      matrix: ${{ needs.resolve.outputs.perf_matrix }}
+      artifact: ${{ needs.resolve.outputs.artifact }}
+      baseline-artifact: ${{ needs.resolve.outputs.perf_baseline != '' && needs.resolve.outputs.baseline_artifact || '' }}
+      channel: ${{ needs.resolve.outputs.channel }}
+      version: ${{ needs.resolve.outputs.version }}
+      tag: ${{ needs.resolve.outputs.tag }}
+
   # The gate's result for the run (ADR 0154 § 10, BT-5314): `success` only if every BLOCKING
   # test that gates on a leg passed, J9's blocking canaries included. Incubating and
   # advisory reds never fail it; an `infra` red, a leg with no result or a report error
@@ -277,7 +317,7 @@ jobs:
   # its result is what handshake.yml sends once the run has completed.
   result:
     name: Gate result
-    needs: [resolve, gate, j9-report]
+    needs: [resolve, gate, j9-report, perf]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -317,6 +357,9 @@ jobs:
           J9: ${{ needs.resolve.outputs.j9 }}
           J9_REPORT: ${{ needs.j9-report.result }}
           J9_VERDICT: ${{ needs.j9-report.outputs.verdict }}
+          PERF: ${{ needs.resolve.outputs.perf }}
+          PERF_REPORT: ${{ needs.perf.result }}
+          PERF_VERDICT: ${{ needs.perf.outputs.verdict }}
         run: npx tsx scripts/gate-verdict.ts
 
       # What handshake.yml needs once this run has COMPLETED (it runs on workflow_run, so

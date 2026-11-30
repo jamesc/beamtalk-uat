@@ -58,6 +58,15 @@ export default defineConfig({
       testDir: 'tests/journeys',
       testMatch: '*.test.ts',
     },
+    // User-level perf (BT-5321, ADR 0154 § 8): runs ONLY in perf.yml's isolated jobs (one per
+    // target, `permissions: {}`, no secrets), never a gate project. Every test is @perf and
+    // @thirdparty (it builds and runs registry code). Listed in targets.toml (lib/targets.ts
+    // LISTED_PROJECTS); perf.yml runs it with --workers=1 so measurements do not contend.
+    {
+      name: 'bench',
+      testDir: 'tests/bench',
+      testMatch: '*.test.ts',
+    },
     // J1 unflagged after a promotion (BT-5314): runs ONLY in post-promotion.yml, against the
     // promoted tag. Never a gate project: during a candidate's gate `releases/latest` is the
     // previous release. Listed in targets.toml (lib/targets.ts LISTED_PROJECTS) for triage.

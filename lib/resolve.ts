@@ -23,6 +23,7 @@ import {
   type Channel,
 } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
+import { compareSemver } from './registry.ts';
 import { parseSelector, type Selector } from './selector.ts';
 import { archiveExt, Cadence as CadenceSchema, ISOLATED_SUITES, loadTargets, type Cadence, type IsolatedSuite, type TargetsFile } from './targets.ts';
 
@@ -43,6 +44,8 @@ export interface ReleaseSource {
   download(tag: string, name: string, dir: string): Promise<string>;
   /** The otp-support.toml window for a ref (tag or commit). */
   otpWindow(ref: string): Promise<OtpWindow>;
+  /** Tags of the published, non-prerelease releases (the newest page). Optional: perf's baseline. */
+  stableTags?(): Promise<string[]>;
 }
 
 export class AssetNotFoundError extends Error {
@@ -463,6 +466,42 @@ export function buildJ9Matrix(manifest: Manifest, cadence: Cadence | undefined, 
     }
   }
   return legs;
+}
+
+/**
+ * The perf legs (BT-5321) for `manifest` at `cadence`: targets.toml's `[[perf.leg]]`, one
+ * dedicated job per target in perf.yml. The same cadences as J9 (a nightly, a release
+ * candidate, the weekly run); an edge run has none, and targets.toml forbids a perf leg the
+ * `edge-hourly` cadence, so edge runs skip perf.
+ */
+export function buildPerfMatrix(manifest: Manifest, cadence: Cadence | undefined, targets: TargetsFile = loadTargets()): MatrixLeg[] {
+  if (!cadence || cadence === 'edge-hourly') return [];
+  const legs: MatrixLeg[] = [];
+  for (const leg of targets.perf.leg) {
+    if (!leg.cadences.includes(cadence) || !manifest.toolchains[leg.target]) continue;
+    const def = targets.targets[leg.target];
+    if (!def) throw new Error(`targets.toml: perf leg for undeclared target ${leg.target}`);
+    const otp = leg.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
+    legs.push({ target: leg.target, runner: def.runner, otp, otp_role: leg.otp, grep: ISOLATED_SUITES.perf.grep, shard: 1, shards: 1, name: `Perf · ${leg.target} · OTP ${otp}`, suite: 'perf' });
+  }
+  return legs;
+}
+
+/**
+ * The previous stable release of `version` (the paired ratio's baseline, BT-5321): the
+ * highest stable `vX.Y.Z` tag strictly older than it. For a release candidate `v0.7.0` or a
+ * nightly `0.7.0-nightly...` that is the newest 0.6.x or older; for the weekly run on
+ * `latest` (v0.6.0) it is the release before. Undefined when there is none.
+ */
+export function previousStable(version: string, stableTags: readonly string[]): string | undefined {
+  const v = version.replace(/^v/, '');
+  let best: string | undefined;
+  for (const tag of stableTags) {
+    if (!/^v\d+\.\d+\.\d+$/.test(tag)) continue;
+    if (compareSemver(tag.slice(1), v) >= 0) continue;
+    if (!best || compareSemver(tag.slice(1), best.slice(1)) > 0) best = tag;
+  }
+  return best;
 }
 
 /**

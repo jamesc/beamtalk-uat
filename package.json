@@ -16,7 +16,8 @@
     "test:journeys": "playwright test --project=journeys --grep-invert @thirdparty",
     "resolve": "tsx scripts/resolve.ts",
     "uat:j9": "npm run install-toolchain && playwright test --project=journeys --grep @j9",
-    "uat:j3": "npm run install-toolchain && playwright test --project=journeys --grep @j3"
+    "uat:j3": "npm run install-toolchain && playwright test --project=journeys --grep @j3",
+    "uat:perf": "npm run install-toolchain && tsx scripts/prepare-baseline.ts && playwright test --project=bench --grep @perf --workers=1 --global-timeout=9000000"
   },
   "devDependencies": {
     "@playwright/test": "1.57.0",

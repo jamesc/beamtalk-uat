@@ -142,7 +142,10 @@ test("a release candidate runs every [[leg]] of targets.toml (every target and O
 
 test('gate.yml: the result job decides from every leg and J9, and is green only on success', () => {
   const r = job('result');
-  expect(r).toMatch(/needs: \[resolve, gate, j9-report\]/);
+  // ...and perf (BT-5321): perf.yml's report verdict feeds the result like J9's.
+  expect(r).toMatch(/needs: \[resolve, gate, j9-report, perf\]/);
+  expect(r).toContain('PERF_VERDICT: ${{ needs.perf.outputs.verdict }}');
+  expect(r).toContain('PERF_REPORT: ${{ needs.perf.result }}');
   expect(r).toContain('if: always()');
   expect(r).toContain('npx tsx scripts/gate-verdict.ts');
   expect(r).toContain('pattern: gate-result-*-otp*');
