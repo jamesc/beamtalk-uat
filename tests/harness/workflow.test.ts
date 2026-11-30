@@ -154,10 +154,23 @@ test.describe('pr-gate.yml (called from a beamtalk PR labelled ci:uat)', () => {
     }
   });
 
+  test('uat_ref is required (a pinned `uses:` with a floating test ref would drift between re-runs)', () => {
+    expect(/\n {6}uat_ref:\n(?: {8}.*\n)*? {8}required: true/.test(pg)).toBe(true);
+    expect(pg).not.toMatch(/uat_ref:\n(?: {8}.*\n)*? {8}default:/);
+  });
+
+  test('no `${{ }}` of caller- or archive-controlled text lands in a `run:` script (they go through env)', () => {
+    for (const [, script] of pg.matchAll(/ run: \|\n((?: {10}.*\n?)+)/g)) {
+      expect(script, script).not.toMatch(/\$\{\{\s*(inputs\.|needs\.resolve\.outputs\.(version|matrix)|steps\.\w+\.outputs\.(version|artifact))/);
+    }
+    // The artifact name is checked as a whole string, not line by line (a newline cannot smuggle a second output).
+    expect(pg).not.toMatch(/grep -E/);
+    expect(pg).toContain("*[!A-Za-z0-9._-]*|'')");
+  });
+
   test('the caller\'s artifact comes from the same run, by a validated name, and is hash-checked by resolve', () => {
     expect(pg).toContain('actions/download-artifact');
     expect(pg).not.toMatch(/run-id:/); // the caller's run IS this run
-    expect(pg).toMatch(/\^\[A-Za-z0-9\._-\]\+\$/); // the name is checked before it reaches `with:`
     expect(pg).toContain('LOCAL_ARTIFACT_DIR');
     expect(pg).toContain('LOCAL_SHA256: ${{ inputs.sha256 }}');
     expect(pg).toContain('LAYERS: ${{ inputs.layers }}');
@@ -165,7 +178,9 @@ test.describe('pr-gate.yml (called from a beamtalk PR labelled ci:uat)', () => {
 
   test('runs exactly the fast set on linux min-major, 2 shards, projects as gate.yml, third-party code never', () => {
     expect(pg).toContain(projectArgs);
-    expect(pg).toContain('--grep "${{ matrix.grep }}" --grep-invert @thirdparty');
+    // `@install` (J1) downloads install.sh from a PUBLISHED release: it cannot test a local bundle
+    // (lib/install.ts `installerFlags`), so it is left out here. `\|` is a literal `|` in bash.
+    expect(pg).toContain('--grep "${{ matrix.grep }}" --grep-invert @thirdparty\\|@install');
     expect(pg).toContain('--shard="${{ matrix.shard }}/${{ matrix.shards }}"');
     expect(pg).toContain('FAST_TARGET: linux-x86_64');
     expect(pg).toContain('FAST_OTP_ROLE: min');

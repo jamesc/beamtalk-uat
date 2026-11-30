@@ -198,7 +198,7 @@ Every `deps add`/`deps update`, and anything using `localRegistry`/`bareRemote` 
 ## PR gate: a beamtalk PR's own bundle (BT-5327)
 
 `.github/workflows/pr-gate.yml` is a `workflow_call` that a beamtalk PR labelled `ci:uat` uses
-to run the edge-fast set on a bundle it built (`version: local:<artifact>`, `layers: edge-fast`).
+to run the edge-fast set (without J1, which needs a published release) on a bundle it built (`version: local:<artifact>`, `layers: edge-fast`).
 Its interface (inputs, artifact contents, the ref to pin) is in
 [README § PR gate](./README.md#pr-gate-called-from-a-beamtalk-pr); changing an input, the artifact
 names or the permissions is changing the beamtalk caller's contract: say so in the PR.

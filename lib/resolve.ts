@@ -381,9 +381,10 @@ export async function resolveLocalArtifact(
   const version = TOOLCHAIN_RE.exec(name)![1]!;
 
   let want: string;
-  if (opts.sha256 !== undefined && opts.sha256 !== '') {
-    want = opts.sha256.trim().toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(want)) throw new Error(`the sha256 input is not 64 hex characters: ${JSON.stringify(opts.sha256.slice(0, 80))}`);
+  const given = opts.sha256?.trim().toLowerCase() ?? '';
+  if (given !== '') {
+    want = given;
+    if (!/^[0-9a-f]{64}$/.test(want)) throw new Error(`the sha256 input is not 64 hex characters: ${JSON.stringify(given.slice(0, 80))}`);
   } else if (files.includes(`${name}.sha256`)) {
     want = sidecarHash(await readFile(join(opts.dir, `${name}.sha256`), 'utf8'));
   } else {

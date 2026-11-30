@@ -7,11 +7,12 @@
 # artifact in ITS run and calls this workflow:
 #
 #   uses: jamesc/beamtalk-uat/.github/workflows/pr-gate.yml@<sha>
-#   with: { version: 'local:<artifact>', layers: edge-fast, sha256: <hex>, uat_ref: <sha> }
+#   with: { version: 'local:<artifact>', layers: edge-fast, sha256: <hex>, uat_ref: <the same sha> }
 #
-# What runs: the `@fast` tests (contracts, J1, J2, J4) on linux-x86_64 at the OTP window's
+# What runs: the `@fast` tests (contracts, J2, J4; not J1, see below) on linux-x86_64 at the OTP window's
 # min-major, on 2 shards: edge-fast's set, from the caller's bytes. Informational; the caller
-# decides whether to require it. J9, J3 and every other `@thirdparty` test never run here.
+# decides whether to require it. J9, J3 and every other `@thirdparty` test never run here. J1
+# (`@install`) is left out: it drives install.sh against a PUBLISHED release, which a local bundle is not.
 #
 # Why this is not fast-set.yml or gate.yml: a called workflow gets at most the CALLER's token,
 # and fast-set's resolve job holds `actions: write` (to cancel a superseded rolling release), so
@@ -43,9 +44,9 @@ on:
         type: string
         default: ''
       uat_ref:
-        description: 'The beamtalk-uat ref to test with: pin the same ref as in `uses:`.'
+        description: 'The beamtalk-uat ref the tests are taken from: the SAME sha as in `uses:`.'
         type: string
-        default: main
+        required: true
 
 permissions:
   contents: read
@@ -82,9 +83,10 @@ jobs:
             local:?*) name="${VERSION#local:}" ;;
             *) echo "::error::version must be local:<artifact>, got: $VERSION"; exit 1 ;;
           esac
-          if ! printf '%s' "$name" | grep -Eq '^[A-Za-z0-9._-]+$'; then
-            echo "::error::the artifact name in version may only hold letters, digits, . _ -"; exit 1
-          fi
+          # The whole string, not line by line: a newline must not smuggle a second output.
+          case "$name" in
+            *[!A-Za-z0-9._-]*|'') echo "::error::the artifact name in version may only hold letters, digits, . _ -"; exit 1 ;;
+          esac
           echo "artifact=$name" >> "$GITHUB_OUTPUT"
 
       # No run-id: a called workflow runs inside the caller's run, so its artifacts are ours.
@@ -168,8 +170,10 @@ jobs:
       - name: Run the fast set
         shell: bash
         run: |
+          # `@install` (J1) fetches install.sh from a PUBLISHED release, so it cannot test a local
+          # bundle; `\|` is a literal `|`. Third-party code (`@thirdparty`) never runs here.
           npx playwright test --project=smoke --project=cli --project=journeys --project=editors --project=adversarial --trace off \
-            --grep "${{ matrix.grep }}" --grep-invert @thirdparty --shard="${{ matrix.shard }}/${{ matrix.shards }}" \
+            --grep "${{ matrix.grep }}" --grep-invert @thirdparty\|@install --shard="${{ matrix.shard }}/${{ matrix.shards }}" \
             || echo "playwright exited $? -- the gate result step decides"
 
       - name: Gate result (blocking reds fail the leg; incubating reds do not)
@@ -190,11 +194,18 @@ jobs:
       - name: Summary
         if: always()
         shell: bash
+        env:
+          # Through env, never into the script: the version is read from the PR's archive name.
+          LEG: ${{ matrix.name }}
+          BUNDLE: ${{ inputs.version }}
+          BUNDLE_VERSION: ${{ needs.resolve.outputs.version }}
+          LAYERS: ${{ inputs.layers }}
+          OTP_ROLE: ${{ matrix.otp_role }}
         run: |
           {
-            echo "## ${{ matrix.name }}"
-            echo "- bundle: \`${{ inputs.version }}\` (${{ needs.resolve.outputs.version }}), layers: \`${{ inputs.layers }}\`"
-            echo "- OTP major: ${{ matrix.otp }} (${{ matrix.otp_role }}-major), tests tagged \`${{ matrix.grep }}\`"
+            echo "## $LEG"
+            echo "- bundle: \`$BUNDLE\` ($BUNDLE_VERSION), layers: \`$LAYERS\`, J1 (@install) not run: it needs a published release"
+            echo "- $OTP_ROLE-major OTP, tests tagged \`@fast\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   result:

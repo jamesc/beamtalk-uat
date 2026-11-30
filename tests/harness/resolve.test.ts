@@ -288,6 +288,14 @@ test.describe('local artifact (a caller-built bundle, pr-gate.yml)', () => {
     await expect(run({ [NAME]: BYTES })).rejects.toThrow(/sha256/);
   });
 
+  test('a blank sha256 input (a caller\'s empty or newline-only job output) falls back to the sidecar', async () => {
+    for (const blank of [' ', '\n']) {
+      const { m } = await run({ [NAME]: BYTES, [`${NAME}.sha256`]: `${sha(BYTES)}  ${NAME}\n` }, blank);
+      expect(m.assets[NAME]!.sha256).toBe(sha(BYTES));
+    }
+    await expect(run({ [NAME]: BYTES }, '\n')).rejects.toThrow(/no sha256/);
+  });
+
   test('a malformed input sha256 is rejected', async () => {
     await expect(run({ [NAME]: BYTES }, 'abc123')).rejects.toThrow(/sha256/);
   });

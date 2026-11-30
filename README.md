@@ -372,10 +372,12 @@ build. Both also take `workflow_dispatch` (against `edge`).
 
 ## PR gate (called from a beamtalk PR)
 
-`pr-gate.yml` (BT-5327, ADR 0154 § 10 Phase 8) runs the **edge-fast set** (contracts, J1,
-J2, J4: the `@fast` tests, `--grep-invert @thirdparty`) on **linux-x86_64, OTP min-major,
+`pr-gate.yml` (BT-5327, ADR 0154 § 10 Phase 8) runs the **edge-fast set** (contracts, J2, J4:
+the `@fast` tests, `--grep-invert '@thirdparty|@install'`) on **linux-x86_64, OTP min-major,
 2 shards** against a bundle a beamtalk PR built itself. The result is informational: beamtalk
-decides whether to require it. It is a separate reusable workflow, not `fast-set.yml` or
+decides whether to require it. **J1 does not run here:** it drives `install.sh` against a
+*published* release (`lib/install.ts`), which a local bundle is not; J1 is covered by the
+release gate and post-promotion. It is a separate reusable workflow, not `fast-set.yml` or
 `gate.yml`: a called workflow gets at most the caller's token, and fast-set's resolve job holds
 `actions: write` (to cancel a superseded rolling release), so a caller granting only
 `contents: read` could not start it. A local bundle is never superseded, so this one needs no write
@@ -394,7 +396,7 @@ uat:
     version: local:beamtalk-pr-bundle     # local:<name of the artifact uploaded in THIS run>
     layers: edge-fast                     # the only value (default); anything else fails resolve
     sha256: ${{ needs.build-bundle.outputs.sha256 }}   # of the archive; empty: use a .sha256 file
-    uat_ref: <uat-sha>                    # the SAME ref as in `uses:` (default `main`)
+    uat_ref: <uat-sha>                    # required: the SAME sha as in `uses:`
   # no `secrets:`: pr-gate declares none, and never pass it any
 ```
 
@@ -403,13 +405,14 @@ uat:
 | `version` | yes | `local:<artifact>`: the Actions artifact (a name of letters, digits, `.` `_` `-`) the caller uploaded **earlier in the same run**. A called workflow runs inside the caller's run, so `download-artifact` finds it with no `run-id`. |
 | `layers` | no | `edge-fast` (default). The only supported set. |
 | `sha256` | no | Hex sha256 of the `linux-x86_64` archive. It wins over a sidecar. |
-| `uat_ref` | no | The beamtalk-uat ref the tests are taken from (default `main`). Pin the same sha as `uses:`. |
+| `uat_ref` | yes | The beamtalk-uat ref the tests are taken from. Pass the same sha as in `uses:`, so a re-run of a PR tests with the rules it started with. |
 
 **The artifact** holds, at its top level: `beamtalk-<version>-linux-x86_64.tar.gz` (exactly one;
 the name and layout `package-release.sh` gives a release archive), and optionally
 `beamtalk-<version>-linux-x86_64.tar.gz.sha256` (used only if the `sha256` input is empty) and
 `otp-support.toml` (the PR's own OTP window; else `main`'s is read). With neither a `sha256` input
-nor a sidecar, resolve fails: there is no unverified path. A checksum mismatch is an integrity
+nor a sidecar, resolve fails: there is no unverified path. A sidecar travels in the same artifact as
+the archive, so it catches corruption, not tampering: pass `sha256` from the building job's output for that. A checksum mismatch is an integrity
 failure, never `superseded`.
 
 **What it leaves in the caller's run:** artifacts `uat-pr-artifact-<run>-<attempt>` (the verified
