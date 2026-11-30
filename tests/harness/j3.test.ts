@@ -156,6 +156,7 @@ const REGISTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   'cli/deps/add.test.ts': 'Layer 1 deps add: local bare repos and a sandbox directory registry; every call sets BEAMTALK_REGISTRY to the test sandbox',
   'cli/deps/list.test.ts': 'Layer 1 deps list: local bare repos and a sandbox directory registry; every call sets BEAMTALK_REGISTRY to the test sandbox',
   'cli/deps/update.test.ts': 'Layer 1 deps update: local bare repos only; every call sets BEAMTALK_REGISTRY to the test sandbox',
+  'journeys/j8-upgrade.test.ts': 'J8 upgrade: one git dependency from a local bare repo (fixtures/orchard_seeds), no registry package; every call sets BEAMTALK_REGISTRY to an empty sandbox registry',
 };
 
 const DEPS_FETCH = /['"]deps['"],\s*['"](add|update)['"]/;
