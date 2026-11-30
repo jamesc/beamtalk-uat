@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// FarmClusterSup: the root supervisor. It starts the two named actors every node runs.
+Supervisor subclass: FarmClusterSup
+
+  strategy -> Symbol => #oneForOne
+
+  childSpecs =>
+    #((Barn supervisionSpec withName: #barn withRestart: #permanent), (Watchtower supervisionSpec withName: #watchtower withRestart: #permanent))
