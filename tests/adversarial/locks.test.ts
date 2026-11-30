@@ -184,12 +184,22 @@ test('the CLI, the LSP and MCP on one registry cache at once: each finishes, and
     });
     const starting = McpSession.start(uat, projects[2]!, { env });
     try {
-      const [ua, ub, m, l] = await Promise.all([
+      // allSettled, not all: the `deps update` runs are not tracked by the teardown sweep, so
+      // even when one of the others fails first, both must have exited before the step ends.
+      const settled = await Promise.allSettled([
         uat.bt(['deps', 'update'], { cwd: projects[0]!, env, timeoutMs: 120_000 }),
         uat.bt(['deps', 'update'], { cwd: projects[1]!, env, timeoutMs: 120_000 }),
         starting,
         lsp.request('initialize', { processId: null, rootUri: pathToFileURL(projects[0]!).href, capabilities: {} }, 60_000),
-      ]);
+      ] as const);
+      const failed = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+      if (failed) throw failed.reason;
+      const [ua, ub, m, l] = settled.map((s) => (s as PromiseFulfilledResult<unknown>).value) as [
+        Awaited<ReturnType<Uat['bt']>>,
+        Awaited<ReturnType<Uat['bt']>>,
+        McpSession,
+        Awaited<ReturnType<StdioRpc['request']>>,
+      ];
       expect(ua.code, out(ua)).toBe(0);
       expect(ub.code, out(ub)).toBe(0);
       expect(l.json.error, l.raw).toBeUndefined();

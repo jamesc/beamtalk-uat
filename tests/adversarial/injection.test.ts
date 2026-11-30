@@ -181,6 +181,8 @@ async function refusedGit(uat: Uat, project: string, label: string, args: string
 
 const TRANSPORT = /unsupported git URL.*<transport>::|'ext::'/s;
 const OPTION_URL = /may not begin with '-'|would be read as a git option/;
+/** An option-looking ssh host: the toolchain's own refusal, or git's (it blocks a host starting with `-`). */
+const OPTION_HOST = new RegExp(`${OPTION_URL.source}|strange hostname '-oProxyCommand`);
 
 test('registry git URLs with ext:: or --upload-pack are refused, from the index, the registry setting and the CLI, and run nothing', ISOLATED, async ({ uat }) => {
   const p = await payload(uat, 'git');
@@ -207,11 +209,7 @@ test('registry git URLs with ext:: or --upload-pack are refused, from the index,
   await refusedGit(uat, project, 'index git = fd::17', ['deps', 'add', 'fdpkg'], env, TRANSPORT);
   await refusedGit(uat, project, 'index git = --upload-pack=<payload>', ['deps', 'add', 'uppkg'], env, OPTION_URL);
   await refusedGit(uat, project, 'index git = -u<url>', ['deps', 'add', 'optpkg'], env, OPTION_URL);
-  await uat.step('index git = ssh://-oProxyCommand=<payload>: refused, and runs nothing', async () => {
-    const r = await uat.bt(['deps', 'add', 'sshpkg'], { cwd: project, env, timeoutMs: 60_000 });
-    expect(r.code, out(r)).not.toBe(0);
-    expect(await payloadsThatRan(uat)).toEqual([]);
-  });
+  await refusedGit(uat, project, 'index git = ssh://-oProxyCommand=<payload>', ['deps', 'add', 'sshpkg'], env, OPTION_HOST);
 
   // The registry URL itself (BEAMTALK_REGISTRY, `[registry] url`).
   await refusedGit(uat, project, 'BEAMTALK_REGISTRY = ext::<payload>', ['deps', 'add', 'anything'], { ...env, BEAMTALK_REGISTRY: p.ext }, TRANSPORT);
@@ -271,7 +269,11 @@ test('beamtalk-mcp --start runs its own bundle\'s beamtalk, not one earlier on P
   const pathKey = Object.keys(base).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
   const env = { [pathKey]: [decoy, base[pathKey]].join(delimiter) };
   await uat.step('the bundle\'s beamtalk-mcp --start (by absolute path) answers evaluate', async () => {
-    const mcp = await McpSession.start(uat, project, { env });
+    const mcp = await McpSession.start(uat, project, { env }).catch(async (e: unknown) => {
+      // A failed start may still have booted the workspace node: stop it (as locks.test does).
+      await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 });
+      throw e;
+    });
     try {
       const r = await mcp.call('evaluate', { code: '1 + 1' }, 120_000);
       expect(r.isError, r.raw).toBe(false);
