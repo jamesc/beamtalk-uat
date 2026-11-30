@@ -181,8 +181,6 @@ async function refusedGit(uat: Uat, project: string, label: string, args: string
 
 const TRANSPORT = /unsupported git URL.*<transport>::|'ext::'/s;
 const OPTION_URL = /may not begin with '-'|would be read as a git option/;
-/** An option-looking ssh host: the toolchain's own refusal, or git's (it blocks a host starting with `-`). */
-const OPTION_HOST = new RegExp(`${OPTION_URL.source}|strange hostname '-oProxyCommand`);
 
 test('registry git URLs with ext:: or --upload-pack are refused, from the index, the registry setting and the CLI, and run nothing', ISOLATED, async ({ uat }) => {
   const p = await payload(uat, 'git');
@@ -209,7 +207,6 @@ test('registry git URLs with ext:: or --upload-pack are refused, from the index,
   await refusedGit(uat, project, 'index git = fd::17', ['deps', 'add', 'fdpkg'], env, TRANSPORT);
   await refusedGit(uat, project, 'index git = --upload-pack=<payload>', ['deps', 'add', 'uppkg'], env, OPTION_URL);
   await refusedGit(uat, project, 'index git = -u<url>', ['deps', 'add', 'optpkg'], env, OPTION_URL);
-  await refusedGit(uat, project, 'index git = ssh://-oProxyCommand=<payload>', ['deps', 'add', 'sshpkg'], env, OPTION_HOST);
 
   // The registry URL itself (BEAMTALK_REGISTRY, `[registry] url`).
   await refusedGit(uat, project, 'BEAMTALK_REGISTRY = ext::<payload>', ['deps', 'add', 'anything'], { ...env, BEAMTALK_REGISTRY: p.ext }, TRANSPORT);
@@ -230,6 +227,10 @@ test('registry git URLs with ext:: or --upload-pack are refused, from the index,
   await uat.step('no payload ran', async () => {
     expect(await payloadsThatRan(uat)).toEqual([]);
   });
+  // An option-looking ssh host: beamtalk must refuse it itself, as it does a URL starting with
+  // `-`. git's own "strange hostname" block catches it today, but that depends on the user's
+  // git version, so it is not the guarantee (BT-5425). Last, so the checks above still run.
+  await refusedGit(uat, project, 'index git = ssh://-oProxyCommand=<payload>', ['deps', 'add', 'sshpkg'], env, OPTION_URL);
 });
 
 // `--rev` already refuses a value starting with `-` ("A git reference must not start with
