@@ -353,12 +353,16 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
   const note = [
     `Still red${red.flaky ? ' (flaky: it passed on a later attempt of this run)' : ''}: ${ctx.runUrl} (attempt ${ctx.attempt}).`,
     `- Leg: \`${red.target}\`, OTP \`${red.otp}\`; channel \`${tc?.channel ?? 'unknown'}\`, version \`${tc?.version ?? 'unknown'}\`, sha256 \`${tc?.sha256 ?? 'unknown'}\``,
-    // A package issue filed since the Bug was created corrects its stale "NOT filed" note.
-    ...related.filter((r) => !open.description?.includes(r)).map((r) => `- Related: ${r}`),
     ``,
     runToken(ctx, red),
   ].join('\n');
   await linear.addComment(open.id, note);
+  // A package issue filed since the Bug was created corrects its stale "NOT filed" note.
+  // Only real links, and each once (a token per link), never "NOT filed" text.
+  for (const r of related.filter((x) => !x.includes('NOT filed') && !open.description?.includes(x))) {
+    const tok = `uat-related-${createHash('sha256').update(r).digest('hex').slice(0, 12)}`;
+    if (!(await linear.hasComment(open.id, tok))) await linear.addComment(open.id, `Related: ${r}\n\n${tok}`);
+  }
   return { kind: 'commented', red, issue: open };
 }
 
@@ -458,14 +462,24 @@ export async function postAnalyses(trackers: LinearClient | LinearClient[], note
     let linear: LinearClient | undefined;
     let issue: LinearIssue | null = null;
     for (const t of Array.isArray(trackers) ? trackers : [trackers]) {
-      issue = await t.findOpenByToken(fpToken(n.fingerprint));
+      try {
+        issue = await t.findOpenByToken(fpToken(n.fingerprint));
+      } catch {
+        issue = null; // one tracker's outage must not cost the others' notes
+      }
       if (issue) {
         linear = t;
         break;
       }
     }
     const token = `uat-analysis-${runId}-${n.fingerprint}`;
-    if (!linear || !issue || (await linear.hasComment(issue.id, token))) {
+    let seen = true;
+    try {
+      seen = !linear || !issue || (await linear.hasComment(issue.id, token));
+    } catch {
+      seen = true;
+    }
+    if (!linear || !issue || seen) {
       out.push({ fingerprint: n.fingerprint, posted: false });
       continue;
     }

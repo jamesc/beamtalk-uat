@@ -223,8 +223,10 @@ jobs:
           # Two Gate runs can triage at once. Read the bot branch, add our links on top and
           # push with a lease on what we read; if someone pushed meanwhile, start again from
           # their version, so no run's links are lost (the ones already on the branch are kept).
+          base=$(git rev-parse HEAD)
           pushed=false
           for try in 1 2 3 4 5; do
+            git checkout -q --detach "$base" # every try starts from main, never from a failed try's commit
             git checkout -q -- targets.toml
             rm -f prev.toml
             prev=()
@@ -240,7 +242,6 @@ jobs:
             git commit -q -m "Link triage Bugs from targets.toml (incubating reds)"
             if git push "$lease" "$url" "HEAD:refs/heads/${branch}"; then pushed=true; break; fi
             echo "the bot branch moved; retrying ($try)"
-            git checkout -q --detach
             sleep $((try * 3))
           done
           [ "$pushed" = true ] || { echo "::error::could not push $branch after 5 tries"; exit 1; }

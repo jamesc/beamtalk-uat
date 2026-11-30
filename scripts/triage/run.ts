@@ -159,6 +159,7 @@ async function main(): Promise<void> {
   const links = outcomes
     .filter((o): o is Extract<Outcome, { kind: 'created' | 'commented' | 'noop' }> => o.kind === 'created' || o.kind === 'commented' || o.kind === 'noop')
     .filter((o) => o.red.status === 'incubating')
+    .filter((o) => /^BT-\d+$/.test(o.issue.identifier)) // GitHub-filed Bugs are not linked from targets.toml
     .map((o) => ({ id: o.red.test, issue: o.issue.identifier }));
   writeFileSync(join(out, 'links.json'), JSON.stringify(links, null, 2));
   writeFileSync(join(out, 'outcomes.json'), JSON.stringify(outcomes, null, 2));
