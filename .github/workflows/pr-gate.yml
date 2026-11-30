@@ -1,0 +1,226 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The edge-fast set against a bundle a CALLER built (ADR 0154 § 10 Phase 8, BT-5327).
+# ===================================================================================
+# A beamtalk PR labelled `ci:uat` builds its linux-x86_64 bundle, uploads it as an Actions
+# artifact in ITS run and calls this workflow:
+#
+#   uses: jamesc/beamtalk-uat/.github/workflows/pr-gate.yml@<sha>
+#   with: { version: 'local:<artifact>', layers: edge-fast, sha256: <hex>, uat_ref: <the same sha> }
+#
+# What runs: the `@fast` tests (contracts, J2, J4; not J1, see below) on linux-x86_64 at the OTP window's
+# min-major, on 2 shards: edge-fast's set, from the caller's bytes. Informational; the caller
+# decides whether to require it. J9, J3 and every other `@thirdparty` test never run here. J1
+# (`@install`) is left out: it drives install.sh against a PUBLISHED release, which a local bundle is not.
+#
+# Why this is not fast-set.yml or gate.yml: a called workflow gets at most the CALLER's token,
+# and fast-set's resolve job holds `actions: write` (to cancel a superseded rolling release), so
+# a caller granting only `contents: read` would fail to start. A local bundle can never be
+# superseded, so this one needs no write permission at all. fast-set.yml and gate.yml also check
+# out `github.repository`, which in a called workflow is the caller's. gate.yml is also being
+# changed by other work (Windows sharding). The gate commands below are the same as fast-set's;
+# tests/harness/workflow.test.ts pins both.
+#
+# Isolation: `contents: read` on every job, no secrets (GITHUB_TOKEN is the caller's automatic
+# token, read-only here), no caches (a called job would write the caller's cache scope), and
+# artifacts named `uat-*` so they cannot clash with the caller's own.
+
+name: PR gate
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Which bundle: `local:<artifact>`, the name of an artifact the caller uploaded earlier in the SAME run.'
+        type: string
+        required: true
+      layers:
+        description: 'Only `edge-fast` (contracts, J2, J4; J1 is not run) is supported.'
+        type: string
+        default: edge-fast
+      sha256:
+        description: 'sha256 of the linux-x86_64 archive. Empty: the artifact must hold `<archive>.sha256`.'
+        type: string
+        default: ''
+      uat_ref:
+        description: 'The beamtalk-uat ref the tests are taken from: the SAME sha as in `uses:`.'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve the local bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      artifact: uat-pr-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: jamesc/beamtalk-uat
+          ref: ${{ inputs.uat_ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+
+      # The name reaches `download-artifact` through `with:`, so it is checked first.
+      - name: Read the artifact name from the version input
+        id: name
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in
+            local:?*) name="${VERSION#local:}" ;;
+            *) echo "::error::version must be local:<artifact>, got: $VERSION"; exit 1 ;;
+          esac
+          # The whole string, not line by line: a newline must not smuggle a second output.
+          case "$name" in
+            *[!A-Za-z0-9._-]*|'') echo "::error::the artifact name in version may only hold letters, digits, . _ -"; exit 1 ;;
+          esac
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+
+      # No run-id: a called workflow runs inside the caller's run, so its artifacts are ours.
+      - name: Download the caller's bundle
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ steps.name.outputs.artifact }}
+          path: local-input
+
+      - name: Resolve (verify sha256, write the manifest)
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: workflow_dispatch
+          OUT_DIR: resolved
+          LOCAL_ARTIFACT_DIR: local-input
+          LOCAL_SHA256: ${{ inputs.sha256 }}
+          LAYERS: ${{ inputs.layers }}
+          FAST_TARGET: linux-x86_64
+          FAST_OTP_ROLE: min
+          FAST_SHARDS: 2
+        run: npx tsx scripts/resolve.ts
+
+      - name: Upload the run's artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: uat-pr-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          path: resolved
+          retention-days: 7
+          if-no-files-found: error
+
+  gate:
+    name: ${{ matrix.name }}
+    needs: resolve
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    env:
+      BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      BEAMTALK_UAT_OTP: ${{ matrix.otp }}
+      BEAMTALK_UAT_LEG: pr-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
+      BEAMTALK_UAT_TARGET: ${{ matrix.target }}
+      BEAMTALK_UAT_OTP_ROLE: ${{ matrix.otp_role }}
+      BEAMTALK_UAT_CHANNEL: edge
+      # A tagged subset on shards: an absent blocking test is not evidence of a red.
+      BEAMTALK_UAT_COMPLETE: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: jamesc/beamtalk-uat
+          ref: ${{ inputs.uat_ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+
+      - name: Download the run's artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.resolve.outputs.artifact }}
+          path: resolved
+
+      - name: Install Erlang/OTP ${{ matrix.otp }}
+        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          version-type: loose
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install the toolchain from the artifact
+        shell: bash
+        run: npm run install-toolchain
+
+      # Playwright's exit code is NOT the leg's result (ADR 0154 § 10): the next step decides.
+      - name: Run the fast set
+        shell: bash
+        run: |
+          # `@install` (J1) fetches install.sh from a PUBLISHED release, so it cannot test a local
+          # bundle; `\|` is a literal `|`. Third-party code (`@thirdparty`) never runs here.
+          npx playwright test --project=smoke --project=cli --project=journeys --project=editors --project=adversarial --trace off \
+            --grep "${{ matrix.grep }}" --grep-invert @thirdparty\|@install --shard="${{ matrix.shard }}/${{ matrix.shards }}" \
+            || echo "playwright exited $? -- the gate result step decides"
+
+      - name: Gate result (blocking reds fail the leg; incubating reds do not)
+        shell: bash
+        run: npx tsx scripts/governance/gate-result.ts
+
+      - name: Upload report and failure bundles
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: uat-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          # Through env, never into the script: the version is read from the PR's archive name.
+          LEG: ${{ matrix.name }}
+          BUNDLE: ${{ inputs.version }}
+          BUNDLE_VERSION: ${{ needs.resolve.outputs.version }}
+          LAYERS: ${{ inputs.layers }}
+          OTP_ROLE: ${{ matrix.otp_role }}
+        run: |
+          {
+            echo "## $LEG"
+            echo "- bundle: \`$BUNDLE\` ($BUNDLE_VERSION), layers: \`$LAYERS\`, J1 (@install) not run: it needs a published release"
+            echo "- $OTP_ROLE-major OTP, tests tagged \`@fast\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  result:
+    name: PR gate result
+    needs: [resolve, gate]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Summarise
+        env:
+          RESOLVE: ${{ needs.resolve.result }}
+          GATE: ${{ needs.gate.result }}
+        run: |
+          echo "resolve=$RESOLVE gate=$GATE"
+          [ "$RESOLVE" = "success" ] && [ "$GATE" = "success" ]

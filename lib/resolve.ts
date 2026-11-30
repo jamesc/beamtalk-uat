@@ -13,8 +13,9 @@
  * replaced under us: that is `superseded` (cancelled, no failure posted), never
  * a test failure.
  */
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { parse as parseToml } from 'smol-toml';
 import {
   ArtifactPayload,
   Manifest,
@@ -354,6 +355,71 @@ export async function resolve(input: ResolveInput, src: ReleaseSource, outDir: s
   await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
 }
+
+/**
+ * `local:<artifact>` (pr-gate.yml, BT-5327): a candidate bundle the CALLER built in its own run
+ * and uploaded as an Actions artifact, already downloaded into `dir`. Resolve takes the one
+ * `beamtalk-<version>-<target>` archive for `target`, verifies it against the sha256 the caller
+ * passed (`sha256`) or uploaded beside it (`<archive>.sha256`), and writes the usual manifest.
+ *
+ * There is no unverified path, and a mismatch is a real {@link ReleaseIntegrityError}: nothing
+ * rolling is being replaced, so it is never `superseded`. The result looks like an edge publish
+ * (`channel: edge`, `tag: local`) so the fast matrix and the report plumbing take it unchanged.
+ * The OTP window is the artifact's own `otp-support.toml` when it carries one, else main's.
+ */
+export async function resolveLocalArtifact(
+  opts: { dir: string; target: TargetName; sha256?: string; otpSource: Pick<ReleaseSource, 'otpWindow'> },
+  outDir: string,
+): Promise<Manifest> {
+  const files = (await readdir(opts.dir, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name);
+  const archives = files.filter((n) => toolchainTarget(n) === opts.target);
+  if (archives.length === 0) {
+    throw new Error(`local artifact has no ${opts.target} toolchain archive (beamtalk-<version>-${opts.target}.${archiveExt(opts.target)}); it holds: ${files.join(', ') || '(nothing)'}`);
+  }
+  if (archives.length > 1) throw new Error(`local artifact has more than one ${opts.target} toolchain archive: ${archives.join(', ')}`);
+  const name = archives[0]!;
+  const version = TOOLCHAIN_RE.exec(name)![1]!;
+
+  let want: string;
+  const given = opts.sha256?.trim().toLowerCase() ?? '';
+  if (given !== '') {
+    want = given;
+    if (!/^[0-9a-f]{64}$/.test(want)) throw new Error(`the sha256 input is not 64 hex characters: ${JSON.stringify(given.slice(0, 80))}`);
+  } else if (files.includes(`${name}.sha256`)) {
+    want = sidecarHash(await readFile(join(opts.dir, `${name}.sha256`), 'utf8'));
+  } else {
+    throw new Error(`no sha256 for ${name}: pass the sha256 input or upload ${name}.sha256 in the same artifact`);
+  }
+
+  const src = join(opts.dir, basename(name));
+  const { sha256, size } = await sha256File(src);
+  if (sha256 !== want) {
+    throw new ReleaseIntegrityError(`local artifact ${name} does not match its checksum: expected ${want} got ${sha256}`);
+  }
+
+  const otp = files.includes('otp-support.toml')
+    ? OtpWindow.parse(pickOtp(parseToml(await readFile(join(opts.dir, 'otp-support.toml'), 'utf8'))))
+    : await opts.otpSource.otpWindow('main');
+
+  await rm(outDir, { recursive: true, force: true });
+  await mkdir(join(outDir, 'assets'), { recursive: true });
+  await copyFile(src, join(outDir, 'assets', name));
+  const manifest = Manifest.parse({
+    schemaVersion: 1,
+    source: 'selector',
+    channel: 'edge',
+    version,
+    tag: 'local',
+    otp,
+    assets: { [name]: { sha256, size } },
+    toolchains: { [opts.target]: name },
+    unverified: [],
+  });
+  await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  return manifest;
+}
+
+const pickOtp = (t: Record<string, unknown>) => ({ 'min-major': t['min-major'], 'max-major': t['max-major'] });
 
 export interface MatrixLeg {
   target: TargetName;
