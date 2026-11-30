@@ -28,8 +28,12 @@ const BUILD = { timeoutMs: 180_000 };
 
 /** A toolchain crash, not an error: what a structured error must never look like. */
 const PANIC = /panicked at|stack backtrace|RUST_BACKTRACE|internal error: entered unreachable|\bSIGSEGV\b|core dumped/i;
-/** What to do about it: a `help:` / `Hint:` line, or an instruction. */
-const HINT = /\bhelp:|\bhint:|\btry\b|\brun `|\bre-?run\b|\bdelete\b|\bremove\b|\bregenerate\b|\bbeamtalk (deps|build|clean)\b|\bcheck (that|the)\b/i;
+/**
+ * What to do about it: an explicit `help:` / `hint:` line (miette's help, the REPL's Hint), or
+ * a line that STARTS with an instruction (after miette's box-drawing gutter). Not these words
+ * anywhere: "failed to remove ...: Permission denied" describes the failure, it is no hint.
+ */
+const HINT = /^[\s│├╰─▶×]*(help|hint)\s*:|^[\s│├╰─▶×]*(run|try|delete|remove|re-?run|regenerate|use|check that|make sure)\b/im;
 
 /** A structured error with a hint, naming `what`: exit 1, no panic, on stderr. */
 function expectStructured(r: RunResult, what: RegExp): void {
@@ -39,10 +43,26 @@ function expectStructured(r: RunResult, what: RegExp): void {
   expect(r.stderr, `the error says what to do about it (a hint)\n${out(r)}`).toMatch(HINT);
 }
 
-/** An exhaustion outcome: an error (tool or JSON-RPC) that names a limit, or anything else. */
-function expectBoundedError(r: ToolResult, limit: RegExp): void {
-  expect(r.isError, `no error: the toolchain did it, unbounded\n${r.raw.slice(0, 2000)}`).toBe(true);
+/** The evaluate timeout these tests give; a bounded error must come well inside it. */
+const EVAL_TIMEOUT_S = 120;
+
+/**
+ * An exhaustion outcome: an error (tool or JSON-RPC) that names the limit it hit, in the
+ * limit's own words (`limit`), and that came well inside the evaluate timeout: a timeout is
+ * not a bound the toolchain enforced.
+ */
+function expectBoundedError(r: ToolResult & { ms: number }, limit: RegExp): void {
+  expect(r.isError, `no error: the toolchain did it, unbounded (${r.ms} ms)\n${r.raw.slice(0, 2000)}`).toBe(true);
+  expect(r.text, `a timeout, not a limit (${r.ms} ms)\n${r.raw.slice(0, 2000)}`).not.toMatch(/timed? ?out/i);
+  expect(r.ms, 'the error came only near the evaluate timeout').toBeLessThan((EVAL_TIMEOUT_S * 1000) / 2);
   expect(r.text, `the error does not explain the limit it hit\n${r.raw.slice(0, 2000)}`).toMatch(limit);
+}
+
+/** evaluate `code` with the standard timeout, timed. */
+async function timedEval(mcp: McpSession, code: string): Promise<ToolResult & { ms: number }> {
+  const t = Date.now();
+  const r = await mcp.call('evaluate', { code, timeout_secs: EVAL_TIMEOUT_S }, (EVAL_TIMEOUT_S + 30) * 1000);
+  return { ...r, ms: Date.now() - t };
 }
 
 // ── exhaustion ────────────────────────────────────────────────────────────
@@ -68,24 +88,21 @@ async function withWorkspace(uat: Uat, src: Record<string, string>, fn: (mcp: Mc
 test('100 MB to Transcript: a bounded, explained error, and the workspace keeps answering', async ({ uat }) => {
   await withWorkspace(uat, {}, async (mcp) => {
     const r = await uat.step('evaluate: 1,000,000 lines of 100 bytes to Transcript', async () => {
-      const t = Date.now();
-      const res = await mcp.call('evaluate', { code: 'line := "x" repeat: 99. 1 to: 1000000 do: [:i | Transcript showCr: line]. #done', timeout_secs: 120 }, 150_000);
-      test.info().annotations.push({ type: 'transcript', description: `${Date.now() - t} ms, isError=${res.isError}, ${res.raw.length} bytes back` });
+      const res = await timedEval(mcp, 'line := "x" repeat: 99. 1 to: 1000000 do: [:i | Transcript showCr: line]. #done');
+      test.info().annotations.push({ type: 'transcript', description: `${res.ms} ms, isError=${res.isError}, ${res.raw.length} bytes back` });
       return res;
     }, { timeoutMs: 180_000 });
     await uat.step('it stopped at a limit, and said so', async () => {
-      expectBoundedError(r, /transcript|output/i);
-      expect(r.text).toMatch(/limit|too (much|large|long)|exceed|truncat|dropp/i);
+      expectBoundedError(r, /(transcript|output)[^\n]*(limit|truncat|dropp)|(limit|truncat|dropp)[^\n]*(transcript|output)/i);
     });
   });
 });
 
 test('a 50 MB MCP result: a bounded, explained error, and the server keeps answering', async ({ uat }) => {
   await withWorkspace(uat, {}, async (mcp) => {
-    const r = await uat.step('evaluate: a 50,000,000-character string', () =>
-      mcp.call('evaluate', { code: '"x" repeat: 50000000', timeout_secs: 120 }, 150_000), { timeoutMs: 180_000 });
+    const r = await uat.step('evaluate: a 50,000,000-character string', () => timedEval(mcp, '"x" repeat: 50000000'), { timeoutMs: 180_000 });
     await uat.step('it stopped at a limit, and said so (the size and the limit)', async () => {
-      expectBoundedError(r, /limit|too (large|long|big)|exceed/i);
+      expectBoundedError(r, /too (large|long|big)|size limit|\b\d{7,} ?> ?\d{6,}\b/i);
       expect(r.raw.length, 'the 50 MB came back anyway').toBeLessThan(1_000_000);
     });
   });
@@ -103,12 +120,12 @@ Object subclass: Deep
 test('recursion 100 million deep: a bounded, explained error, and the workspace keeps answering', async ({ uat }) => {
   await withWorkspace(uat, { 'deep.bt': DEEP }, async (mcp) => {
     const r = await uat.step('evaluate: Deep down: 100000000 (not a tail call)', async () => {
-      const t = Date.now();
-      const res = await mcp.call('evaluate', { code: 'Deep down: 100000000', timeout_secs: 120 }, 150_000);
-      test.info().annotations.push({ type: 'recursion', description: `${Date.now() - t} ms, isError=${res.isError}: ${res.text.slice(0, 200)}` });
+      const res = await timedEval(mcp, 'Deep down: 100000000');
+      test.info().annotations.push({ type: 'recursion', description: `${res.ms} ms, isError=${res.isError}: ${res.text.slice(0, 200)}` });
       return res;
     }, { timeoutMs: 180_000 });
-    await uat.step('it stopped at a limit, and said so', async () => expectBoundedError(r, /recursion|stack|heap|memory|too deep|limit|exceed/i));
+    await uat.step('it stopped at a limit, and said so', async () =>
+      expectBoundedError(r, /recursion|too deep|heap (size )?limit|max_heap_size|stack (overflow|limit)|memory limit/i));
   });
 });
 
@@ -136,14 +153,15 @@ test('a corrupt .beam in _build: the next build notices and rebuilds it, or refu
     expect(r.code, out(r)).toBe(0);
   }, BUILD);
   const clean = await compiledOutput(project);
-  const beam = Object.keys(clean).find((f) => f.endsWith('.beam') && f.includes('beamy'))!;
+  const beam = Object.keys(clean).find((f) => f.endsWith('.beam') && f.includes('beamy'));
+  expect(beam, `a compiled .beam for the scaffold among ${Object.keys(clean).join(', ')}`).toBeDefined();
   await uat.step(`overwrite ${beam} with garbage`, async () => {
-    await writeFile(join(project, '_build', 'dev', 'ebin', beam), Buffer.alloc(512, 0xab));
+    await writeFile(join(project, '_build', 'dev', 'ebin', beam!), Buffer.alloc(512, 0xab));
   });
   await uat.step('build again: it rebuilds the .beam (the output is a clean build\'s), or fails with a hint', async () => {
     const r = await uat.bt(['build'], { cwd: project, timeoutMs: 120_000 });
     if (r.code === 0) expect(await compiledOutput(project), `build exited 0 but kept the corrupt ${beam}\n${out(r)}`).toEqual(clean);
-    else expectStructured(r, new RegExp(beam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\.beam', '') + '|\\.beam'));
+    else expectStructured(r, new RegExp(beam!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\.beam', '') + '|\\.beam'));
   }, BUILD);
 });
 
@@ -192,7 +210,8 @@ test('a read-only project: build gives a structured error with a hint, and chang
   const before = await listFiles(project);
   // Read-only the way a user meets it: a checkout on a read-only mount, or a permissions slip.
   const lock = async () => {
-    if (process.platform === 'win32') execFileSync('icacls', [project, '/deny', '*S-1-1-0:(OI)(CI)(W,AD,WD,DC)', '/T', '/Q']);
+    // Only the write rights (not `W`, whose FILE_GENERIC_WRITE also denies SYNCHRONIZE and reads).
+    if (process.platform === 'win32') execFileSync('icacls', [project, '/deny', '*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DC)', '/T', '/Q']);
     else execFileSync('chmod', ['-R', 'a-w', project]);
   };
   const unlock = async () => {
@@ -204,8 +223,8 @@ test('a read-only project: build gives a structured error with a hint, and chang
     annotateFailureClass(test.info(), 'harness');
     throw new Error('running as root: a read-only project cannot be made read-only for this process');
   }
-  await lock();
   try {
+    await lock(); // inside the try: a lock that fails half way is still undone
     await uat.step('build: exit 1, names the path it could not write, and says what to do', async () => {
       const r = await uat.bt(['build'], { cwd: project, timeoutMs: 120_000 });
       expectStructured(r, /read-only|permission|denied|cannot write|not writable/i);

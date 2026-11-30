@@ -17,6 +17,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { out } from '../../lib/adversarial.ts';
+import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, sleep, test } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp.ts';
 import { stageFixture } from '../../lib/release.ts';
@@ -24,10 +25,12 @@ import { runningWorkspaces } from '../../lib/signals.ts';
 
 const SENDERS = 4;
 // Each sender sends BATCHES batches of SIZE messages with a PAUSE_MS pause after each:
-// 4 x 30 per 10 ms is ~12k msg/s nominal, ~10k msg/s with the round trips, for ~6 s.
-const BATCHES = 600;
-const SIZE = 30;
+// 4 x 40 per 10 ms is 16k msg/s nominal; with the round trips, a little over 10k msg/s, for ~7 s.
+const BATCHES = 500;
+const SIZE = 40;
 const PAUSE_MS = 10;
+/** The rate the load must reach (ADR 0154 § 7: "4 senders drive 10k msg/s"). */
+const RATE = 10_000;
 const TOTAL = SENDERS * BATCHES * SIZE;
 
 /** `[a, b, c, d]` (an evaluate result) as numbers. */
@@ -57,25 +60,34 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
     });
     await uat.step('1.5 s into the load: bump answers #v2 on disk, then Workspace sync', async () => {
       await sleep(1_500);
+      // The load must still be running when the edit lands, or this tests nothing (a harness miss).
+      const [, , , done] = numbers(await ev('t report'));
+      if ((done ?? 0) >= SENDERS) {
+        annotateFailureClass(test.info(), 'harness');
+        throw new Error('every sender finished within 1.5 s: the load never overlapped the sync');
+      }
       // The method body's answer (a line of its own), not the doc comment that names it.
       const text = await readFile(source, 'utf8');
       expect(text).toMatch(/^\s+#v1$/m);
       await writeFile(source, text.replace(/^(\s+)#v1$/m, '$1#v2'));
       const r = await ev('Workspace sync', 120_000);
       expect(r, 'Workspace sync reported errors').toMatch(/#errors => #\(\)/);
-      // The load must still be running when the sync lands, or this tested nothing.
-      const [, , , done] = numbers(await ev('t report'));
-      expect(done, 'every sender had already finished before the sync landed').toBeLessThan(SENDERS);
-    }, { timeoutMs: 150_000 });
+    }, { timeoutMs: 240_000 });
+    let finished = started;
     const report = await uat.step('every sender finishes', async () => {
+      const deadline = Date.now() + 120_000; // from here, not from the start: the sync may be slow
       for (;;) {
         const r = numbers(await ev('t report'));
-        if (r[3] === SENDERS) return r;
-        if (Date.now() - started > 120_000) throw new Error(`senders finished: ${r[3]} of ${SENDERS} after 120 s (report ${JSON.stringify(r)})`);
-        await sleep(250);
+        if (r[3] === SENDERS) {
+          finished = Date.now();
+          return r;
+        }
+        if (Date.now() > deadline) throw new Error(`senders finished: ${r[3]} of ${SENDERS} 120 s after the sync (report ${JSON.stringify(r)})`);
+        await sleep(100);
       }
-    }, { timeoutMs: 150_000 });
-    const elapsed = (Date.now() - started) / 1000;
+    }, { timeoutMs: 240_000 });
+    // The load window: from the start call to the poll that saw every sender done (an upper bound).
+    const elapsed = (finished - started) / 1000;
     test.info().annotations.push({ type: 'load', description: `${TOTAL} messages in ${elapsed.toFixed(1)} s, ~${Math.round(TOTAL / elapsed)} msg/s; ${report[0]} from #v1, ${report[1]} from #v2` });
     await uat.step('no message lost, every reply #v1 or #v2, both versions answered, and the actor is alive', async () => {
       const [v1, v2, other] = report as [number, number, number, number];
@@ -86,6 +98,11 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
       expect(numbers(`[${await ev('c count')}]`)[0], 'messages the actor counted').toBe(TOTAL);
       expect(await ev('c bump'), 'the actor serves the new method now').toContain('v2');
       expect(await ev('1 + 1')).toMatch(/\b2\b/);
+    });
+    await uat.step(`the load reached ${RATE} msg/s`, async () => {
+      const rate = TOTAL / elapsed;
+      if (rate < RATE) annotateFailureClass(test.info(), 'performance');
+      expect(Math.round(rate), `${TOTAL} messages in ${elapsed.toFixed(1)} s`).toBeGreaterThanOrEqual(RATE);
     });
   } finally {
     await uat.step('stop the server and the workspace', () => mcp.stop(), { timeoutMs: 90_000 });
@@ -99,9 +116,15 @@ test('five MCP sessions save_method one class at once: every save lands, and the
   const PER = 20;
   const sessions = await uat.step('five beamtalk-mcp --start sessions on one project', async () => {
     const first = await McpSession.start(uat, project); // boots the workspace
-    const rest = await Promise.all([1, 2, 3, 4].map(() => McpSession.start(uat, project)));
-    return [first, ...rest];
-  }, { timeoutMs: 240_000 });
+    const rest = await Promise.allSettled([1, 2, 3, 4].map(() => McpSession.start(uat, project)));
+    const started = [first, ...rest.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))];
+    const failed = rest.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      for (const s of started) await s.stop(); // nothing started here outlives the red
+      throw failed.reason;
+    }
+    return started;
+  }, { timeoutMs: 300_000 });
   try {
     await uat.step(`each session saves ${PER} methods of its own and one shared one, all at once`, async () => {
       const results = await Promise.all(
