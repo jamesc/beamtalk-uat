@@ -45,11 +45,14 @@ export default defineConfig({
       testDir: 'tests/smoke',
       testMatch: '*.test.ts',
     },
-    // User journeys (ADR 0154 § 6) against the real released bundle, installed the
-    // same way as `smoke`. Gated: every test is listed in targets.toml.
-    // J9 (tagged @j9) runs THIRD-PARTY code: in CI it runs
-    // only in .github/workflows/j9.yml (permissions: {}, no secrets, § 7); every other
-    // run of this project passes --grep-invert @j9.
+    // Layer 1: command contracts (ADR 0154 § 5).
+    {
+      name: 'cli',
+      testDir: 'tests/cli',
+      testMatch: '*.test.ts',
+    },
+    // Layer 2: journeys. J9 (tagged @j9) runs THIRD-PARTY code: any run of this project
+    // other than j9.yml (permissions: {}, no secrets) must carry `--grep-invert @j9` (ADR § 7). lib/targets.ts GATED_PROJECTS is the list gate.yml runs.
     {
       name: 'journeys',
       testDir: 'tests/journeys',

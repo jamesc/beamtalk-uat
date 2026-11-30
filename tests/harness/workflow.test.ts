@@ -53,6 +53,7 @@ test('the gate, the fast set and `npm run uat` run every gated project', () => {
   expect(wf('fast-set.yml')).toContain(projectArgs);
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   expect(pkg.scripts.uat).toContain(projectArgs);
+  expect(pkg.scripts['uat:local']).toContain(projectArgs);
   // ...and the Playwright config has no other project besides the hermetic `harness`.
   const config = readFileSync(join(ROOT, 'playwright.config.ts'), 'utf8');
   const projects = [...config.matchAll(/^\s{6}name: '([^']+)'/gm)].map((m) => m[1]).sort();

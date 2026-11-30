@@ -76,6 +76,10 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
   target**. `graduate.yml` opens that PR; graduation only makes the gate stricter,
   so it needs no review of its substance.
 - **Demotion back to `incubating` is weakening (rule 2) and needs the owner.**
+- **Recorded exception (owner, 2026-11-30, see BT-5305):** the BT-5305 Phase 2 blocking set
+  (Layer 1 contracts, J1, J2, the interim LSP/MCP tests) and the BT-5311 J4 tests landed
+  `blocking`, not `incubating` (Linear BT-5305, comment `31e7e5fa`). A test red because of a filed toolchain Bug is `incubating`
+  with the issue linked (`issues = ["BT-n"]`).
 - A test that runs but is **not listed** in `targets.toml` fails its leg: add it
   (as `incubating`) in the same PR.
 - `advisory` is only for a test the ADR says must **never** block (J9's new-warning
@@ -154,16 +158,17 @@ just install    # npm ci
 just test       # the harness's tests of itself (hermetic, no toolchain, no network)
 just uat        # the gate vs the latest release (needs gh, Erlang/OTP)
 just uat edge   # ... vs the rolling edge pre-release
-just uat-local ~/.beamtalk/bin/beamtalk   # ... vs a binary you already have
+just uat-local ~/.beamtalk/bin/beamtalk   # ... vs a binary you already have (leaves J1 out)
 ```
 
 Selectors: `latest | edge | nightly | vX.Y.Z | local:<path>` (`BEAMTALK_UAT_VERSION`).
 If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
 **skipped** cleanly; a missing pinned version or `latest` fails loudly.
 
-- Tests live in `tests/smoke/` and `tests/journeys/` (gated; listed in `targets.toml`;
-  `GATED_PROJECTS` in `lib/targets.ts`) and `tests/harness/` (tests *of the harness*;
-  hermetic, not gated by `targets.toml`).
+- Tests live in `tests/smoke/`, `tests/cli/` (Layer 1, one file per command, path mirroring
+  it) and `tests/journeys/` (Layer 2: J1, J2, J4, the interim LSP/MCP tests): gated, listed in
+  `targets.toml`, `GATED_PROJECTS` in `lib/targets.ts`; and `tests/harness/` (tests *of the
+  harness*; hermetic, not gated by `targets.toml`).
   Import `test`/`expect` from `lib/index.ts`; drive the toolchain through the `uat`
   handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). Stop every process you spawn.
   A test that starts Erlang nodes takes its own epmd port from `uat.privateEpmd()`
@@ -175,6 +180,24 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
 - Run `just test` and `npm run typecheck` before you push.
 - Setup or the pre-push hook failing is a finding too: report the error. Never work
   around it with `--no-verify`.
+
+## Layer 1 and the journeys: what the tests check
+
+- **Layer 1 (`tests/cli/`)**: every command is checked for the global flags (`-v`,
+  `--help`), the documented exit codes, stream routing (human diagnostics to **stderr**;
+  program output and machine formats to **stdout**) and file-system effects (what is
+  created, changed or left alone). `--format json` output is parsed with a Zod schema in
+  `schemas/` (`lint`, `type-coverage`). Put a new command in `tests/cli/<command>.test.ts`.
+- **J1 install** needs a *published* release (`install.sh` downloads the archive itself),
+  so it cannot run with `local:<path>`; `just uat-local` leaves it out (`@install`).
+- **J2** asserts the documented `run .` contract: it starts a background workspace and
+  returns; it is stopped with `workspace stop`. (ADR 0154's "Ctrl+C" step was wrong; BT-5372.)
+- The LSP and MCP clients are **hand-rolled** (`lib/rpc.ts`) on purpose: a generic
+  JSON-RPC library could paper over a framing bug in the toolchain under test. Do not
+  swap one in. BT-5322 moves these tests into J6.
+- A red caused by a toolchain bug stays red: file the Bug, mark that one test
+  `incubating` in `targets.toml` with the issue linked (see BT-5370, BT-5371), and leave the
+  assertion alone.
 
 ## Migration state (BT-5303 / BT-5305, ADR 0154 Phase 0)
 

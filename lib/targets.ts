@@ -113,7 +113,7 @@ export type TargetsFile = z.infer<typeof TargetsFile>;
  * the harness self-tests check that they agree. They run them with --grep-invert @j9:
  * J9 (third-party code) runs only in j9.yml (ADR 0154 § 7).
  */
-export const GATED_PROJECTS = ['smoke', 'journeys'] as const;
+export const GATED_PROJECTS = ['smoke', 'cli', 'journeys'] as const;
 
 export const TARGETS_TOML = fileURLToPath(new URL('../targets.toml', import.meta.url));
 

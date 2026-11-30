@@ -448,6 +448,9 @@ test('callers give J9 no permissions and no secrets; the report job never execut
   const args = /args=\((.*)\)/.exec(WF('gate.yml'))![1]!;
   for (const p of GATED_PROJECTS) expect(args).toContain(`--project=${p}`);
   expect(args).toContain('--grep-invert @j9');
+  // gate-result.ts reads BEAMTALK_UAT_TEST_DIRS (the complete-leg "did not run" scope): it
+  // must name exactly the projects the leg runs.
+  expect(/BEAMTALK_UAT_TEST_DIRS: (\S+)/.exec(WF('gate.yml'))?.[1]).toBe(GATED_PROJECTS.join(','));
   for (const f of readdirSync(join(ROOT, '.github', 'workflows')).filter((n) => n.endsWith('.yml') && n !== 'j9.yml')) {
     // code, not comments; a shell line continuation joins its command into one line
     const code = WF(f).replace(/^\s*#.*$/gm, '').replace(/\\\n\s*/g, ' ');
