@@ -12,12 +12,13 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
 import { join, sep } from 'node:path';
+import ts from 'typescript';
 import { allocatePort } from '../../lib/env.ts';
 import { httpGet, refusesConnections, waitForHttp } from '../../lib/http.ts';
 import { buildJ9Report, legArtifact, statusFor, triageLegs, type LegInput } from '../../lib/j9-report.ts';
 import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
 import { buildJ9Matrix, type MatrixLeg } from '../../lib/resolve.ts';
-import { GATED_PROJECTS, ISOLATED_SUITES, ISOLATED_TEST_SUITES, isolatedGrep, isolatedGreps, LISTED_PROJECTS, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
+import { GATED_PROJECTS, ISOLATED_SUITES, ISOLATED_TEST_SUITES, isolatedGrep, isolatedGreps, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PROJECT, THIRDPARTY_TAG } from '../../lib/targets.ts';
 import type { Manifest } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -136,29 +137,48 @@ test('a J3 test that did not run on its leg is an error (and a blocking one fail
 
 /**
  * Everything in `src` outside the bodies of its @thirdparty tests: the header (imports and
- * helpers), every gated test and every helper between tests. An isolated test's body runs from
- * its `test(` call to the `});` that closes it at the start of a line. Only that text may
- * touch the registry, so a helper that fetches registry code cannot hide in the header, or
+ * helpers), every gated test and every helper between tests. The file is PARSED (the
+ * TypeScript compiler), so an isolated test is exactly its top-level `test(...)` call
+ * statement, however it is formatted: an indented or commented closing cannot stretch it over
+ * the gated test after it, and a `});` inside a string cannot end it early. Only that text
+ * may touch the registry, so a helper that fetches registry code cannot hide in the header, or
  * after an isolated test, and be called from a gated one.
  */
 function outsideIsolatedTests(src: string): string {
-  const optsOf = (call: string) => {
-    const m = /^test\(\s*(?:(['"`]).*?\1|[\w.[\]]+),\s*(\{[^}]*\}|[A-Z_]+)\s*,/.exec(call);
-    if (!m) return '';
-    return /^[A-Z_]+$/.test(m[2]!) ? (new RegExp(`^const ${m[2]} = (\\{[^}]*\\});`, 'm').exec(src)?.[1] ?? '') : m[2]!;
-  };
+  const file = ts.createSourceFile('t.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  // Top-level `const NAME = { ... }` option objects, by name.
+  const consts = new Map<string, ts.VariableStatement>();
+  for (const st of file.statements) {
+    if (!ts.isVariableStatement(st)) continue;
+    for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) consts.set(d.name.text, st);
+  }
+  const thirdparty = (node: ts.Node): boolean =>
+    (ts.isStringLiteralLike(node) && node.text === THIRDPARTY_TAG) || (ts.forEachChild(node, thirdparty) ?? false);
+  const cut: [number, number][] = [];
+  for (const st of file.statements) {
+    if (!ts.isExpressionStatement(st) || !ts.isCallExpression(st.expression)) continue;
+    const call = st.expression;
+    if (!ts.isIdentifier(call.expression) || call.expression.text !== 'test') continue;
+    const opts = call.arguments.length > 2 ? call.arguments[1]! : undefined;
+    if (!opts) continue;
+    if (ts.isObjectLiteralExpression(opts)) {
+      if (thirdparty(opts)) cut.push([st.getStart(file), st.getEnd()]);
+    } else if (ts.isIdentifier(opts)) {
+      const decl = consts.get(opts.text);
+      if (decl && thirdparty(decl)) {
+        cut.push([st.getStart(file), st.getEnd()]);
+        // The tag constant an isolated test names is its own too.
+        cut.push([decl.getStart(file), decl.getEnd()]);
+      }
+    }
+  }
   let rest = '';
   let at = 0;
-  for (const m of src.matchAll(/^test\(/gm)) {
-    if (m.index! < at) continue;
-    const end = src.indexOf('\n});', m.index!);
-    if (end < 0) throw new Error(`a test( call with no closing \`});\` at the start of a line: ${src.slice(m.index!, m.index! + 80)}`);
-    if (!/['"]@thirdparty['"]/.test(optsOf(src.slice(m.index!)))) continue;
-    rest += src.slice(at, m.index!);
-    at = end + '\n});'.length;
+  for (const [a, b] of [...new Set(cut.map((c) => c.join(',')))].map((c) => c.split(',').map(Number) as [number, number]).sort((x, y) => x[0] - y[0])) {
+    rest += src.slice(at, a);
+    at = b;
   }
-  // The tag constants the isolated tests name (`const ISOLATED = { tag: [...] };`) are theirs too.
-  return (rest + src.slice(at)).replace(/^const [A-Z_]+ = \{ tag: \[[^\]]*\] \};$/gm, '');
+  return rest + src.slice(at);
 }
 
 /** `test(` calls of a test file and the options text before their body. */
@@ -188,6 +208,7 @@ const REGISTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   'cli/deps/add.test.ts': 'Layer 1 deps add: local bare repos and a sandbox directory registry; every call sets BEAMTALK_REGISTRY to the test sandbox',
   'cli/deps/list.test.ts': 'Layer 1 deps list: local bare repos and a sandbox directory registry; every call sets BEAMTALK_REGISTRY to the test sandbox',
   'cli/deps/update.test.ts': 'Layer 1 deps update: local bare repos only; every call sets BEAMTALK_REGISTRY to the test sandbox',
+  'journeys/j8-upgrade.test.ts': 'J8 upgrade: one git dependency from a local bare repo (fixtures/orchard_seeds), no registry package; every call sets BEAMTALK_REGISTRY to an empty sandbox registry',
 };
 
 const DEPS_FETCH = /['"]deps['"],\s*['"](add|update)['"]/;
@@ -270,7 +291,8 @@ test('no other listed test touches the registry or claims an isolated tag, in an
   const isolated = new Set<string>(Object.values(ISOLATED_SUITES).map((s) => s.file));
   const perTest = new Set<string>(Object.values(ISOLATED_TEST_SUITES).map((s) => s.dir));
   expect(isolationViolations(join(ROOT, 'tests'), LISTED_PROJECTS, isolated, REGISTRY_ALLOWLIST, perTest)).toEqual([]);
-  expect([...isolated].every((f) => GATED_PROJECTS.some((p) => f.startsWith(`${p}/`)))).toBe(true);
+  // An isolated file is in a gated project (whose runs exclude @thirdparty) or the perf project (run only by perf.yml).
+  expect([...isolated].every((f) => [...GATED_PROJECTS, PERF_PROJECT].some((p) => f.startsWith(`${p}/`)))).toBe(true);
 });
 
 test('the isolation scan recurses: a nested registry-touching or tag-claiming file is caught', () => {
@@ -325,6 +347,41 @@ test('in a per-test isolated directory, only the @thirdparty tests\' own bodies 
     ]);
     // Without the per-test handling, the isolated test's own body is (rightly) a violation of a gated file.
     expect(isolationViolations(dir, ['adversarial'], new Set(), {})).toContain('adversarial/ok.test.ts: runs deps add/update');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the per-test isolation guard parses the code: reformatting an isolated test never hides a gated test\'s registry call', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'uat-pertest-fmt-'));
+  try {
+    const put = (rel: string, body: string) => {
+      mkdirSync(join(dir, rel, '..'), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    };
+    const tags = "const ISOLATED = { tag: ['@thirdparty', '@adv'] };\n";
+    const isolatedBody = "  const idx = await localRegistry(uat, []);\n  await uat.bt(['deps', 'add', 'x'], { env: registryEnv(uat, idx) });\n";
+    const gated = "test('gated', async ({ uat }) => {\n  await localRegistry(uat, []);\n});\n";
+    // Each isolated test is followed by a GATED test that points the toolchain at a registry.
+    const closings: Record<string, string> = {
+      indented: '  });\n',
+      'no semicolon, trailing comment': '}) // end of the isolated test\n',
+      'semicolon on its own line': '})\n;\n',
+      'inline options object': '});\n',
+    };
+    for (const [name, close] of Object.entries(closings)) {
+      const inline = name === 'inline options object';
+      const opts = inline ? "{ tag: ['@thirdparty', '@adv'] }" : 'ISOLATED';
+      put(`adversarial/${name.replace(/\W+/g, '-')}.test.ts`, `${inline ? '' : tags}test('isolated', ${opts}, async ({ uat }) => {\n${isolatedBody}${close}${gated}`);
+    }
+    // A `});` at the start of a line INSIDE an isolated test (a template literal) does not end it early.
+    put('adversarial/template.test.ts', `${tags}test('isolated', ISOLATED, async ({ uat }) => {\n  const s = \`\n});\n\`;\n${isolatedBody}});\n`);
+    const v = isolationViolations(dir, ['adversarial'], new Set(), {}, new Set(['adversarial'])).sort();
+    expect(v).toEqual(
+      Object.keys(closings)
+        .map((name) => `adversarial/${name.replace(/\W+/g, '-')}.test.ts: points the toolchain at a registry outside an isolated test`)
+        .sort(),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

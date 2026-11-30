@@ -271,6 +271,8 @@ export interface RunInputs {
   found: Array<PlannedLeg & { attempt: number; result: LegResultFile | null }>;
   /** J9: whether the run had J9 legs, the J9 report job's result and its verdict output. */
   j9?: { job: string; verdict: string };
+  /** Perf (BT-5321): set when the run had perf legs; perf.yml's result and its report's verdict. */
+  perf?: { job: string; verdict: string };
 }
 
 export interface RunVerdict {
@@ -332,6 +334,16 @@ export function runVerdict(i: RunInputs): RunVerdict {
     // reads third-party output as data; if it did not finish, J9 was not observed.
     if (i.j9.verdict === 'fail') failures.push('J9: a blocking downstream canary is red (see the J9 report)');
     else if (i.j9.job !== 'success' || i.j9.verdict !== 'pass') inconclusive.push(`J9: the report job ended ${i.j9.job} with verdict "${i.j9.verdict}"`);
+  }
+
+  if (i.perf) {
+    // perf.yml's report job counts only blocking perf tests (a breach of a graduated one), and
+    // says `inconclusive` for a perf leg it could not observe. Its verdict decides, not the
+    // workflow's result: a perf LEG job that failed (setup, its timeout) is what the report
+    // judges, and with every perf test incubating it must not hold a release up. No verdict
+    // at all means the report job itself did not finish: inconclusive.
+    if (i.perf.verdict === 'fail') failures.push('perf: a blocking perf test is red (see the perf report)');
+    else if (i.perf.verdict !== 'pass') inconclusive.push(`perf: the perf report is "${i.perf.verdict || 'missing'}" (perf.yml ended ${i.perf.job})`);
   }
 
   const result: RunResult = failures.length ? 'failure' : inconclusive.length ? 'inconclusive' : 'success';

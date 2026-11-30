@@ -262,7 +262,8 @@ otp = ["min"]
   const script = readFileSync(join(ROOT, 'scripts', 'governance', 'gate-result.ts'), 'utf8');
   expect(script).toContain('exclude: Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`)');
   // ...and those are J9's and J3's files (BT-5317): a blocking J3 test is never "did not run" either.
-  expect(Object.values(ISOLATED_SUITES).map((s) => s.file)).toEqual(['journeys/j9-canaries.test.ts', 'journeys/j3-packages.test.ts']);
+  // (perf's file, BT-5321, is in the `bench` project, which no gate leg runs.)
+  expect(Object.values(ISOLATED_SUITES).map((s) => s.file)).toEqual(['journeys/j9-canaries.test.ts', 'journeys/j3-packages.test.ts', 'bench/perf.test.ts']);
   const j3 = parseTargets(T(`${ENTRIES}
 [[test]]
 id = "journeys/j3-packages.test.ts::J3: offline"

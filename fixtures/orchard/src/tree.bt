@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A fruit tree. It grows with `Seed`, from the `seeds` dependency.
+Actor subclass: Tree
+  state: apples = 0
+
+  grow => self.apples := self.apples + (Seed sprout: 1)
+
+  apples => self.apples

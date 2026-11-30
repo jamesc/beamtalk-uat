@@ -1,0 +1,17 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# J8's upgrade fixture (ADR 0154 § 6, BT-5324): an application package with a test, built,
+# tested and released by the PREVIOUS release and then by the candidate. J8 adds its
+# dependency on `seeds` (fixtures/orchard_seeds, from a local git repository) with the
+# previous toolchain, so that toolchain writes beamtalk.lock. It must also build on both
+# toolchains, so it keeps to language that both releases accept.
+
+[package]
+name = "orchard"
+version = "1.0.0"
+
+[application]
+supervisor = "OrchardSup"
+
+[dependencies]

@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// BenchAppSup — root supervisor for bench_app (a release needs one).
+Supervisor subclass: BenchAppSup
+
+  strategy -> Symbol => #oneForOne
+
+  childSpecs => #()

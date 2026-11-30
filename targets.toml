@@ -139,6 +139,36 @@ target = "windows-x86_64"
 otp = "max"
 cadences = ["nightly", "release", "weekly"]
 
+# ── User-level perf (ADR 0154 § 8; BT-5321) ────────────────────────────────
+# One dedicated job per target in .github/workflows/perf.yml, which runs nothing else (the
+# `bench` project, `@perf`). The measurements build and run registry code, so perf.yml is
+# isolated like j9.yml (permissions: {}, no secrets, ADR § 7), and a trusted report job reads
+# its records as data. Edge runs skip perf: no perf leg has the edge-hourly cadence
+# (lib/targets.ts refuses one). linux-x86_64 and macos-arm64 run every nightly (calibration
+# needs 10 report-only nightlies, BT-5321b) and are the only targets that ever gate
+# (lib/bench.ts GATED_TARGETS); macos-x86_64 and windows-x86_64 stay report-only, weekly and
+# on release candidates.
+
+[[perf.leg]]
+target = "linux-x86_64"
+otp = "min"
+cadences = ["nightly", "release", "weekly"]
+
+[[perf.leg]]
+target = "macos-arm64"
+otp = "max"
+cadences = ["nightly", "release", "weekly"]
+
+[[perf.leg]]
+target = "macos-x86_64"
+otp = "min"
+cadences = ["release", "weekly"]
+
+[[perf.leg]]
+target = "windows-x86_64"
+otp = "max"
+cadences = ["release", "weekly"]
+
 # ── Gated tests (ADR 0154 § 10) ──────────────────────────────────────────
 # One [[test]] per test in the gated projects (lib/targets.ts GATED_PROJECTS: `smoke`,
 # `cli`, `journeys`, `editors`, `adversarial`) and `promotion`, and nothing else: the
@@ -742,6 +772,33 @@ otp = ["min", "max"]
 id = "journeys/j9-canaries.test.ts::J9 canaries › default branch › new warnings: build and test --warnings-as-errors"
 status = "advisory"
 advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking, and a new warning never blocks"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# ── J5 Two-node cluster (BT-5324, ADR 0154 § 6) ───────────────────────────
+# Two deploys of fixtures/farm_cluster: connect, named send, a class reference over the wire,
+# skew on hot reload, NodeDown on a kill, nothing left behind. Windows is ordinary incubating
+# (owner decision 5): it graduates under the general rule.
+[[test]]
+id = "journeys/j5-cluster.test.ts::J5: two farm_cluster releases: connect, named send, a class over the wire, skew on hot reload, NodeDown"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5406 (BT-5408 is the same window): `rpc` to the release's own class answers
+# "Unknown class" for about 0.7 s after the first pong. It is a soft check after each node
+# starts, so the cluster steps still run and report.
+issues = ["BT-5406", "BT-5408"]
+
+# ── J8 Upgrade path (BT-5324, ADR 0154 § 6) ───────────────────────────────
+# The previous release installed with the documented installer, a project (with a git
+# dependency in beamtalk.lock) built, tested, released and run; the candidate installed over
+# it; the same project builds, tests, releases; --upgrade-from is clean; the old ~/.beamtalk
+# workspace state is harmless. Needs published releases (@install). Windows upgrades by
+# extracting the zip over the previous one (its documented route). Not tagged @max-otp, so
+# linux's max-major leg (grep @max-otp: contracts, J1 to J4, J6) does not run it.
+[[test]]
+id = "journeys/j8-upgrade.test.ts::J8: upgrade from the previous release: same project builds, tests and releases; --upgrade-from is clean; old state is harmless"
+status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1905,6 +1962,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/injection.test.ts::registry git URLs with ext:: or --upload-pack are refused, from the index, the registry setting and the CLI, and run nothing"
 status = "incubating"
+issues = ["BT-5425"]
 isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -1917,3 +1975,168 @@ targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: only --rev is checked; tags and branches reach git (BT-5405).
 issues = ["BT-5405"]
+
+# ── User-level perf (BT-5321): tests/bench/perf.test.ts, one per benchmark ──
+
+[[test]]
+id = "bench/perf.test.ts::compile.cold: build --force of hello_web and its registry deps, offline"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::compile.warm: build of hello_web after editing one source file, offline"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::lifecycle.new_build_test: new, build and test a fresh project"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::repl.startup: from `beamtalk repl` to the first prompt, no workspace running"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::repl.eval_rtt: one evaluation in a REPL on a running workspace"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::release.start: from bin/<name> foreground to the first answered ping"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::actor.throughput: 100000 casts to one actor, then a sync send"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::actor.latency: 10000 sync sends to one actor"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::cluster.send: 1000 sync sends to an actor on another node"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Red until https://linear.app/beamtalk/issue/BT-5408 ships (`rpc "Bench ..."`: Unknown class).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5408"]
+
+[[test]]
+id = "bench/perf.test.ts::registry.resolve.cold: deps add buccaneer with an empty cache"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::registry.resolve.warm: deps add buccaneer with the cache already filled"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::lsp.hover: hover on a class name"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::lsp.completion: completion inside a method body"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "bench/perf.test.ts::lsp.definition: go to the definition of a class"
+# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/signals.test.ts::SIGTERM during build: it exits promptly, leaves no process or lock behind, and the next build equals a clean one"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["Windows: a process kill (taskkill /F), ADR 0154 § 7"]
+
+[[test]]
+id = "adversarial/signals.test.ts::SIGKILL during release at its swap: the output is old, new or journalled, and the next release recovers it"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/signals.test.ts::SIGTERM during an MCP flush: the source file is the old one or the new one, never part of each"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red (intermittently: it depends where the SIGTERM lands) on 0.6.0-edge+4ca00b3: an interrupted
+# flush can leave <file>.bt-staging.*.tmp in src/ (BT-5409).
+issues = ["BT-5409"]
+
+[[test]]
+id = "adversarial/locks.test.ts::a SIGKILLed build lock holder: the next build proceeds within 5 s"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/locks.test.ts::concurrent builds of one project: the second waits, both succeed, and the output is a clean build's"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/locks.test.ts::two releases on one --output serialise, and the output is one complete release"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/locks.test.ts::the CLI, the LSP and MCP on one registry cache at once: each finishes, and the cache is still a usable index"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["0.6.0-edge+4ca00b3's LSP does not read the registry; it runs beside the CLI and MCP refreshes"]
+
+# BT-5411's permanent regression test (rule 4): PATH precedence. Red on 0.6.0-edge+4ca00b3 when
+# another beamtalk is first on PATH (the test puts a decoy there).
+[[test]]
+id = "adversarial/injection.test.ts::beamtalk-mcp --start runs its own bundle's beamtalk, not one earlier on PATH (BT-5411)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-5411 regression: a beamtalk earlier on PATH must not be the one beamtalk-mcp --start runs"]
+issues = ["BT-5411"]
