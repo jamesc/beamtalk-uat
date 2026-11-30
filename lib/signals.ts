@@ -168,6 +168,6 @@ export function isEmulatorFor(cmd: string, short: string): boolean {
 export async function runningWorkspaces(home: string): Promise<string[]> {
   const procs = await listProcesses();
   return workspaceRecords(home)
-    .filter((w) => procs.some((p) => p.cmd.includes(w.nodeName.split('@')[0]!)))
+    .filter((w) => procs.some((p) => isEmulatorFor(p.cmd, w.nodeName.split('@')[0]!)))
     .map((w) => `${w.nodeName} (${w.projectPath})`);
 }

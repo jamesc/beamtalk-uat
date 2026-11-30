@@ -17,25 +17,17 @@
 import { existsSync } from 'node:fs';
 import { cp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { compiledOutput, generateClasses, out } from '../../lib/adversarial.ts';
+import { compiledOutput, compilingFor, generateClasses, out } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, test, type Uat } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp-session.ts';
 import { exitWithin, interrupt, interruptWhen, runningWorkspaces, survivors, workspaceNodeProcess, type InterruptOutcome } from '../../lib/signals.ts';
-import { setPackageVersion, stageFixture } from '../../lib/release.ts';
+import { epmdPortEnv, waitForClient, waitForExit } from '../../lib/node.ts';
+import { Release, setPackageVersion, stageFixture } from '../../lib/release.ts';
 
 const BUILD = { timeoutMs: 180_000 };
 /** Enough classes that a build is still compiling well after it says so, on every runner. */
 const CLASSES = 150;
-
-/** The moment the build reports it is compiling, plus `ms`. */
-function compilingFor(ms: number): (s: { ms: number; output: string }) => boolean {
-  let seen: number | undefined;
-  return ({ ms: now, output }) => {
-    if (seen === undefined && /Compiling \d+/.test(output)) seen = now;
-    return seen !== undefined && now - seen >= ms;
-  };
-}
 
 /** The interrupt must have landed: a process that finished first tested nothing (a harness red). */
 function landed(outcome: InterruptOutcome, what: string): asserts outcome is Extract<InterruptOutcome, { interrupted: true }> {
@@ -149,6 +141,21 @@ test('SIGKILL during release at its swap: the output is old, new or journalled, 
       expect(await deployedVersion(uat, deploy)).toBe(`hello_release ${vsn}`);
     }, BUILD);
   }
+  await uat.step('the recovered release is a working release: it starts, answers ping, and stops', async () => {
+    const rel = new Release(uat, { name: 'hello_release', vsn: '', dir: deploy }, {
+      RELEASE_NODE: uat.env.nodeName('swap'),
+      RELEASE_COOKIE: uat.env.cookie(),
+      ...epmdPortEnv(await uat.privateEpmd()),
+    });
+    const node = await rel.foreground();
+    try {
+      await waitForClient(() => rel.ping(), { proc: node, timeoutMs: 90_000, what: 'recovered release' });
+    } finally {
+      const r = await rel.stop();
+      expect(r.code, out(r)).toBe(0);
+      expect(await waitForExit(node, 30_000)).toBe(0);
+    }
+  }, { timeoutMs: 150_000 });
   await uat.step('nothing of the swap is left beside the deploy directory', async () => {
     // Top-level entries (an empty leftover directory counts), not just files.
     const beside = (await readdir(uat.env.work)).filter((f) => /beamtalk-(swap|previous)|\.beamtalk-tarball-/.test(f));
