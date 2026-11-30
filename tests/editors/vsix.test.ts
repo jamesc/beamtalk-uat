@@ -18,8 +18,8 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+
 import { promisify } from 'node:util';
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from '@vscode/test-electron';
 import { expect, scaffold, test, writeSource } from '../../lib/index.ts';
@@ -69,16 +69,16 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
 
   // Point the extension at the CANDIDATE bundle's language server and CLI, not whatever is on PATH
   // (the extension's `beamtalk.server.path` / `beamtalk.binary.path`; empty means auto-discovery).
+  let settings: Record<string, string> = {};
   await uat.step('the .vsix declares the settings that select the bundle\'s binaries', async () => {
-    const props = ((pkg.raw.contributes as { configuration?: { properties?: Record<string, unknown> } } | undefined)?.configuration?.properties) ?? {};
+    // `contributes.configuration` is one section or an array of sections.
+    const cfg = (pkg.raw.contributes as { configuration?: unknown } | undefined)?.configuration;
+    const sections = (Array.isArray(cfg) ? cfg : cfg ? [cfg] : []) as Array<{ properties?: Record<string, unknown> }>;
+    const props = Object.assign({}, ...sections.map((c) => c.properties ?? {})) as Record<string, unknown>;
     for (const key of ['beamtalk.server.path', 'beamtalk.binary.path']) expect(Object.keys(props), `${vsix.name} does not declare ${key}`).toContain(key);
     const exe = process.platform === 'win32' ? '.exe' : '';
     const bin = dirname(uat.toolchain.bin);
-    await mkdir(join(userDataDir, 'User'), { recursive: true });
-    await writeFile(
-      join(userDataDir, 'User', 'settings.json'),
-      JSON.stringify({ 'beamtalk.server.path': join(bin, `beamtalk-lsp${exe}`), 'beamtalk.binary.path': join(bin, `beamtalk${exe}`) }, null, 2),
-    );
+    settings = { 'beamtalk.server.path': join(bin, `beamtalk-lsp${exe}`), 'beamtalk.binary.path': join(bin, `beamtalk${exe}`) };
   });
 
   const project = await scaffold(uat, 'editor');
@@ -120,6 +120,11 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
     }, { timeoutMs: 8 * 60_000 });
 
     await uat.step('open the project in VS Code and read the diagnostics', async () => {
+      // Written right before the launch, after the CLI's first touch of the user-data dir, and read
+      // back: the diagnostic must come through the candidate bundle's LSP, not a PATH fallback.
+      await mkdir(join(userDataDir, 'User'), { recursive: true });
+      await writeFile(join(userDataDir, 'User', 'settings.json'), JSON.stringify(settings, null, 2));
+      expect(JSON.parse(await readFile(join(userDataDir, 'User', 'settings.json'), 'utf8'))).toEqual(settings);
       // The bundle's bin dir (uat.env.childEnv puts it first on PATH) is what the extension's
       // language-server lookup sees, as for a user who installed the bundle.
       const env: Record<string, string> = {};
