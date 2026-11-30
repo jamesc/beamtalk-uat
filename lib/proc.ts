@@ -44,6 +44,8 @@ export interface RunOptions {
   /** Hard limit; the whole process tree is killed when it is hit. Default 60s. */
   timeoutMs?: number;
   transcript?: Transcript;
+  /** Windows only: pass `args` to the program as given, with no MSVCRT quoting (for a pre-escaped cmd.exe line). */
+  windowsVerbatimArguments?: boolean;
 }
 
 export interface RunResult {
@@ -70,6 +72,7 @@ export async function run(cmd: string, args: string[], opts: RunOptions = {}): P
     detached: !IS_WIN,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
+    windowsVerbatimArguments: opts.windowsVerbatimArguments,
   });
   let stdout = '';
   let stderr = '';
@@ -143,7 +146,7 @@ export class Proc {
   static async spawn(
     cmd: string,
     args: string[],
-    opts: { cwd?: string; env?: NodeJS.ProcessEnv; transcript?: Transcript; label?: string } = {},
+    opts: { cwd?: string; env?: NodeJS.ProcessEnv; transcript?: Transcript; label?: string; windowsVerbatimArguments?: boolean } = {},
   ): Promise<Proc> {
     const label = opts.label ?? cmd;
     await opts.transcript?.write(`\n$ ${render(cmd, args)} &   (cwd=${opts.cwd ?? process.cwd()})\n`);
@@ -153,6 +156,7 @@ export class Proc {
       detached: !IS_WIN,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      windowsVerbatimArguments: opts.windowsVerbatimArguments,
     });
     child.stdin!.on('error', () => {});
     return new Proc(child, label, opts.transcript);
