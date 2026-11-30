@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FAST_GREP } from '../../lib/resolve.ts';
-import { GATED_PROJECTS, PROMOTION_PROJECT } from '../../lib/targets.ts';
+import { GATED_PROJECTS, PERF_PROJECT, PROMOTION_PROJECT } from '../../lib/targets.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const wf = (name: string) => readFileSync(join(ROOT, '.github', 'workflows', name), 'utf8');
@@ -59,8 +59,10 @@ test('the gate, the fast set and `npm run uat` run every gated project', () => {
   // post-promotion.yml's `promotion` (BT-5314), which no gate leg runs.
   const config = readFileSync(join(ROOT, 'playwright.config.ts'), 'utf8');
   const projects = [...config.matchAll(/^\s{6}name: '([^']+)'/gm)].map((m) => m[1]).sort();
-  expect(projects).toEqual(['harness', PROMOTION_PROJECT, ...GATED_PROJECTS].sort());
+  // ...and perf.yml's `bench` (BT-5321), which no gate leg runs either.
+  expect(projects).toEqual(['harness', PROMOTION_PROJECT, PERF_PROJECT, ...GATED_PROJECTS].sort());
   for (const f of ['gate.yml', 'fast-set.yml', 'j9.yml']) expect(wf(f), f).not.toContain(`--project=${PROMOTION_PROJECT}`);
+  for (const f of ['gate.yml', 'fast-set.yml', 'j9.yml', 'ci.yml', 'post-promotion.yml', 'edge-hourly.yml']) expect(wf(f), f).not.toContain(`--project=${PERF_PROJECT}`);
   for (const s of Object.values(pkg.scripts)) expect(s).not.toContain(`--project=${PROMOTION_PROJECT}`);
 });
 

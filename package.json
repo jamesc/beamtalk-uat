@@ -18,7 +18,8 @@
     "uat:j9": "npm run install-toolchain && playwright test --project=journeys --grep @j9",
     "uat:j3": "npm run install-toolchain && playwright test --project=journeys --grep @j3",
     "uat:adv": "npm run install-toolchain && playwright test --project=adversarial --grep-invert @thirdparty",
-    "uat:adv-isolated": "npm run install-toolchain && playwright test --project=adversarial --grep @adv"
+    "uat:adv-isolated": "npm run install-toolchain && playwright test --project=adversarial --grep @adv",
+    "uat:perf": "npm run install-toolchain && tsx scripts/prepare-baseline.ts && playwright test --project=bench --grep @perf --workers=1 --global-timeout=9000000"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

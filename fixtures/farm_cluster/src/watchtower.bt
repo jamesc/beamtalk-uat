@@ -1,0 +1,26 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The watchtower: a named actor (`#watchtower`) that subscribes to this node's cluster
+/// announcements (ADR 0126 § 8) and keeps what it saw, oldest first, for `Farm events`.
+Actor subclass: Watchtower
+  state: seen = #()
+
+  class current -> Watchtower => (self named: #watchtower) unwrap
+
+  initialize =>
+    SystemAnnouncer current when: NodeUp do: [:e |
+      self note: #(#up, e node name)
+    ]
+    SystemAnnouncer current when: NodeDown do: [:e |
+      self note: #(#down, e node name, e reason)
+    ]
+    SystemAnnouncer current
+      when: NodeShapeSkew
+      do: [:e |
+        self note: #(#skew, e node name, e className, e localVersion, e remoteVersion)
+      ]
+
+  note: anEvent => self.seen := self.seen add: anEvent
+
+  seen => self.seen
