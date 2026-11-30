@@ -7,6 +7,7 @@
 // job's handling of untrusted artifacts, and the isolation of the workflows (ADR § 7).
 
 import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -310,7 +311,7 @@ test('the report classifies reds, records commits, and an incubating J9 red neve
   expect(r.verdict).toBe('pass');
   expect(r.legs[0]!.incubating_failures).toEqual([J9_CONSUMER_TAG]);
   expect(r.legs[1]!.advisory_failures).toHaveLength(1);
-  expect(r.blockingClass).toEqual([`[linux-x86_64] mint@v0.2.1 (bbbbbbbbbbbb): build: src/mint_http1.bt:131: rejected`]);
+  expect(r.blockingClass).toEqual([`[linux-x86_64] mint@v0.2.1 (bbbbbbbbbbbb): beamtalk build: src/mint_http1.bt:131: rejected`]);
   expect(r.newWarnings).toHaveLength(1);
   expect(r.defaultBranch).toHaveLength(1);
   expect(r.skipped).toEqual(['[linux-x86_64] oauth@v0.2.1: min-beamtalk = "9.0.0"']);
@@ -378,7 +379,7 @@ test('on a multi-target run every finding and row names its target', () => {
     ],
     loadTargets(),
   );
-  expect(r.blockingClass).toEqual(['[windows-x86_64] mint@v0.2.1 (bbbbbbbbbbbb): build: src/a.bt: x']);
+  expect(r.blockingClass).toEqual(['[windows-x86_64] mint@v0.2.1 (bbbbbbbbbbbb): beamtalk build: src/a.bt: x']);
   expect(r.summary).toMatch(/\| windows-x86_64 \| mint \| tag v0\.2\.1 \|[^\n]*❌/);
   expect(r.summary).toMatch(/\| linux-x86_64 \| mint \| tag v0\.2\.1 \|[^\n]*✅/);
 });
@@ -470,4 +471,42 @@ test('an absolute path into the pass copy is reported project-relative', () => {
   const win = rr('  × bad\n    ╭─[C:\\Users\\r\\work\\http-tag-consumer\\src\\x.bt:1:1]\n');
   expect(firstDiagnostic('build', win, 'C:\\Users\\r\\work\\http-tag-consumer')).toMatchObject({ file: 'src/x.bt' });
   expect(firstDiagnostic('build', rr('  × bad\n    ╭─[/private/var/t/work/p-tag-werror/src/y.bt:2:1]\n'), '/var/t/work/p-tag-werror')).toMatchObject({ file: 'src/y.bt' });
+});
+
+test('the four J9 tests run in order in one worker, and a red does not skip the rest', async ({}, testInfo) => {
+  // They share per-(package, ref) checkouts and records (lib/canary.ts). The real config has
+  // fullyParallel: true and 2 CI workers; `mode: 'default'` must still serialise the file,
+  // and (unlike `mode: 'serial'`) a red test must not skip the ones after it.
+  const dir = testInfo.outputPath('nested');
+  await mkdir(join(dir, 't'), { recursive: true });
+  const src = readFileSync(join(ROOT, 'tests', 'journeys', 'j9-canaries.test.ts'), 'utf8');
+  expect(src).toContain("test.describe.configure({ mode: 'default' });");
+  await writeFile(
+    join(dir, 't', 'p.test.ts'),
+    `import { test } from '@playwright/test';
+import { appendFileSync } from 'node:fs';
+test.describe.configure({ mode: 'default' });
+const log = (s: string) => appendFileSync(${JSON.stringify(join(dir, 'log.txt'))}, s + '\\n');
+for (const r of ['tag', 'default']) test.describe(r, () => {
+  for (const p of ['consumer', 'werror']) test(p, async () => {
+    log(\`start \${r}/\${p} \${process.pid}\`);
+    await new Promise((res) => setTimeout(res, 300));
+    log(\`end \${r}/\${p}\`);
+    if (r === 'tag' && p === 'consumer') throw new Error('red');
+  });
+});
+`,
+  );
+  await writeFile(join(dir, 'pw.config.ts'), `import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: 't', fullyParallel: true, workers: 2, reporter: 'line', outputDir: 'out' });\n`);
+  try {
+    execFileSync(process.execPath, [join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '-c', join(dir, 'pw.config.ts')], { cwd: dir, encoding: 'utf8' });
+  } catch {
+    // one test is red on purpose
+  }
+  const log = readFileSync(join(dir, 'log.txt'), 'utf8').trim().split('\n');
+  // strictly sequential (no interleaving), in declaration order, and all four ran
+  expect(log.map((l) => l.replace(/ \d+$/, ''))).toEqual([
+    'start tag/consumer', 'end tag/consumer', 'start tag/werror', 'end tag/werror',
+    'start default/consumer', 'end default/consumer', 'start default/werror', 'end default/werror',
+  ]);
 });

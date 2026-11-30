@@ -118,6 +118,17 @@ export function firstDiagnostic(command: 'build' | 'test', r: Pick<RunResult, 's
   return { command, message: (last ?? `beamtalk ${command} exited ${r.code}`).slice(0, 2000) };
 }
 
+/**
+ * How one record's passes classify (ADR § 10): a consumer red (blocking-class on the latest
+ * tag), a red ONLY under --warnings-as-errors (a new warning), or neither. The tests and
+ * the report job both use this, so they cannot drift.
+ */
+export function classify(rec: CanaryRecord): { consumerRed: boolean; werrorOnly: boolean } {
+  if (rec.skipped || rec.error) return { consumerRed: false, werrorOnly: false };
+  const consumerRed = !!rec.consumer && !rec.consumer.ok;
+  return { consumerRed, werrorOnly: !!rec.werror && !rec.werror.ok && !!rec.consumer?.ok };
+}
+
 /** `package@ref (commit): file:line: message`, the line triage reads first. */
 export function describeFinding(rec: CanaryRecord, pass: PassKind): string {
   const p = rec[pass];
@@ -249,10 +260,11 @@ export function findingFor(rec: CanaryRecord, pass: PassKind): string | undefine
   if (rec.skipped) return undefined;
   // Reported once, by the consumer test of that ref.
   if (rec.error) return pass === 'consumer' ? `${rec.package}@${rec.refName}: could not be tested: ${rec.error}` : undefined;
-  if (pass === 'consumer') return rec.consumer && !rec.consumer.ok ? describeFinding(rec, 'consumer') : undefined;
+  const c = classify(rec);
+  if (pass === 'consumer') return c.consumerRed ? describeFinding(rec, 'consumer') : undefined;
   if (!rec.werror || rec.werror.ok) return undefined;
   if (!rec.consumer) throw new Error(`${rec.package}@${rec.refName}: werror is red but the consumer pass was never run`);
-  return rec.consumer.ok ? `new warning: ${describeFinding(rec, 'werror')}` : undefined;
+  return c.werrorOnly ? `new warning: ${describeFinding(rec, 'werror')}` : undefined;
 }
 
 /**

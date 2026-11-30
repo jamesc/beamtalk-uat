@@ -9,6 +9,7 @@
  */
 import type { MatrixLeg } from './resolve.ts';
 import { CanaryRecord } from '../schemas/index.ts';
+import { classify, describeFinding } from './canary.ts';
 import { evaluateLeg, renderLeg, type GateResult, type PlaywrightReport } from './gate-result.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
 
@@ -65,13 +66,8 @@ const MAX_REPORT = 32 * 1024 * 1024;
 const md = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/[`|]/g, "'").replace(/</g, '&lt;').slice(0, 400);
 const cmd = (s: string) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 
-/** `[target] package@ref (commit): file:line: message` for one red pass of a record. */
-function finding(lr: LegRecord, pass: 'consumer' | 'werror'): string {
-  const r = lr.rec;
-  const d = r[pass]?.first;
-  const where = d?.file ? `${d.file}${d.line ? `:${d.line}` : ''}` : '(no file)';
-  return `[${lr.target}] ${r.package}@${r.refName}${r.commit ? ` (${r.commit.slice(0, 12)})` : ''}: ${pass === 'werror' ? '--warnings-as-errors ' : ''}${d?.command ?? 'build'}: ${where}: ${d?.message ?? 'failed'}`;
-}
+/** `[target] package@ref (commit): beamtalk build: file:line: message` for one red pass. */
+const finding = (lr: LegRecord, pass: 'consumer' | 'werror') => `[${lr.target}] ${describeFinding(lr.rec, pass)}`;
 
 export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Report {
   const j9Tests = targets.test.filter((t) => t.id.startsWith(`${J9_FILE}::`));
@@ -135,8 +131,7 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
       untested.push(`[${lr.target}] ${r.package}@${r.refName}: ${r.error}`);
       continue;
     }
-    const consumerRed = r.consumer && !r.consumer.ok;
-    const werrorOnly = r.werror && !r.werror.ok && r.consumer?.ok;
+    const { consumerRed, werrorOnly } = classify(r);
     if (r.ref === 'tag') {
       if (consumerRed) blockingClass.push(finding(lr, 'consumer'));
       if (werrorOnly) newWarnings.push(finding(lr, 'werror'));
