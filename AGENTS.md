@@ -104,5 +104,5 @@ yours to file with the Linear MCP; the full recipe is in `CLAUDE.md`.
 ## Everything else
 
 See [`CLAUDE.md`](./CLAUDE.md) for the harness workflow (`just install`, `just test`,
-`just uat`), how to add a gated test, and the legacy Rust harness that runs until
-BT-5305.
+`just uat`), where each layer of test lives (`tests/cli/`, `tests/journeys/`), and how to
+add a gated test.

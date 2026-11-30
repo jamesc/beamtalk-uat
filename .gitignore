@@ -1,6 +1,4 @@
-# Legacy Rust harness (removed at switch-over)
-/target
-/.beamtalk-uat
+# Beamtalk build output, in case a test project is run inside the checkout
 **/_build/
 **/*.beam
 **/*.core

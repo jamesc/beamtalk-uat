@@ -3,30 +3,17 @@
 #
 # PR CI for the UAT harness itself.
 # =================================
-# Distinct from uat.yml (the release acceptance gate, which only fires on
-# release dispatch / nightly / manual): this validates the *harness code* on
-# every pull request and push to main, so changes to src/, tests/, the scenario
-# fixtures and the setup scripts can't merge unchecked.
+# Validates the *harness code* on every pull request and push to main. Distinct from
+# gate.yml, the acceptance gate that tests a released toolchain on release / nightly /
+# edge dispatch.
 #
-# (The TypeScript harness jobs below are the future; `check` and `e2e` are the legacy
-# Rust harness, deleted with src/, tests/*.rs and projects/ at switch-over.)
+#   harness    typecheck + the harness's tests of themselves (Linux and Windows), and
+#              shellcheck on the setup scripts. No toolchain, no network.
+#   smoke      the plumbing smoke against the EDGE bundle through the selector path.
+#   gate-edge  the whole acceptance suite against EDGE on one Linux leg: the only place
+#              a harness change meets every layer of a real toolchain before merge. A red
+#              `blocking` test fails it; a red `incubating` test does not (targets.toml).
 #
-# Two legacy jobs:
-#   * check — hermetic and fast: fmt, clippy, the lib unit tests, a build, and
-#     shellcheck on the cloud-setup scripts. No network, no Erlang.
-#   * e2e   — installs Erlang/OTP and runs the full #[ignore]d scenario suite
-#     against the EDGE bundle (one Linux leg; the cross-platform matrix lives in
-#     uat.yml). If the rolling `edge` pre-release isn't published yet the harness
-#     skips this leg cleanly rather than failing the gate (BT-2497).
-#     Edge — not latest — because the harness is developed against the
-#     toolchain tip: edge is the rolling Linux pre-release beamtalk republishes
-#     on every merge to main (edge.yml), so it always carries features that have
-#     landed but aren't in a tagged release yet, with no nightly-cadence lag.
-#     This exercises the drivers end-to-end before merge —
-#     the only place harness changes meet a real toolchain, since the scenarios
-#     need a BEAM runtime the dev box may lack. The release gate (uat.yml) is
-#     what validates a specific tagged version.
-
 name: CI
 
 on:
@@ -40,9 +27,6 @@ concurrency:
 
 permissions:
   contents: read
-
-env:
-  CARGO_TERM_COLOR: always
 
 jobs:
   # ─── The TypeScript harness (ADR 0154) ───────────────────────────────────
@@ -67,6 +51,9 @@ jobs:
       - run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      - name: Shellcheck setup scripts
+        if: runner.os == 'Linux'
+        run: shellcheck scripts/setup-cloud.sh .claude/hooks/session-start.sh
       - name: Harness self-tests
         run: npx playwright test --project=harness --trace off
       - name: Upload report on failure
@@ -132,78 +119,53 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # ─── LEGACY Rust harness: runs until BT-5305 switches uat.yml over ─────────
-  check:
-    name: Check (fmt, clippy, unit tests)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-
-      - name: Format check
-        run: cargo fmt --all -- --check
-
-      - name: Clippy (warnings = errors)
-        run: cargo clippy --all-targets -- -D warnings
-
-      - name: Build (all targets)
-        run: cargo build --all-targets
-
-      - name: Unit tests (hermetic — no toolchain install)
-        run: cargo test --lib
-
-      - name: Shellcheck setup scripts
-        run: shellcheck scripts/setup-cloud.sh .claude/hooks/session-start.sh
-
-  e2e:
-    name: E2E scenarios vs edge
-    # Pinned, not `ubuntu-latest`: that image moved to ImageOS `ubuntu26`,
-    # which erlef/setup-beam doesn't recognise ("Tried to map a target OS from
-    # env. variable 'ImageOS'"). Same fix as uat.yml's windows-2022 leg.
+  # The whole acceptance suite against edge, one Linux leg (replaces the legacy Rust
+  # `e2e` job). NOT a required check: a toolchain regression on edge should not block
+  # unrelated harness PRs, but it is visible here and in the gate itself.
+  gate-edge:
+    name: Gate suite vs edge (Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-
-      # OTP/rebar3 versions come from .tool-versions (the single source of truth,
-      # mirroring jamesc/beamtalk) — never hardcoded here, so this leg always
-      # tracks the toolchain the released bundle is built against.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - name: Install Erlang/OTP
         uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
         with:
           version-file: .tool-versions
           version-type: strict
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-
-      - name: Build harness
-        run: cargo build --tests
-
-      # The harness installs the released bundle via `gh release download` from
-      # jamesc/beamtalk, so `gh` must be authenticated. GITHUB_TOKEN works for
-      # public-repo release reads; `gh` is preinstalled on GitHub runners.
-      - name: Run scenario suite against edge
-        shell: bash
+      - name: Resolve and install edge
+        id: prep
         env:
           BEAMTALK_UAT_VERSION: edge
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: cargo test --tests -- --ignored --nocapture
+        run: npm run install-toolchain
+      - name: Run the suite
+        if: steps.prep.outputs.skipped != 'true'
+        env:
+          CI: 'true'
+        run: npx playwright test --project=smoke --project=cli --project=journeys --grep-invert @j9 --trace off || echo "playwright exited $? -- the gate result step decides"
+      - name: Gate result (blocking reds fail; incubating reds do not)
+        if: steps.prep.outputs.skipped != 'true'
+        env:
+          BEAMTALK_UAT_TARGET: linux-x86_64
+          BEAMTALK_UAT_OTP_ROLE: min
+          BEAMTALK_UAT_CHANNEL: edge
+        run: npx tsx scripts/governance/gate-result.ts
+      - name: Upload report on failure
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: gate-edge-report
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
+          if-no-files-found: ignore
