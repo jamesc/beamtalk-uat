@@ -11,7 +11,7 @@
  *    because that install is part of what a user has.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -88,6 +88,14 @@ export function prependPath(env: NodeJS.ProcessEnv, dirs: string[], platform: No
   return { [key]: [...dirs, env[key] ?? ''].filter(Boolean).join(platform === 'win32' ? ';' : ':') };
 }
 
+function isFile(p: string): boolean {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * `pathValue` without the directories that hold an executable called `name`
  * (`beamtalk` for "no beamtalk on PATH"). Directories without one stay, in order.
@@ -97,7 +105,7 @@ export function pathWithout(name: string, pathValue: string, platform: NodeJS.Pl
   const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
   return pathValue
     .split(sep)
-    .filter((dir) => !dir || !exts.some((e) => existsSync(join(dir, name + e))))
+    .filter((dir) => !dir || !exts.some((e) => isFile(join(dir, name + e))))
     .join(sep);
 }
 
@@ -133,13 +141,13 @@ export function otpBinCandidates(
       }
       const versions = names
         .filter((n) => new RegExp(`^(?:OTP-)?${major}(?:\\.\\d+)*$`).test(n))
-        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        .sort((a, b) => b.replace(/^OTP-/, '').localeCompare(a.replace(/^OTP-/, ''), undefined, { numeric: true }));
       for (const v of versions) {
         const bin = join(root, v, 'bin');
         if (existsSync(join(bin, 'erl'))) out.push(bin);
       }
     }
-    for (const bin of [`/opt/homebrew/opt/erlang@${major}/bin`, `/usr/local/opt/erlang@${major}/bin`]) {
+    for (const bin of [`/opt/homebrew/opt/erlang@${major}/bin`, `/usr/local/opt/erlang@${major}/bin`, `/home/linuxbrew/.linuxbrew/opt/erlang@${major}/bin`]) {
       if (existsSync(join(bin, 'erl'))) out.push(bin);
     }
   }

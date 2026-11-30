@@ -274,14 +274,13 @@ test('J1: a --prefix containing a space installs and works', { tag: ['@max-otp',
 });
 
 test('J1: a --prefix without write permission fails with a clear error', { tag: ['@max-otp', '@install'] }, async ({ uat }) => {
-  // POSIX permissions: a read-only directory. (Windows ACLs are not modelled by chmod.)
-  if (process.platform === 'win32') return;
   const { cand, installer } = await withInstaller(uat);
   const locked = join(uat.env.work, 'locked');
   await mkdir(locked, { recursive: true });
   await chmod(locked, 0o555);
-  // root can write anywhere, so there the prefix lies below a regular file: it cannot be made either.
-  const asRoot = process.getuid?.() === 0;
+  // A read-only directory where chmod can model it. root can write anywhere, and Windows ACLs
+  // are not chmod, so there the prefix lies below a regular file: it cannot be created either.
+  const asRoot = process.getuid?.() === 0 || process.platform === 'win32';
   const blocker = join(uat.env.work, 'a-file');
   await writeFile(blocker, 'not a directory');
   const prefix = join(asRoot ? blocker : locked, 'bt');
@@ -292,7 +291,7 @@ test('J1: a --prefix without write permission fails with a clear error', { tag: 
       const text = plain(r.stdout + r.stderr);
       expect(r.code, text).not.toBe(0);
       expect(text, 'the error must name the prefix').toContain(prefix);
-      expect(text, 'the error must say what is wrong').toMatch(/cannot create|permission denied|not writable|read-only/i);
+      expect(text, 'the error must say what is wrong').toMatch(/cannot create|permission denied|not writable|read-only|not a directory/i);
     }, INSTALL_STEP);
 
     await uat.step('nothing was installed', async () => {
@@ -311,7 +310,8 @@ async function otherOtp(uat: Uat, major: number): Promise<string> {
     const r = await uat.run(s.cmd, s.args, { timeoutMs: 1_500_000 });
     expect(r.code, `${s.note}\n${r.stdout}${r.stderr}`).toBe(0);
   }
-  const after = await findOtpBin(major);
+  // The install ran under the sandbox HOME, so that is where a version manager put it.
+  const after = (await findOtpBin(major, { home: uat.env.home, env: uat.env.childEnv() })) ?? (await findOtpBin(major));
   if (!after) throw new Error(`OTP ${major} is not installed and the documented install did not provide one (set BEAMTALK_UAT_OTP${major}_BIN to its bin directory)`);
   return after;
 }

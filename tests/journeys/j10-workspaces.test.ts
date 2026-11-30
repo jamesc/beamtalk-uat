@@ -79,7 +79,7 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
     await uat.step('a second shell: workspace attach sees the same bindings', async () => {
       const r = await session(uat, dir, ['workspace', 'attach', name], ['j10value + 1']);
       expect(r.ok, r.output).toBe(true);
-      // Soft: this is red while bindings are per-session (BT-5318 Bug); the lifecycle steps
+      // Soft: this is red while bindings are per-session (BT-5397); the lifecycle steps
       // after it still need to run, and the test stays red.
       expect.soft(plain(r.output), 'the binding made in the first shell').toMatch(/^424243\r?$/m);
       expect(r.code, r.output).toBe(0);
@@ -137,8 +137,9 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
         if (after?.status !== 'running') break;
         await sleep(500);
       }
+      expect(after, 'a killed workspace is still listed, as not running').toBeDefined();
       expect(after?.status, 'a killed node is not running').not.toBe('running');
-      expect(after?.pid, 'and has no pid').toBeNull();
+      expect(after?.pid ?? null, 'and has no pid').toBeNull();
       const r = await uat.bt(['workspace', 'status', name], { cwd: dir });
       expect(r.stdout).not.toMatch(/Status:\s+running/);
       const l = await uat.bt(['workspace', 'list'], { cwd: dir });
