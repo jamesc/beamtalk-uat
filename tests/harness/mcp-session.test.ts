@@ -45,6 +45,10 @@ test('McpSession.start: a failed start stops the workspace it may have booted (w
     } as unknown as Uat;
     await expect(McpSession.start(uat, bin, { timeoutMs: 20_000 })).rejects.toThrow();
     expect(calls).toEqual([{ args: ['workspace', 'stop'], cwd: bin }]);
+    // A session joining a workspace others share must not stop it on its own failure.
+    calls.length = 0;
+    await expect(McpSession.start(uat, bin, { timeoutMs: 20_000, stopWorkspaceOnFailure: false })).rejects.toThrow();
+    expect(calls, 'workspace commands a sibling session ran').toEqual([]);
   } finally {
     await rm(bin, { recursive: true, force: true });
   }

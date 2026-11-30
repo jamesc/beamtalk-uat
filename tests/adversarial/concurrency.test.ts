@@ -33,6 +33,16 @@ const PAUSE_MS = 10;
 const RATE = 10_000;
 const TOTAL = SENDERS * BATCHES * SIZE;
 
+/**
+ * Stop every session, each even when another's stop throws (a workspace node that outlived
+ * `workspace stop`), then throw the first failure: no session's server is left unstopped.
+ */
+async function stopAll(sessions: McpSession[]): Promise<void> {
+  const settled = await Promise.allSettled(sessions.map((s) => s.stop()));
+  const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
 /** `[a, b, c, d]` (an evaluate result) as numbers. */
 function numbers(text: string): number[] {
   const m = /\[([\d,\s]+)\]|#\(([\d,\s]+)\)/.exec(text);
@@ -116,11 +126,12 @@ test('five MCP sessions save_method one class at once: every save lands, and the
   const PER = 20;
   const sessions = await uat.step('five beamtalk-mcp --start sessions on one project', async () => {
     const first = await McpSession.start(uat, project); // boots the workspace
-    const rest = await Promise.allSettled([1, 2, 3, 4].map(() => McpSession.start(uat, project)));
+    // The others join it: one's failed start must not stop the workspace its siblings share.
+    const rest = await Promise.allSettled([1, 2, 3, 4].map(() => McpSession.start(uat, project, { stopWorkspaceOnFailure: false })));
     const started = [first, ...rest.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))];
     const failed = rest.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) {
-      for (const s of started) await s.stop(); // nothing started here outlives the red
+      await stopAll(started); // nothing started here outlives the red
       throw failed.reason;
     }
     return started;
@@ -161,9 +172,7 @@ test('five MCP sessions save_method one class at once: every save lands, and the
       }
     });
   } finally {
-    await uat.step('stop every server and the workspace', async () => {
-      for (const s of sessions) await s.stop();
-    }, { timeoutMs: 180_000 });
+    await uat.step('stop every server and the workspace', () => stopAll(sessions), { timeoutMs: 180_000 });
   }
   await uat.step('the flushed project compiles', async () => {
     const r = await uat.bt(['build'], { cwd: project, timeoutMs: 120_000 });

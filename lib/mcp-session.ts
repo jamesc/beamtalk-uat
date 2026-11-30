@@ -41,9 +41,15 @@ export class McpSession {
   /**
    * Spawn `beamtalk-mcp --start` in `project` and complete the handshake. Stop it with {@link stop}.
    * If the start fails, the server is stopped and so is the workspace it may already have
-   * booted (`workspace stop`), before the error is rethrown: a caller never has to.
+   * booted (`workspace stop`), before the error is rethrown: a caller never has to. A session
+   * that joins a workspace other sessions share passes `stopWorkspaceOnFailure: false`, so its
+   * own failure never stops theirs; the caller cleans up once, after every start has settled.
    */
-  static async start(uat: Uat, project: string, opts: { env?: Record<string, string | undefined>; timeoutMs?: number } = {}): Promise<McpSession> {
+  static async start(
+    uat: Uat,
+    project: string,
+    opts: { env?: Record<string, string | undefined>; timeoutMs?: number; stopWorkspaceOnFailure?: boolean } = {},
+  ): Promise<McpSession> {
     const rpc = new StdioRpc(join(dirname(uat.toolchain.bin), exe('beamtalk-mcp')), ['--start'], 'newline', {
       cwd: project,
       env: uat.env.childEnv(opts.env),
@@ -57,7 +63,7 @@ export class McpSession {
     } catch (e) {
       await rpc.stop();
       // `--start` may have booted the workspace before the handshake failed; it outlives the server.
-      await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 }).catch(() => undefined);
+      if (opts.stopWorkspaceOnFailure !== false) await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 }).catch(() => undefined);
       throw e;
     }
     return s;
