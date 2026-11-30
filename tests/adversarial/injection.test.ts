@@ -22,7 +22,7 @@ import { delimiter, join } from 'node:path';
 import { bareRemote, indexEntry, localRegistry, out, payload, payloadsThatRan, registryEnv } from '../../lib/adversarial.ts';
 import { parseErlTerm } from '../../lib/erlterm.ts';
 import { expect, listFiles, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
-import { McpSession } from '../../lib/mcp.ts';
+import { McpSession } from '../../lib/mcp-session.ts';
 import { epmdPortEnv, waitForClient, waitForExit } from '../../lib/node.ts';
 import { Release, buildRelease, stageFixture } from '../../lib/release.ts';
 

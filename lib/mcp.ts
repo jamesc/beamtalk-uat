@@ -2,87 +2,141 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A `beamtalk-mcp --start` session over the hand-rolled stdio client (lib/rpc.ts): the
- * handshake, a tool call that returns the result's text (never the JSON-RPC envelope), and
- * a stop that also stops the workspace `--start` booted (it outlives the server).
+ * J6's MCP agent (ADR 0154 § 4 "real clients", § 6 J6; BT-5322): `beamtalk-mcp` driven
+ * through the OFFICIAL MCP TypeScript SDK client, the way an agent's host drives it.
+ *
+ * The tradeoff, on purpose: the SDK is what agents really use, so J6 catches what breaks
+ * THEM (version negotiation, capabilities, result shapes the SDK validates). A general
+ * client can also tolerate a framing defect a strict reader would reject, so the
+ * hand-rolled client (lib/rpc.ts, BT-2480) stays for j6-interim's framing-level tests.
+ * Use this module only for the J6 agent flow.
+ *
+ * The server is started with `uat.spawn`, like every process a test starts (tracked,
+ * transcribed, swept by teardown), and the SDK client talks to it over {@link ProcTransport}:
+ * the SDK's own stdio framing (`ReadBuffer`, `serializeMessage`) on that process's pipes.
  */
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { ReadBuffer, serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { dirname, join } from 'node:path';
+import { McpToolResult } from '../schemas/mcp.ts';
+import { sleep, type Proc } from './proc.ts';
 import type { Uat } from './index.ts';
-import { sleep } from './proc.ts';
-import { StdioRpc, type RpcResponse } from './rpc.ts';
-import { workspaceNodeProcess } from './signals.ts';
 
 const exe = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
 
-/** An MCP tool result: its text content and whether the server flagged it as an error. */
-export interface ToolResult {
-  text: string;
-  isError: boolean;
-  raw: string;
+/** An MCP stdio transport over a process the harness started (the SDK's framing). */
+export class ProcTransport implements Transport {
+  onclose?: () => void;
+  onerror?: (error: Error) => void;
+  onmessage?: <T extends JSONRPCMessage>(message: T) => void;
+  private readonly buffer = new ReadBuffer();
+  private closed = false;
+
+  constructor(readonly proc: Proc) {}
+
+  async start(): Promise<void> {
+    const { stdout } = this.proc.child;
+    stdout!.on('data', (chunk: Buffer) => {
+      this.buffer.append(chunk);
+      for (;;) {
+        let msg: JSONRPCMessage | null;
+        try {
+          msg = this.buffer.readMessage();
+        } catch (e) {
+          this.onerror?.(e as Error);
+          continue;
+        }
+        if (!msg) break;
+        this.onmessage?.(msg);
+      }
+    });
+    void this.proc.done.then(() => this.finish());
+  }
+
+  async send(message: JSONRPCMessage): Promise<void> {
+    const stdin = this.proc.child.stdin!;
+    if (this.closed || stdin.writableEnded) throw new Error('the MCP server is closed');
+    await new Promise<void>((resolve, reject) => stdin.write(serializeMessage(message), (e) => (e ? reject(e) : resolve())));
+  }
+
+  /** End the server's input (an MCP stdio server exits on EOF), then make sure it is gone. */
+  async close(): Promise<void> {
+    if (!this.proc.child.stdin!.writableEnded) this.proc.child.stdin!.end();
+    await Promise.race([this.proc.done, sleep(5_000)]);
+    await this.proc.stop(); // kills it and anything it started, if still running
+    this.finish();
+  }
+
+  private finish(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.onclose?.();
+  }
 }
 
-export function toolResult(res: RpcResponse): ToolResult {
-  if (res.json.error) return { text: JSON.stringify(res.json.error), isError: true, raw: res.raw };
-  const r = res.json.result as { content?: { type?: string; text?: string }[]; isError?: boolean } | undefined;
-  const text = (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n');
-  return { text, isError: r?.isError === true, raw: res.raw };
+/**
+ * The environment for the server, with the PATH entry under the key `PATH`, so a child
+ * on Windows never sees two spellings (`Path` and `PATH`), either of which may win.
+ */
+export function serverEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined) out[k.toUpperCase() === 'PATH' ? 'PATH' : k] = v;
+  return out;
 }
 
-export class McpSession {
+export class McpAgent {
   private constructor(
-    readonly uat: Uat,
-    readonly project: string,
-    readonly rpc: StdioRpc,
+    private readonly uat: Uat,
+    readonly client: Client,
+    private readonly transport: ProcTransport,
   ) {}
 
-  /** Spawn `beamtalk-mcp --start` in `project` and complete the handshake. Stop it with {@link stop}. */
-  static async start(uat: Uat, project: string, opts: { env?: Record<string, string | undefined>; timeoutMs?: number } = {}): Promise<McpSession> {
-    const rpc = new StdioRpc(join(dirname(uat.toolchain.bin), exe('beamtalk-mcp')), ['--start'], 'newline', {
-      cwd: project,
-      env: uat.env.childEnv(opts.env),
-      transcript: uat.transcript,
-    });
-    const s = new McpSession(uat, project, rpc);
-    try {
-      const init = await rpc.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'beamtalk-uat', version: '0' } }, opts.timeoutMs ?? 120_000);
-      if (init.json.error) throw new Error(`MCP initialize failed: ${init.raw}`);
-      rpc.notify('notifications/initialized', {});
-    } catch (e) {
-      await rpc.stop();
-      throw e;
-    }
-    return s;
-  }
-
-  async call(name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<ToolResult> {
-    return toolResult(await this.rpc.request('tools/call', { name, arguments: args }, timeoutMs));
-  }
-
-  /** Send a tool call without waiting for it (to interrupt it while in flight). */
-  callLater(name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<ToolResult> {
-    return this.rpc.request('tools/call', { name, arguments: args }, timeoutMs).then(toolResult);
-  }
-
-  get pid(): number | undefined {
-    return this.rpc.pid;
-  }
-
-  /** Stop the server (not the workspace). */
-  async close(): Promise<void> {
-    await this.rpc.stop();
-  }
-
   /**
-   * Stop the server, then the workspace `--start` booted, as a user would (`workspace stop`).
-   * Repeated (up to `tries`) while the project's workspace node is still a process: a server
-   * whose workspace died can have started another one just before it was stopped.
+   * Start `beamtalk-mcp <args>` in `cwd` (default `--start`: the server boots the
+   * project's workspace, as the `.mcp.json` of `beamtalk new` does) and complete the MCP
+   * handshake within `timeoutMs`. `command` replaces the server (the self-tests use a fake).
    */
-  async stop(tries = 3): Promise<void> {
-    await this.rpc.stop();
-    for (let i = 0; i < tries; i++) {
-      await this.uat.bt(['workspace', 'stop'], { cwd: this.project, timeoutMs: 60_000 });
-      if (!(await workspaceNodeProcess(this.uat.env.home, this.project))) return;
-      await sleep(1_000);
+  static async connect(uat: Uat, cwd: string, opts: { command?: string; args?: string[]; timeoutMs?: number } = {}): Promise<McpAgent> {
+    const command = opts.command ?? join(dirname(uat.toolchain.bin), exe('beamtalk-mcp'));
+    const args = opts.args ?? ['--start'];
+    const unset = Object.fromEntries(Object.keys(uat.env.childEnv()).filter((k) => k.toUpperCase() === 'PATH' && k !== 'PATH').map((k) => [k, undefined]));
+    const path = serverEnv(uat.env.childEnv()).PATH;
+    const proc = await uat.spawn(command, args, { cwd, env: { ...unset, PATH: path }, label: 'beamtalk-mcp (MCP SDK client)' });
+    const transport = new ProcTransport(proc);
+    const client = new Client({ name: 'beamtalk-uat', version: '0.0.0' });
+    const agent = new McpAgent(uat, client, transport);
+    try {
+      await client.connect(transport, { timeout: opts.timeoutMs ?? 120_000 });
+    } catch (e) {
+      await agent.close();
+      throw new Error(`MCP handshake with ${command} failed: ${(e as Error).message}\n${proc.stderr.slice(-1000)}`);
     }
+    return agent;
+  }
+
+  /** The server's process id. */
+  get pid(): number | undefined {
+    return this.transport.proc.pid;
+  }
+
+  /** Call a tool; the result is Zod-checked as a tool result and transcribed. */
+  async call(name: string, args: Record<string, unknown>, timeoutMs = 120_000): Promise<McpToolResult> {
+    await this.uat.transcript.write(`[mcp] -> tools/call ${name} ${JSON.stringify(args)}\n`);
+    let raw: unknown;
+    try {
+      raw = await this.client.callTool({ name, arguments: args }, undefined, { timeout: timeoutMs });
+    } catch (e) {
+      throw new Error(`tools/call ${name} failed: ${(e as Error).message}\n${this.transport.proc.stderr.slice(-1000)}`);
+    }
+    await this.uat.transcript.write(`[mcp] <- ${JSON.stringify(raw)}\n`);
+    return McpToolResult.parse(raw);
+  }
+
+  /** Close the client: the server's input ends, and the server (and its children) is stopped. */
+  async close(): Promise<void> {
+    await this.client.close().catch(() => {});
+    await this.transport.close();
   }
 }

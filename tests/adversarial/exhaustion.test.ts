@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { bareRemote, compiledOutput, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, test, type RunResult, type Uat } from '../../lib/index.ts';
-import { McpSession, type ToolResult } from '../../lib/mcp.ts';
+import { McpSession, type ToolResult } from '../../lib/mcp-session.ts';
 import { runningWorkspaces } from '../../lib/signals.ts';
 
 const ISOLATED = { tag: ['@thirdparty', '@adv'] };

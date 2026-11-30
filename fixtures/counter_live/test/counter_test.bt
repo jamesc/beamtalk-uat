@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+TestCase subclass: CounterTest
+
+  testIncrement =>
+    c := Counter spawn
+    c increment
+    self assert: c count equals: 1

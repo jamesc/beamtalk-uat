@@ -303,9 +303,13 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
   so it cannot run with `local:<path>`; `just uat-local` leaves it out (`@install`).
 - **J2** asserts the documented `run .` contract: it starts a background workspace and
   returns; it is stopped with `workspace stop`. (ADR 0154's "Ctrl+C" step was wrong; BT-5372.)
-- The LSP and MCP clients are **hand-rolled** (`lib/rpc.ts`) on purpose: a generic
-  JSON-RPC library could paper over a framing bug in the toolchain under test. Do not
-  swap one in. BT-5322 moves these tests into J6.
+- The interim LSP and MCP tests (`j6-interim`) use **hand-rolled** clients (`lib/rpc.ts`)
+  on purpose: a generic JSON-RPC library could paper over a framing bug in the toolchain
+  under test. Do not swap one in there. **J6** (`j6-live-dev`, BT-5322) is the one place
+  that uses the *real* clients, as ADR § 4 asks: the official MCP SDK (`lib/mcp.ts`) and
+  `vscode-jsonrpc` (`lib/lsp.ts`), plus an interactive terminal (`lib/repl.ts`: a pty, or
+  ConPTY on Windows). Keep those libraries out of every other test. j6-interim stays until
+  the J6 tests graduate (owner decision).
 - A red caused by a toolchain bug stays red: file the Bug, mark that one test
   `incubating` in `targets.toml` with the issue linked (see BT-5370, BT-5371), and leave the
   assertion alone.

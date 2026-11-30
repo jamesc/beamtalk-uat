@@ -152,7 +152,7 @@ export type TargetsFile = z.infer<typeof TargetsFile>;
  * the harness self-tests check that they agree. They run them with
  * `--grep-invert @thirdparty`: J9 and J3 (third-party code) run only in j9.yml (ADR 0154 § 7).
  */
-export const GATED_PROJECTS = ['smoke', 'cli', 'journeys', 'adversarial'] as const;
+export const GATED_PROJECTS = ['smoke', 'cli', 'journeys', 'editors', 'adversarial'] as const;
 
 /**
  * The tag on every test that builds or runs THIRD-PARTY code (registry packages). Every

@@ -9,7 +9,7 @@
 //   - five MCP sessions `save_method` on one class at once: every save lands, and the `flush`
 //     output holds every method and compiles.
 //
-// The fixture (fixtures/counter_live) is an actor whose `bump` answers `#v1`; the test rewrites
+// The fixture (fixtures/counter_load) is an actor whose `bump` answers `#v1`; the test rewrites
 // it to `#v2` on disk and syncs while the load runs. MCP workspaces run on the shared epmd (the
 // toolchain fixes a workspace node's environment, so uat.privateEpmd() cannot apply, as in J2
 // and J3); the leak check is scoped to this test's HOME.
@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { out } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, sleep, test } from '../../lib/index.ts';
-import { McpSession } from '../../lib/mcp.ts';
+import { McpSession } from '../../lib/mcp-session.ts';
 import { stageFixture } from '../../lib/release.ts';
 import { runningWorkspaces } from '../../lib/signals.ts';
 
@@ -41,7 +41,7 @@ function numbers(text: string): number[] {
 }
 
 test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every reply from the old or the new method', { tag: '@fast' }, async ({ uat }) => {
-  const project = await stageFixture('counter_live', join(uat.env.work, 'counter_live'));
+  const project = await stageFixture('counter_load', join(uat.env.work, 'counter_load'));
   const source = join(project, 'src', 'live_counter.bt');
   const mcp = await uat.step('beamtalk-mcp --start on the fixture', () => McpSession.start(uat, project), { timeoutMs: 150_000 });
   try {
@@ -111,7 +111,7 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
 });
 
 test('five MCP sessions save_method one class at once: every save lands, and the flush output holds them all and compiles', async ({ uat }) => {
-  const project = await stageFixture('counter_live', join(uat.env.work, 'counter_live'));
+  const project = await stageFixture('counter_load', join(uat.env.work, 'counter_load'));
   const source = join(project, 'src', 'live_counter.bt');
   const PER = 20;
   const sessions = await uat.step('five beamtalk-mcp --start sessions on one project', async () => {

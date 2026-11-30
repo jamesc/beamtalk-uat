@@ -8,3 +8,5 @@ export * from './type-coverage.ts';
 export * from './release.ts';
 export * from './workspace.ts';
 export * from './lockfile.ts';
+export * from './mcp.ts';
+export * from './bench.ts';
