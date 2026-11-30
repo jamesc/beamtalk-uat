@@ -5,13 +5,18 @@
 // source and pinned version, as text on stdout. There is no `--format json` yet
 // (BT-5388); exit codes, streams and effects are asserted now.
 
-import { expect, scaffold, snapshot, test } from '../../../lib/index.ts';
-import { btWithRegistry, git, ok, packageWithRemote, registryDir } from '../git-support.ts';
+import { join } from 'node:path';
+import { expect, scaffold, snapshot, test, type Uat } from '../../../lib/index.ts';
+import { btWithRegistry, git, ok, packageWithRemote, registryDir, IDENT } from '../git-support.ts';
+
+/** `uat.bt` with BEAMTALK_REGISTRY always pointing at the test's own sandbox registry (see registryDir), never the real index. */
+const bt = (uat: Uat, args: string[], opts: { cwd?: string; timeoutMs?: number } = {}) =>
+  uat.bt(args, { ...opts, env: { BEAMTALK_REGISTRY: join(uat.env.work, 'registry'), ...IDENT } });
 
 test('deps list with no dependencies says so on stdout and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const lib = await scaffold(uat, 'lib');
   await uat.step('beamtalk deps list', async () => {
-    const r = await uat.bt(['deps', 'list'], { cwd: lib });
+    const r = await bt(uat, ['deps', 'list'], { cwd: lib });
     ok(r);
     expect(r.stdout).toContain('No dependencies declared in beamtalk.toml');
     expect(r.stderr).toBe('');
@@ -26,8 +31,8 @@ test('deps list shows a path, a git and a registry dependency with their sources
   const app = await scaffold(uat, 'app');
   await scaffold(uat, 'pathdep');
   await uat.step('setup: add the three dependencies', async () => {
-    ok(await uat.bt(['deps', 'add', 'pathdep', '--path', '../pathdep'], { cwd: app }));
-    ok(await uat.bt(['deps', 'add', 'gitdep', '--git', gitDep.url, '--tag', 'v1.0.0'], { cwd: app }));
+    ok(await bt(uat, ['deps', 'add', 'pathdep', '--path', '../pathdep'], { cwd: app }));
+    ok(await bt(uat, ['deps', 'add', 'gitdep', '--git', gitDep.url, '--tag', 'v1.0.0'], { cwd: app }));
     ok(await btWithRegistry(uat, reg, ['deps', 'add', 'regdep'], app));
   });
   const before = await snapshot(app, ['_build']);
@@ -44,7 +49,7 @@ test('deps list shows a path, a git and a registry dependency with their sources
 
 test('deps list outside a project exits 1 with the reason on stderr', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('beamtalk deps list in an empty directory', async () => {
-    const r = await uat.bt(['deps', 'list']);
+    const r = await bt(uat, ['deps', 'list']);
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('No beamtalk.toml found');
     expect(r.stdout).toBe('');
@@ -55,14 +60,14 @@ test('deps list accepts -v and -vv, and --help prints usage on stdout', { tag: [
   const lib = await scaffold(uat, 'lib');
   for (const flag of ['-v', '-vv']) {
     await uat.step(`beamtalk deps list ${flag}`, async () => {
-      const r = await uat.bt(['deps', 'list', flag], { cwd: lib });
+      const r = await bt(uat, ['deps', 'list', flag], { cwd: lib });
       ok(r);
       expect(r.stdout).toContain('No dependencies declared');
       expect(r.stdout, 'tracing must not reach stdout').not.toMatch(/\b(DEBUG|TRACE)\b/);
     });
   }
   await uat.step('beamtalk deps list --help', async () => {
-    const r = await uat.bt(['deps', 'list', '--help']);
+    const r = await bt(uat, ['deps', 'list', '--help']);
     expect(r.code).toBe(0);
     expect(r.stdout).toMatch(/Usage: beamtalk(\.exe)? deps list/);
     expect(r.stderr).toBe('');

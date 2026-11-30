@@ -7,8 +7,12 @@
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, scaffold, snapshot, test } from '../../../lib/index.ts';
-import { btWithRegistry, fileUrl, git, ok, packageWithRemote, registryDir, text } from '../git-support.ts';
+import { expect, scaffold, snapshot, test, type Uat } from '../../../lib/index.ts';
+import { btWithRegistry, fileUrl, git, ok, packageWithRemote, registryDir, text, IDENT } from '../git-support.ts';
+
+/** `uat.bt` with BEAMTALK_REGISTRY always pointing at the test's own sandbox registry (see registryDir), never the real index. */
+const bt = (uat: Uat, args: string[], opts: { cwd?: string; timeoutMs?: number } = {}) =>
+  uat.bt(args, { ...opts, env: { BEAMTALK_REGISTRY: join(uat.env.work, 'registry'), ...IDENT } });
 
 const manifest = (dir: string) => text(join(dir, 'beamtalk.toml'));
 
@@ -19,7 +23,7 @@ test('deps add --path writes a path dependency to beamtalk.toml and nothing else
   const sources = await snapshot(lib, ['_build']);
   const depBefore = await snapshot(dep);
   await uat.step('beamtalk deps add dep1 --path ../dep1', async () => {
-    const r = await uat.bt(['deps', 'add', 'dep1', '--path', '../dep1'], { cwd: lib });
+    const r = await bt(uat, ['deps', 'add', 'dep1', '--path', '../dep1'], { cwd: lib });
     ok(r);
     expect(r.stdout).toContain("Added dependency 'dep1' (path: ../dep1)");
     expect(r.stderr).toBe('');
@@ -37,7 +41,7 @@ test('deps add --git --tag clones the repository, writes the dependency and pins
   const sha = (await git(uat, dep.dir, 'rev-parse', 'HEAD')).stdout.trim();
   const app = await scaffold(uat, 'app');
   await uat.step('beamtalk deps add libdep --git <url> --tag v1.0.0', async () => {
-    const r = await uat.bt(['deps', 'add', 'libdep', '--git', dep.url, '--tag', 'v1.0.0'], { cwd: app });
+    const r = await bt(uat, ['deps', 'add', 'libdep', '--git', dep.url, '--tag', 'v1.0.0'], { cwd: app });
     ok(r);
     expect(r.stdout).toContain("Added dependency 'libdep'");
     expect(r.stdout).toContain(`tag: v1.0.0 @ ${sha.slice(0, 7)}`);
@@ -58,12 +62,12 @@ test('deps add --git with --branch or --rev pins the branch head or that exact c
   const byBranch = await scaffold(uat, 'bybranch');
   const byRev = await scaffold(uat, 'byrev');
   await uat.step('--branch main', async () => {
-    ok(await uat.bt(['deps', 'add', 'libdep', '--git', dep.url, '--branch', 'main'], { cwd: byBranch }));
+    ok(await bt(uat, ['deps', 'add', 'libdep', '--git', dep.url, '--branch', 'main'], { cwd: byBranch }));
     expect(await manifest(byBranch)).toContain(`libdep = { git = "${dep.url}", branch = "main" }`);
     expect(await text(join(byBranch, 'beamtalk.lock'))).toContain(`sha = "${sha}"`);
   });
   await uat.step('--rev <sha>', async () => {
-    ok(await uat.bt(['deps', 'add', 'libdep', '--git', dep.url, '--rev', sha], { cwd: byRev }));
+    ok(await bt(uat, ['deps', 'add', 'libdep', '--git', dep.url, '--rev', sha], { cwd: byRev }));
     expect(await manifest(byRev)).toContain(`rev = "${sha}"`);
     expect(await text(join(byRev, 'beamtalk.lock'))).toContain(`reference = "rev:${sha}"`);
   });
@@ -105,22 +109,22 @@ test('deps add refuses a duplicate, a missing path and a bad tag with exit 1, le
   const dep = await packageWithRemote(uat, 'libdep', { tag: 'v1.0.0' });
   const lib = await scaffold(uat, 'lib');
   await scaffold(uat, 'dep1');
-  expect((await uat.bt(['deps', 'add', 'dep1', '--path', '../dep1'], { cwd: lib })).code).toBe(0);
+  expect((await bt(uat, ['deps', 'add', 'dep1', '--path', '../dep1'], { cwd: lib })).code).toBe(0);
   const before = await manifest(lib);
   await uat.step('the same dependency twice', async () => {
-    const r = await uat.bt(['deps', 'add', 'dep1', '--path', '../dep1'], { cwd: lib });
+    const r = await bt(uat, ['deps', 'add', 'dep1', '--path', '../dep1'], { cwd: lib });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("Dependency 'dep1' already exists in beamtalk.toml");
     expect(r.stdout).toBe('');
   });
   await uat.step('a path that does not exist', async () => {
-    const r = await uat.bt(['deps', 'add', 'bad', '--path', '../nonexistent'], { cwd: lib });
+    const r = await bt(uat, ['deps', 'add', 'bad', '--path', '../nonexistent'], { cwd: lib });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("Path dependency 'bad' directory does not exist");
     expect(r.stdout).toBe('');
   });
   await uat.step('a tag the repository does not have', async () => {
-    const r = await uat.bt(['deps', 'add', 'libdep', '--git', dep.url, '--tag', 'nonexist'], { cwd: lib });
+    const r = await bt(uat, ['deps', 'add', 'libdep', '--git', dep.url, '--tag', 'nonexist'], { cwd: lib });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("Failed to check out tag 'nonexist'");
     expect(r.stdout).toBe('');
@@ -134,7 +138,7 @@ test('deps add refuses a name that differs from the package\'s own name and writ
   const app = await scaffold(uat, 'app');
   const before = await manifest(app);
   await uat.step('beamtalk deps add wrongname --git <url> --tag v1.0.0', async () => {
-    const r = await uat.bt(['deps', 'add', 'wrongname', '--git', dep.url, '--tag', 'v1.0.0'], { cwd: app });
+    const r = await bt(uat, ['deps', 'add', 'wrongname', '--git', dep.url, '--tag', 'v1.0.0'], { cwd: app });
     expect(r.code, r.stdout + r.stderr).toBe(1);
     expect(r.stderr).toContain('mismatched package name');
     expect(r.stdout).toBe('');
@@ -152,14 +156,14 @@ test('deps add rejects flag combinations that make no sense with exit 2, and a m
     ['x', '--git', url, '--tag', 'v1', '--branch', 'main'],
   ]) {
     await uat.step(`beamtalk deps add ${args.join(' ')}`, async () => {
-      const r = await uat.bt(['deps', 'add', ...args], { cwd: lib });
+      const r = await bt(uat, ['deps', 'add', ...args], { cwd: lib });
       expect(r.code).toBe(2);
       expect(r.stderr).toContain('cannot be used with');
       expect(r.stdout).toBe('');
     });
   }
   await uat.step('beamtalk deps add outside a project', async () => {
-    const r = await uat.bt(['deps', 'add', 'x', '--path', '../x']);
+    const r = await bt(uat, ['deps', 'add', 'x', '--path', '../x']);
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('No beamtalk.toml found');
     expect(r.stdout).toBe('');
@@ -171,17 +175,17 @@ test('deps add accepts -v and -vv, and --help prints usage on stdout', { tag: ['
   await scaffold(uat, 'dep1');
   await scaffold(uat, 'dep2');
   await uat.step('beamtalk deps add dep1 --path ../dep1 -v', async () => {
-    const r = await uat.bt(['deps', 'add', 'dep1', '--path', '../dep1', '-v'], { cwd: lib });
+    const r = await bt(uat, ['deps', 'add', 'dep1', '--path', '../dep1', '-v'], { cwd: lib });
     ok(r);
     expect(r.stdout, 'tracing must not reach stdout').not.toMatch(/\b(DEBUG|TRACE)\b/);
   });
   await uat.step('beamtalk deps add dep2 --path ../dep2 -vv', async () => {
-    const r = await uat.bt(['deps', 'add', 'dep2', '--path', '../dep2', '-vv'], { cwd: lib });
+    const r = await bt(uat, ['deps', 'add', 'dep2', '--path', '../dep2', '-vv'], { cwd: lib });
     ok(r);
     expect(r.stdout, 'tracing must not reach stdout').not.toMatch(/\b(DEBUG|TRACE)\b/);
   });
   await uat.step('beamtalk deps add --help', async () => {
-    const r = await uat.bt(['deps', 'add', '--help']);
+    const r = await bt(uat, ['deps', 'add', '--help']);
     expect(r.code).toBe(0);
     expect(r.stdout).toMatch(/Usage: beamtalk(\.exe)? deps add/);
     expect(r.stderr).toBe('');
