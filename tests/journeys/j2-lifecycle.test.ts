@@ -38,7 +38,7 @@ const SMOKE_TEST = `TestCase subclass: SmokeTest
     self assert: (Smoke answer) equals: 42
 `;
 
-test('J2: a library goes from new to run', { tag: '@max-otp' }, async ({ uat }) => {
+test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'lifecycle');
 
   await uat.step('fmt-check is clean on the scaffold', async () => {
@@ -102,7 +102,7 @@ test('J2: a library goes from new to run', { tag: '@max-otp' }, async ({ uat }) 
   }, BUILD);
 });
 
-test('J2: an application starts as a workspace with run . and stops cleanly', { tag: '@max-otp' }, async ({ uat }) => {
+test('J2: an application starts as a workspace with run . and stops cleanly', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'svc', { app: true });
 
   await uat.step('build', async () => {

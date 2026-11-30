@@ -10,7 +10,7 @@ import { expect, listFiles, scaffold, snapshot, test, writeSource } from '../../
 
 const SLOW = { timeoutMs: 180_000 };
 
-test('build compiles to BEAM bytecode under _build and reports progress on stderr only', { tag: '@max-otp' }, async ({ uat }) => {
+test('build compiles to BEAM bytecode under _build and reports progress on stderr only', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   const sources = await snapshot(dir);
   await uat.step('beamtalk build', async () => {
@@ -28,7 +28,7 @@ test('build compiles to BEAM bytecode under _build and reports progress on stder
   });
 });
 
-test('a second build compiles nothing; --force recompiles everything', { tag: '@max-otp' }, async ({ uat }) => {
+test('a second build compiles nothing; --force recompiles everything', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   expect((await uat.bt(['build'], { cwd: dir, ...SLOW })).code).toBe(0);
   await uat.step('beamtalk build (unchanged)', async () => {
@@ -43,7 +43,7 @@ test('a second build compiles nothing; --force recompiles everything', { tag: '@
   }, { timeoutMs: 200_000 });
 });
 
-test('build picks up an edit', { tag: '@max-otp' }, async ({ uat }) => {
+test('build picks up an edit', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   expect((await uat.bt(['build'], { cwd: dir, ...SLOW })).code).toBe(0);
   await writeSource(dir, 'src/extra.bt', 'Object subclass: Extra\n\n  class one => 1\n');
@@ -56,7 +56,7 @@ test('build picks up an edit', { tag: '@max-otp' }, async ({ uat }) => {
   }, { timeoutMs: 200_000 });
 });
 
-test('build fails on a syntax error: exit 1, the diagnostic on stderr, stdout empty', { tag: '@max-otp' }, async ({ uat }) => {
+test('build fails on a syntax error: exit 1, the diagnostic on stderr, stdout empty', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await writeSource(dir, 'src/broken.bt', 'Object subclass: Broken\n  class greet => )\n');
   await uat.step('beamtalk build', async () => {
@@ -68,7 +68,7 @@ test('build fails on a syntax error: exit 1, the diagnostic on stderr, stdout em
   }, { timeoutMs: 200_000 });
 });
 
-test('build on a missing path or an empty directory exits 1 with the reason on stderr', { tag: '@max-otp' }, async ({ uat }) => {
+test('build on a missing path or an empty directory exits 1 with the reason on stderr', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('missing path', async () => {
     const r = await uat.bt(['build', 'nope']);
     expect(r.code).toBe(1);
@@ -86,7 +86,7 @@ test('build on a missing path or an empty directory exits 1 with the reason on s
 
 // Red until BT-5371 ships: -v tracing goes to stdout. Incubating in targets.toml,
 // linked to the issue.
-test('build -v keeps stdout empty, logging to stderr (BT-5371)', { tag: '@max-otp' }, async ({ uat }) => {
+test('build -v keeps stdout empty, logging to stderr (BT-5371)', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk build -v', async () => {
     const r = await uat.bt(['build', '-v'], { cwd: dir, ...SLOW });

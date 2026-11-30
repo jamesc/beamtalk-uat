@@ -7,7 +7,7 @@
 import { expect, scaffold, snapshot, test } from '../../lib/index.ts';
 import { TypeCoverageReport } from '../../schemas/index.ts';
 
-test('type-coverage prints the report on stdout, nothing on stderr, and exits 0', { tag: '@max-otp' }, async ({ uat }) => {
+test('type-coverage prints the report on stdout, nothing on stderr, and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk type-coverage', async () => {
     const r = await uat.bt(['type-coverage'], { cwd: dir });
@@ -19,7 +19,7 @@ test('type-coverage prints the report on stdout, nothing on stderr, and exits 0'
   });
 });
 
-test('type-coverage --format json is one Zod-valid document that agrees with the text report', { tag: '@max-otp' }, async ({ uat }) => {
+test('type-coverage --format json is one Zod-valid document that agrees with the text report', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk type-coverage --format json', async () => {
     const r = await uat.bt(['type-coverage', '--format', 'json'], { cwd: dir });
@@ -34,7 +34,7 @@ test('type-coverage --format json is one Zod-valid document that agrees with the
   });
 });
 
-test('type-coverage --class narrows the report to one class; an unknown class exits 1', { tag: '@max-otp' }, async ({ uat }) => {
+test('type-coverage --class narrows the report to one class; an unknown class exits 1', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('--class P', async () => {
     const r = await uat.bt(['type-coverage', '--class', 'P', '--format', 'json'], { cwd: dir });
@@ -50,7 +50,7 @@ test('type-coverage --class narrows the report to one class; an unknown class ex
   });
 });
 
-test('type-coverage --at-least is a CI ratchet: exit 1 below the threshold, 0 at or above', { tag: '@max-otp' }, async ({ uat }) => {
+test('type-coverage --at-least is a CI ratchet: exit 1 below the threshold, 0 at or above', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('--at-least 0 passes', async () => {
     const r = await uat.bt(['type-coverage', '--at-least', '0'], { cwd: dir });
@@ -64,7 +64,7 @@ test('type-coverage --at-least is a CI ratchet: exit 1 below the threshold, 0 at
   });
 });
 
-test('type-coverage never modifies files', { tag: '@max-otp' }, async ({ uat }) => {
+test('type-coverage never modifies files', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   // `_build/type_cache` is a cache the toolchain may write; sources must not change.
   const before = await snapshot(dir, ['_build']);
@@ -75,7 +75,7 @@ test('type-coverage never modifies files', { tag: '@max-otp' }, async ({ uat }) 
   expect(await snapshot(dir, ['_build'])).toEqual(before);
 });
 
-test('type-coverage rejects bad input with a clear error on stderr', { tag: '@max-otp' }, async ({ uat }) => {
+test('type-coverage rejects bad input with a clear error on stderr', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('unknown --format: exit 2', async () => {
     const r = await uat.bt(['type-coverage', '--format', 'bogus']);
     expect(r.code).toBe(2);
@@ -98,7 +98,7 @@ test('type-coverage rejects bad input with a clear error on stderr', { tag: '@ma
 
 // Red until BT-5371 ships: -v tracing goes to stdout and corrupts the JSON document.
 // Incubating in targets.toml, linked to the issue.
-test('type-coverage --format json -v keeps stdout machine-readable (BT-5371)', { tag: '@max-otp' }, async ({ uat }) => {
+test('type-coverage --format json -v keeps stdout machine-readable (BT-5371)', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk type-coverage --format json -v', async () => {
     const r = await uat.bt(['type-coverage', '--format', 'json', '-v'], { cwd: dir });

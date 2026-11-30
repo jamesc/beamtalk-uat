@@ -15,7 +15,7 @@ const FINDINGS = `Object subclass: Findings
     ^x
 `;
 
-test('lint on clean sources is silent and exits 0', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint on clean sources is silent and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk lint', async () => {
     const r = await uat.bt(['lint'], { cwd: dir });
@@ -25,7 +25,7 @@ test('lint on clean sources is silent and exits 0', { tag: '@max-otp' }, async (
   });
 });
 
-test('lint reports findings on stderr, nothing on stdout, and exits 1', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint reports findings on stderr, nothing on stdout, and exits 1', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await writeSource(dir, 'src/findings.bt', FINDINGS);
   await uat.step('beamtalk lint', async () => {
@@ -38,7 +38,7 @@ test('lint reports findings on stderr, nothing on stdout, and exits 1', { tag: '
   });
 });
 
-test('lint never modifies files', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint never modifies files', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await writeSource(dir, 'src/findings.bt', FINDINGS);
   // `_build/type_cache` is a cache the toolchain may write; sources must not change.
@@ -49,7 +49,7 @@ test('lint never modifies files', { tag: '@max-otp' }, async ({ uat }) => {
   expect(await snapshot(dir, ['_build'])).toEqual(before);
 });
 
-test('lint --format json emits Zod-valid records on stdout and exits 1 on findings', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint --format json emits Zod-valid records on stdout and exits 1 on findings', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   const file = await writeSource(dir, 'src/findings.bt', FINDINGS);
   await uat.step('beamtalk lint --format json', async () => {
@@ -67,7 +67,7 @@ test('lint --format json emits Zod-valid records on stdout and exits 1 on findin
   });
 });
 
-test('lint --format json on clean sources emits just a zero summary and exits 0', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint --format json on clean sources emits just a zero summary and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk lint --format json', async () => {
     const r = await uat.bt(['lint', '--format', 'json'], { cwd: dir });
@@ -79,7 +79,7 @@ test('lint --format json on clean sources emits just a zero summary and exits 0'
   });
 });
 
-test('lint reports a syntax error as an error diagnostic and exits 1', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint reports a syntax error as an error diagnostic and exits 1', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await writeSource(dir, 'src/broken.bt', 'Object subclass: Broken\n  class greet => )\n');
   await uat.step('beamtalk lint --format json', async () => {
@@ -91,7 +91,7 @@ test('lint reports a syntax error as an error diagnostic and exits 1', { tag: '@
   });
 });
 
-test('lint rejects an unknown --format with exit 2 and a usage error on stderr', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint rejects an unknown --format with exit 2 and a usage error on stderr', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk lint --format bogus', async () => {
     const r = await uat.bt(['lint', '--format', 'bogus'], { cwd: dir });
@@ -101,7 +101,7 @@ test('lint rejects an unknown --format with exit 2 and a usage error on stderr',
   });
 });
 
-test('lint with no sources exits 1 and says why', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint with no sources exits 1 and says why', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('beamtalk lint in an empty directory', async () => {
     const r = await uat.bt(['lint']);
     expect(r.code).toBe(1);
@@ -110,7 +110,7 @@ test('lint with no sources exits 1 and says why', { tag: '@max-otp' }, async ({ 
   });
 });
 
-test('lint --warnings-as-errors is accepted and still exits 0 on clean sources', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint --warnings-as-errors is accepted and still exits 0 on clean sources', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk lint --warnings-as-errors', async () => {
     const r = await uat.bt(['lint', '--warnings-as-errors'], { cwd: dir });
@@ -120,7 +120,7 @@ test('lint --warnings-as-errors is accepted and still exits 0 on clean sources',
 
 // Red until BT-5371 ships: -v tracing goes to stdout and corrupts the JSON stream.
 // Incubating in targets.toml, linked to the issue.
-test('lint --format json -v keeps stdout machine-readable (BT-5371)', { tag: '@max-otp' }, async ({ uat }) => {
+test('lint --format json -v keeps stdout machine-readable (BT-5371)', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await writeSource(dir, 'src/findings.bt', FINDINGS);
   await uat.step('beamtalk lint --format json -v', async () => {

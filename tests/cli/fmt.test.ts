@@ -9,7 +9,7 @@ import { expect, scaffold, snapshot, test, writeSource } from '../../lib/index.t
 const MESSY = 'Object subclass: Messy\n  class greet =>   "hi"\n';
 const CANONICAL = 'Object subclass: Messy\n\n  class greet => "hi"\n';
 
-test('fmt rewrites a mis-formatted file in place, silently, and exits 0', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt rewrites a mis-formatted file in place, silently, and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   const file = await writeSource(dir, 'src/messy.bt', MESSY);
   await uat.step('beamtalk fmt', async () => {
@@ -24,7 +24,7 @@ test('fmt rewrites a mis-formatted file in place, silently, and exits 0', { tag:
   });
 });
 
-test('fmt is idempotent: a second run changes nothing', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt is idempotent: a second run changes nothing', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await writeSource(dir, 'src/messy.bt', MESSY);
   await uat.bt(['fmt'], { cwd: dir });
@@ -36,7 +36,7 @@ test('fmt is idempotent: a second run changes nothing', { tag: '@max-otp' }, asy
   });
 });
 
-test('fmt with a path formats only that path', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt with a path formats only that path', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   const a = await writeSource(dir, 'src/a.bt', MESSY);
   const b = await writeSource(dir, 'src/b.bt', MESSY.replace('Messy', 'Other'));
@@ -48,7 +48,7 @@ test('fmt with a path formats only that path', { tag: '@max-otp' }, async ({ uat
   });
 });
 
-test('fmt on a path that does not exist exits 1 with the reason on stderr', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt on a path that does not exist exits 1 with the reason on stderr', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('beamtalk fmt nope.bt', async () => {
     const r = await uat.bt(['fmt', 'nope.bt']);
     expect(r.code).toBe(1);
@@ -57,7 +57,7 @@ test('fmt on a path that does not exist exits 1 with the reason on stderr', { ta
   });
 });
 
-test('fmt with nothing to format exits 1 and says why', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt with nothing to format exits 1 and says why', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('beamtalk fmt in an empty directory', async () => {
     const r = await uat.bt(['fmt']);
     expect(r.code).toBe(1);
@@ -66,7 +66,7 @@ test('fmt with nothing to format exits 1 and says why', { tag: '@max-otp' }, asy
   });
 });
 
-test('fmt accepts the global -v flag', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt accepts the global -v flag', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk fmt -v', async () => {
     const r = await uat.bt(['fmt', '-v'], { cwd: dir });

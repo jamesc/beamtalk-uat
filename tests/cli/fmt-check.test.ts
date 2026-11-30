@@ -8,7 +8,7 @@ import { expect, scaffold, snapshot, test, writeSource } from '../../lib/index.t
 
 const MESSY = 'Object subclass: Messy\n  class greet =>   "hi"\n';
 
-test('fmt-check on formatted sources is silent and exits 0', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt-check on formatted sources is silent and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await uat.step('beamtalk fmt-check', async () => {
     const r = await uat.bt(['fmt-check'], { cwd: dir });
@@ -18,7 +18,7 @@ test('fmt-check on formatted sources is silent and exits 0', { tag: '@max-otp' }
   });
 });
 
-test('fmt-check reports a needed reformat as a diff on stdout, a summary on stderr, exit 1', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt-check reports a needed reformat as a diff on stdout, a summary on stderr, exit 1', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await writeSource(dir, 'src/messy.bt', MESSY);
   await uat.step('beamtalk fmt-check', async () => {
@@ -32,7 +32,7 @@ test('fmt-check reports a needed reformat as a diff on stdout, a summary on stde
   });
 });
 
-test('fmt-check never modifies a file (that is fmt)', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt-check never modifies a file (that is fmt)', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await writeSource(dir, 'src/messy.bt', MESSY);
   const before = await snapshot(dir);
@@ -42,7 +42,7 @@ test('fmt-check never modifies a file (that is fmt)', { tag: '@max-otp' }, async
   expect(await snapshot(dir)).toEqual(before);
 });
 
-test('fmt-check with a path checks only that path', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt-check with a path checks only that path', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   await writeSource(dir, 'src/messy.bt', MESSY);
   await uat.step('the clean file passes', async () => {
@@ -55,7 +55,7 @@ test('fmt-check with a path checks only that path', { tag: '@max-otp' }, async (
   });
 });
 
-test('fmt-check on a missing path or an empty directory exits 1 with the reason on stderr', { tag: '@max-otp' }, async ({ uat }) => {
+test('fmt-check on a missing path or an empty directory exits 1 with the reason on stderr', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('missing path', async () => {
     const r = await uat.bt(['fmt-check', 'nope.bt']);
     expect(r.code).toBe(1);

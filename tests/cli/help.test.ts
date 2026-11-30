@@ -9,7 +9,7 @@ import { expect, test } from '../../lib/index.ts';
 
 const COMMANDS = ['build', 'run', 'new', 'fmt', 'fmt-check', 'lint', 'test', 'doctor', 'type-coverage'];
 
-test('--help lists the command surface on stdout and exits 0', { tag: '@max-otp' }, async ({ uat }) => {
+test('--help lists the command surface on stdout and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   for (const flag of ['--help', '-h']) {
     await uat.step(`beamtalk ${flag}`, async () => {
       const r = await uat.bt([flag]);
@@ -22,7 +22,7 @@ test('--help lists the command surface on stdout and exits 0', { tag: '@max-otp'
   }
 });
 
-test('--help needs no project and leaves the directory untouched', { tag: '@max-otp' }, async ({ uat }) => {
+test('--help needs no project and leaves the directory untouched', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('beamtalk --help in an empty directory', async () => {
     const r = await uat.bt(['--help']);
     expect(r.code).toBe(0);
@@ -31,7 +31,7 @@ test('--help needs no project and leaves the directory untouched', { tag: '@max-
   });
 });
 
-test('every covered command answers --help with its usage on stdout', { tag: '@max-otp' }, async ({ uat }) => {
+test('every covered command answers --help with its usage on stdout', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   for (const c of ['new', 'fmt', 'fmt-check', 'lint', 'type-coverage', 'build', 'test', 'run', 'doctor']) {
     await uat.step(`beamtalk ${c} --help`, async () => {
       const r = await uat.bt([c, '--help']);
@@ -44,7 +44,7 @@ test('every covered command answers --help with its usage on stdout', { tag: '@m
   }
 });
 
-test('--version and -V print the version on stdout and exit 0', { tag: '@max-otp' }, async ({ uat }) => {
+test('--version and -V print the version on stdout and exit 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   for (const flag of ['--version', '-V']) {
     await uat.step(`beamtalk ${flag}`, async () => {
       const r = await uat.bt([flag]);
@@ -56,7 +56,7 @@ test('--version and -V print the version on stdout and exit 0', { tag: '@max-otp
   }
 });
 
-test('--print-sysroot prints an installation prefix that exists', { tag: '@max-otp' }, async ({ uat }) => {
+test('--print-sysroot prints an installation prefix that exists', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('beamtalk --print-sysroot', async () => {
     const r = await uat.bt(['--print-sysroot']);
     expect(r.code, r.stderr).toBe(0);
@@ -64,7 +64,7 @@ test('--print-sysroot prints an installation prefix that exists', { tag: '@max-o
   });
 });
 
-test('a usage error exits 2 with the message on stderr and nothing on stdout', { tag: '@max-otp' }, async ({ uat }) => {
+test('a usage error exits 2 with the message on stderr and nothing on stdout', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   await uat.step('beamtalk bogus', async () => {
     const r = await uat.bt(['bogus']);
     expect(r.code).toBe(2);
