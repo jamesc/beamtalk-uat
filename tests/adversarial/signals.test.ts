@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { compiledOutput, generateClasses, out } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, test, type Uat } from '../../lib/index.ts';
-import { McpSession } from '../../lib/mcp.ts';
+import { McpSession } from '../../lib/mcp-session.ts';
 import { exitWithin, interrupt, interruptWhen, runningWorkspaces, survivors, workspaceNodeProcess, type InterruptOutcome } from '../../lib/signals.ts';
 import { setPackageVersion, stageFixture } from '../../lib/release.ts';
 

@@ -194,7 +194,8 @@ test('handshake.yml: after the Gate run completes, main only, one token by name,
 test('a re-run of failed jobs installs from the run artifact resolve made (its attempt, not the re-run\'s)', () => {
   // `gh run rerun --failed` (triage.yml, `infra`) does not re-run a green resolve, so the
   // artifact keeps resolve's attempt in its name; legs must not rebuild it from theirs.
-  for (const [f, downloadsHere] of [['gate.yml', true], ['fast-set.yml', true], ['edge-hourly.yml', false], ['post-promotion.yml', true]] as const) {
+  // edge-hourly.yml downloads it for its J6 leg (BT-5322); j9.yml gets it as an input (below).
+  for (const [f, downloadsHere] of [['gate.yml', true], ['fast-set.yml', true], ['edge-hourly.yml', true], ['post-promotion.yml', true]] as const) {
     const y = readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
     expect(y, `${f}: resolve outputs the artifact name`).toContain('      artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}\n');
     const downloads = y.split(/\n(?=\s+- (?:name|uses):)/).filter((b) => b.includes('actions/download-artifact') && /beamtalk-artifact|outputs\.artifact/.test(b));
@@ -249,6 +250,6 @@ test('ci.yml gate-edge runs the whole suite, so it says so (BEAMTALK_UAT_COMPLET
   const g = ci.slice(ci.indexOf('\n  gate-edge:'));
   expect(g).toContain("BEAMTALK_UAT_COMPLETE: 'true'");
   // ...and scopes "did not run" to the projects it runs, as gate.yml does.
-  expect(g).toContain('BEAMTALK_UAT_TEST_DIRS: smoke,cli,journeys');
+  expect(g).toContain('BEAMTALK_UAT_TEST_DIRS: smoke,cli,journeys,editors');
   expect(g).not.toMatch(/--shard|--grep(?!-invert @thirdparty)/);
 });

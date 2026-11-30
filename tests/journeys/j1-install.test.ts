@@ -14,17 +14,21 @@
 // .sha256; it has no mirror variable, so the test cannot see which archive it fetched.
 // Instead it proves the INSTALLED bytes equal the verified archive's bytes.
 //
-// Edge cases (prefix with spaces, two OTPs, OTP 27, install twice) are Phase 3.
+// Edge cases (BT-5318): install twice, a prefix with a space, a prefix without write
+// permission, two OTPs on PATH, OTP 27 on PATH. The OTP ones need a second, unsupported OTP:
+// they look for one the way a user has it (mise, asdf, brew, or BEAMTALK_UAT_OTP27_BIN) and
+// otherwise perform the documented install for it.
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
-import { detectOtpMajor, documentedInstall } from '../../lib/otp.ts';
-import { expect, listFiles, plain, snapshot, test, type Uat } from '../../lib/index.ts';
+import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, join } from 'node:path';
+import { detectOtpMajor, documentedInstall, findOtpBin, prependPath } from '../../lib/otp.ts';
+import { expect, listFiles, plain, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
 import { installerFlags, loadCandidate, verifiedArchive } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
 import { hostTarget } from '../../lib/targets.ts';
+import { findOnPath } from '../../lib/proc.ts';
 
 const IS_WIN = process.platform === 'win32';
 const exe = (n: string) => (IS_WIN ? `${n}.exe` : n);
@@ -167,4 +171,197 @@ test('J1: the documented OTP install provides a supported erl', { tag: ['@max-ot
   await uat.step(`erl reports OTP ${major}`, async () => {
     expect(await detectOtpMajor(uat.env.childEnv())).toBe(major);
   });
+});
+
+// ── Edge cases (BT-5318) ────────────────────────────────────────────────────
+
+/** The published installer and the candidate, as the first J1 test gets them. */
+async function withInstaller(uat: Uat): Promise<{ cand: Awaited<ReturnType<typeof loadCandidate>>; installer: string }> {
+  const cand = await loadCandidate(hostTarget());
+  return { cand, installer: await getInstaller(uat, cand.installerLocal, cand.installerUrl) };
+}
+
+/** `install.sh <channel flag> --prefix <prefix>`; the caller asserts on the result. */
+function runInstaller(uat: Uat, installer: string, tag: string, prefix: string) {
+  return uat.run(bashExe(), [bashPath(installer), ...installerFlags(tag), '--prefix', bashPath(prefix)], { timeoutMs: 300_000 });
+}
+
+/** The three installed binaries are byte for byte the verified archive's. */
+async function expectArchiveBytes(uat: Uat, cand: Awaited<ReturnType<typeof loadCandidate>>, prefix: string): Promise<void> {
+  const out = join(uat.env.tmp, `expected-${Date.now()}`);
+  await extractArchive(await verifiedArchive(cand), out);
+  const top = (await listFiles(out)).map((f) => f.split('/')[0]!).find(Boolean)!;
+  for (const bin of ['beamtalk', 'beamtalk-lsp', 'beamtalk-mcp']) {
+    const installed = join(prefix, 'bin', exe(bin));
+    expect(existsSync(installed), `${installed} must exist`).toBe(true);
+    const want = (await sha256File(join(out, top, 'bin', exe(bin)))).sha256;
+    expect((await sha256File(installed)).sha256, `${bin} differs from the verified archive`).toBe(want);
+  }
+}
+
+async function expectHealthy(uat: Uat, prefix: string): Promise<void> {
+  const bin = join(prefix, 'bin', exe('beamtalk'));
+  const env = pathWith(uat, join(prefix, 'bin'));
+  const v = await uat.run(bin, ['--version'], { env });
+  expect(v.code, v.stderr).toBe(0);
+  expect(v.stdout.trim()).toBe(uat.toolchain.version);
+  const d = await uat.run(bin, ['doctor'], { env });
+  expect(d.code, d.stdout + d.stderr).toBe(0);
+  expect(d.stdout).toContain('All checks passed');
+}
+
+const INSTALL_STEP = { timeoutMs: 320_000 };
+
+test('J1: installing twice into the same prefix leaves one healthy install', { tag: ['@max-otp', '@install'] }, async ({ uat }) => {
+  const { cand, installer } = await withInstaller(uat);
+  const prefix = join(uat.env.work, 'prefix');
+  let first: string[] = [];
+
+  await uat.step('the first install succeeds', async () => {
+    const r = await runInstaller(uat, installer, cand.tag, prefix);
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    first = await listFiles(prefix);
+  }, INSTALL_STEP);
+
+  await uat.step('the second install over it exits 0 and changes the file set by nothing', async () => {
+    const r = await runInstaller(uat, installer, cand.tag, prefix);
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    expect(await listFiles(prefix)).toEqual(first);
+    const staging = (await listFiles(prefix)).filter((f) => /\.beamtalk-(stage|old)\./.test(f));
+    expect(staging, 'staging directories left behind').toEqual([]);
+  }, INSTALL_STEP);
+
+  await uat.step('the bytes are the archive\'s and doctor is healthy', async () => {
+    await expectArchiveBytes(uat, cand, prefix);
+    await expectHealthy(uat, prefix);
+  });
+
+  await uat.step('--uninstall after two installs removes everything', async () => {
+    const r = await uat.run(bashExe(), [bashPath(installer), '--uninstall', '--prefix', bashPath(prefix)], { timeoutMs: 120_000 });
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    const left = (await listFiles(prefix).catch(() => [] as string[])).filter((f) => /beamtalk/.test(f));
+    expect(left, 'files of the install left behind').toEqual([]);
+  }, { timeoutMs: 140_000 });
+});
+
+test('J1: a --prefix containing a space installs and works', { tag: ['@max-otp', '@install'] }, async ({ uat }) => {
+  const { cand, installer } = await withInstaller(uat);
+  const prefix = join(uat.env.work, 'pre fix', 'bt');
+
+  await uat.step('install.sh --prefix "<dir with a space>" succeeds', async () => {
+    const r = await runInstaller(uat, installer, cand.tag, prefix);
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+  }, INSTALL_STEP);
+
+  await uat.step('the bytes are the archive\'s, --version and doctor are healthy', async () => {
+    await expectArchiveBytes(uat, cand, prefix);
+    await expectHealthy(uat, prefix);
+  });
+
+  await uat.step('the installed toolchain builds a project from the spaced path', async () => {
+    const env = pathWith(uat, join(prefix, 'bin'));
+    const n = await uat.run(join(prefix, 'bin', exe('beamtalk')), ['new', 'spaced'], { env });
+    expect(n.code, n.stdout + n.stderr).toBe(0);
+    const b = await uat.run(join(prefix, 'bin', exe('beamtalk')), ['build'], { env, cwd: join(uat.env.work, 'spaced'), timeoutMs: 180_000 });
+    expect(b.code, b.stdout + b.stderr).toBe(0);
+  }, { timeoutMs: 240_000 });
+
+  await uat.step('--uninstall with the same prefix removes it', async () => {
+    const r = await uat.run(bashExe(), [bashPath(installer), '--uninstall', '--prefix', bashPath(prefix)], { timeoutMs: 120_000 });
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    expect(existsSync(join(prefix, 'bin', exe('beamtalk'))), 'beamtalk must be gone').toBe(false);
+  }, { timeoutMs: 140_000 });
+});
+
+test('J1: a --prefix without write permission fails with a clear error', { tag: ['@max-otp', '@install'] }, async ({ uat }) => {
+  const { cand, installer } = await withInstaller(uat);
+  const locked = join(uat.env.work, 'locked');
+  await mkdir(locked, { recursive: true });
+  await chmod(locked, 0o555);
+  // A read-only directory where chmod can model it. root can write anywhere, and Windows ACLs
+  // are not chmod, so there the prefix lies below a regular file: it cannot be created either.
+  const asRoot = process.getuid?.() === 0 || process.platform === 'win32';
+  const blocker = join(uat.env.work, 'a-file');
+  await writeFile(blocker, 'not a directory');
+  const prefix = join(asRoot ? blocker : locked, 'bt');
+
+  try {
+    await uat.step('install.sh --prefix <unwritable> exits non-zero and names the prefix and the problem', async () => {
+      const r = await runInstaller(uat, installer, cand.tag, prefix);
+      const text = plain(r.stdout + r.stderr);
+      expect(r.code, text).not.toBe(0);
+      expect(text, 'the error must name the prefix').toContain(prefix);
+      expect(text, 'the error must say what is wrong').toMatch(/cannot create|permission denied|not writable|read-only|not a directory/i);
+    }, INSTALL_STEP);
+
+    await uat.step('nothing was installed', async () => {
+      expect(existsSync(join(prefix, 'bin')), 'no bin dir under the failed prefix').toBe(false);
+    });
+  } finally {
+    await chmod(locked, 0o755);
+  }
+});
+
+/** An installed OTP of `major` that is not the one in use: found, or installed the documented way. */
+async function otherOtp(uat: Uat, major: number): Promise<string> {
+  const found = await findOtpBin(major);
+  if (found) return found;
+  for (const s of documentedInstall(hostTarget(), major)) {
+    const r = await uat.run(s.cmd, s.args, { timeoutMs: 1_500_000 });
+    expect(r.code, `${s.note}\n${r.stdout}${r.stderr}`).toBe(0);
+  }
+  // The install ran under the sandbox HOME, so that is where a version manager put it.
+  const after = (await findOtpBin(major, { home: uat.env.home, env: uat.env.childEnv() })) ?? (await findOtpBin(major));
+  if (!after) throw new Error(`OTP ${major} is not installed and the documented install did not provide one (set BEAMTALK_UAT_OTP${major}_BIN to its bin directory)`);
+  return after;
+}
+
+/** The directory of the `erl` a user's PATH finds first. */
+function inUseOtpBin(uat: Uat): string {
+  const env = uat.env.childEnv();
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  const erl = findOnPath('erl', env[key] ?? '');
+  if (!erl) throw new Error('no erl on PATH');
+  return dirname(erl);
+}
+
+const OTP_STEP = { timeoutMs: 1_520_000 };
+
+test('J1: with two OTPs on PATH, doctor names the one in use', { tag: ['@max-otp'] }, async ({ uat }) => {
+  const supported = inUseOtpBin(uat);
+  const other = await uat.step('a second OTP (27) is installed', () => otherOtp(uat, 27), OTP_STEP);
+  const bt = uat.toolchain.bin;
+
+  await uat.step('supported OTP first: doctor is healthy and names it, not the other', async () => {
+    const r = await uat.bt(['doctor'], { env: prependPath(uat.env.childEnv(), [supported, other]) });
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toContain(supported);
+    expect(r.stdout + r.stderr).not.toContain(other);
+  });
+
+  await uat.step('the other OTP first: doctor names that one instead', async () => {
+    const r = await uat.run(bt, ['doctor'], { env: prependPath(uat.env.childEnv(), [other, supported]) });
+    expect(r.stdout + r.stderr, 'doctor must name the erl it found first').toContain(other);
+  });
+});
+
+test('J1: OTP 27 on PATH gives a structured error from doctor and build', { tag: ['@max-otp'] }, async ({ uat }) => {
+  const dir = await scaffold(uat, 'otp27');
+  const other = await uat.step('OTP 27 is installed', () => otherOtp(uat, 27), OTP_STEP);
+  const env = prependPath(uat.env.childEnv(), [other]);
+
+  await uat.step('doctor exits 1 and says OTP 27 is unsupported, naming the erl it found', async () => {
+    const r = await uat.bt(['doctor'], { env });
+    const text = plain(r.stdout + r.stderr);
+    expect(r.code, text).toBe(1);
+    expect(text).toMatch(/OTP 27 is unsupported/);
+    expect(text).toContain(other);
+  });
+
+  await uat.step('build exits 1 with the same error on stderr and points at doctor', async () => {
+    const r = await uat.bt(['build'], { cwd: dir, env, timeoutMs: 120_000 });
+    expect(r.code, r.stdout + r.stderr).toBe(1);
+    expect(plain(r.stderr)).toMatch(/OTP 27 is unsupported/);
+    expect(plain(r.stderr)).toContain('beamtalk doctor');
+  }, { timeoutMs: 140_000 });
 });

@@ -22,7 +22,7 @@ import { parse as parseToml } from 'smol-toml';
 import { bareRemote, compiledOutput, generateClasses, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, StdioRpc, test, type Proc, type Uat } from '../../lib/index.ts';
-import { McpSession } from '../../lib/mcp.ts';
+import { McpSession } from '../../lib/mcp-session.ts';
 import { exitWithin, interruptWhen, runningWorkspaces, survivors } from '../../lib/signals.ts';
 import { setPackageVersion, stageFixture } from '../../lib/release.ts';
 
