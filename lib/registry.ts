@@ -80,13 +80,26 @@ export function parsePackage(file: string, text: string): IndexPackage {
   return pkg;
 }
 
-/** Every package in an index checkout, sorted by name. */
-export async function loadIndex(dir: string): Promise<IndexPackage[]> {
+export interface Index {
+  /** Every valid package, sorted by name. */
+  packages: IndexPackage[];
+  /** Entries J9 cannot read (`packages/<file>`: why). One bad entry must not stop the rest. */
+  invalid: { file: string; error: string }[];
+}
+
+/** Every package in an index checkout. */
+export async function loadIndex(dir: string): Promise<Index> {
   const pkgDir = join(dir, 'packages');
   const files = (await readdir(pkgDir)).filter((f) => f.endsWith('.toml')).sort();
   if (files.length === 0) throw new Error(`registry index at ${dir} has no packages/*.toml`);
-  const out: IndexPackage[] = [];
-  for (const f of files) out.push(parsePackage(f, await readFile(join(pkgDir, f), 'utf8')));
+  const out: Index = { packages: [], invalid: [] };
+  for (const f of files) {
+    try {
+      out.packages.push(parsePackage(f, await readFile(join(pkgDir, f), 'utf8')));
+    } catch (e) {
+      out.invalid.push({ file: f, error: (e as Error).message.slice(0, 1000) });
+    }
+  }
   return out;
 }
 

@@ -59,8 +59,12 @@ test('the index is read from packages/*.toml, and the latest tag is the highest 
   await writeFile(join(dir, 'packages', 'mint.toml'), MINT);
   await writeFile(join(dir, 'packages', 'hpack.toml'), MINT.replaceAll('mint', 'hpack'));
   await writeFile(join(dir, 'packages', 'README.md'), 'not an entry');
-  const pkgs = await loadIndex(dir);
+  await writeFile(join(dir, 'packages', 'broken.toml'), 'name = "broken"\n[[versions]]\nversion = "1.0"\ngit = "https://x/y"\ntag = "v1"\n');
+  const { packages: pkgs, invalid } = await loadIndex(dir);
   expect(pkgs.map((p) => p.name)).toEqual(['hpack', 'mint']);
+  // one bad entry is reported, and does not stop the others
+  expect(invalid).toHaveLength(1);
+  expect(invalid[0]!.file).toBe('broken.toml');
   // numeric, not lexical: 0.10.0 > 0.2.1
   expect(latestVersion(pkgs[1]!).tag).toBe('v0.10.0');
 });
@@ -306,10 +310,10 @@ test('the report classifies reds, records commits, and an incubating J9 red neve
   expect(r.verdict).toBe('pass');
   expect(r.legs[0]!.incubating_failures).toEqual([J9_CONSUMER_TAG]);
   expect(r.legs[1]!.advisory_failures).toHaveLength(1);
-  expect(r.blockingClass).toEqual([`mint@v0.2.1 (bbbbbbbbbbbb): build: src/mint_http1.bt:131: rejected`]);
+  expect(r.blockingClass).toEqual([`[linux-x86_64] mint@v0.2.1 (bbbbbbbbbbbb): build: src/mint_http1.bt:131: rejected`]);
   expect(r.newWarnings).toHaveLength(1);
   expect(r.defaultBranch).toHaveLength(1);
-  expect(r.skipped).toEqual(['oauth@v0.2.1: min-beamtalk = "9.0.0"']);
+  expect(r.skipped).toEqual(['[linux-x86_64] oauth@v0.2.1: min-beamtalk = "9.0.0"']);
   expect(r.summary).toContain('`bbbbbbbbbbbb`');
   expect(statusFor(r).state).toBe('failure'); // blocking-class red: the edge status says so
   // once graduated, the same red fails the verdict
@@ -318,24 +322,65 @@ test('the report classifies reds, records commits, and an incubating J9 red neve
 });
 
 test('a leg with no report, a J9 test that did not run, or a malformed record is an error, not a green', () => {
-  const targets = loadTargets();
   const [l1, l2, l3] = legs();
   const partial = JSON.parse(j9Report({})) as { suites: Array<{ suites: Array<{ suites: Array<{ specs: unknown[] }> }> }> };
   partial.suites[0]!.suites[0]!.suites[1]!.specs = []; // default-branch tests never ran
-  const r = buildJ9Report(
-    [
-      { leg: l1!, report: undefined, records: {} },
-      { leg: l2!, report: JSON.stringify(partial), records: {} },
-      { leg: l3!, report: j9Report({}), records: { 'x-tag.json': '{"schemaVersion":1,"package":"../x"}' } },
-    ],
-    targets,
-  );
+  const inputs: LegInput[] = [
+    { leg: l1!, report: undefined, records: {} },
+    { leg: l2!, report: JSON.stringify(partial), records: {} },
+    { leg: l3!, report: j9Report({}), records: { 'x-tag.json': '{"schemaVersion":1,"package":"../x"}' } },
+  ];
+  const r = buildJ9Report(inputs, loadTargets());
   expect(r.complete).toBe(false);
-  expect(r.verdict).toBe('fail');
   expect(r.legs[0]!.errors.join()).toMatch(/no report\.json/);
   expect(r.legs[1]!.errors.join()).toMatch(/default branch › consumer: build and test did not run/);
   expect(r.legs[2]!.errors.join()).toMatch(/record x-tag\.json is malformed/);
   expect(statusFor(r).state).toBe('error');
+  // Every J9 test is incubating or advisory today: a crashed or hostile leg is reported
+  // (and filed) but cannot fail the gate.
+  expect(r.verdict).toBe('pass');
+  // Once the consumer test is blocking, a leg that cannot show it ran fails.
+  const graduated = parseTargets(readFileSync(join(ROOT, 'targets.toml'), 'utf8').replace(/(id = "journeys\/j9-canaries\.test\.ts::J9 canaries › latest tag › consumer: build and test"\n)status = "incubating"/, '$1status = "blocking"'));
+  const g = buildJ9Report(inputs, graduated);
+  expect(g.verdict).toBe('fail');
+  expect(g.legs[0]!.blocking_not_run).toEqual([J9_CONSUMER_TAG]);
+  expect(g.legs[0]!.verdict).toBe('fail');
+  expect(g.legs[2]!.verdict).toBe('fail'); // ran, but its record is malformed: untrustworthy
+});
+
+test('a ref that could not be tested is reported as such, not as green or blocking-class', async () => {
+  const calls: string[] = [];
+  const exec = fakeExec({}, calls);
+  const ctx = await ctxFor({ ...exec, git: async (args, cwd) => (args.includes('clone') ? { ...rr('fatal: Remote branch v1.0.0 not found'), code: 128 } : exec.git(args, cwd)) });
+  const c = await evaluateCanary(ctx, pkg('gone'), 'tag', 'consumer');
+  expect(c.finding).toMatch(/^gone@v1\.0\.0: could not be tested: git clone .*Remote branch v1\.0\.0 not found/);
+  // recorded once, not retried or double-reported by the werror test
+  expect((await evaluateCanary(ctx, pkg('gone'), 'tag', 'werror')).finding).toBeUndefined();
+  expect(calls).toEqual([]);
+  const [l1] = legs();
+  const r = buildJ9Report([{ leg: l1!, report: j9Report({}), records: { 'gone-tag.json': readFileSync(join(ctx.recordsDir, 'gone-tag.json'), 'utf8') } }], loadTargets());
+  expect(r.untested).toHaveLength(1);
+  expect(r.blockingClass).toEqual([]);
+  expect(r.summary).toContain('not tested');
+});
+
+test('on a multi-target run every finding and row names its target', () => {
+  const all = { toolchains: { 'linux-x86_64': 'a', 'windows-x86_64': 'd' }, otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
+  const m = buildJ9Matrix(all, 'weekly');
+  const lin = m.find((l) => l.target === 'linux-x86_64')!;
+  const win = m.find((l) => l.target === 'windows-x86_64')!;
+  const red = record({ consumer: { ok: false, build: 1, test: null, noTests: false, first: { command: 'build', file: 'src/a.bt', message: 'x' } } });
+  const green = record({ consumer: { ok: true, build: 0, test: 0, noTests: false } });
+  const r = buildJ9Report(
+    [
+      { leg: lin, report: j9Report({}), records: { 'mint-tag.json': green } },
+      { leg: win, report: j9Report({ 'latest tag/consumer': 'unexpected' }), records: { 'mint-tag.json': red } },
+    ],
+    loadTargets(),
+  );
+  expect(r.blockingClass).toEqual(['[windows-x86_64] mint@v0.2.1 (bbbbbbbbbbbb): build: src/a.bt: x']);
+  expect(r.summary).toMatch(/\| windows-x86_64 \| mint \| tag v0\.2\.1 \|[^\n]*❌/);
+  expect(r.summary).toMatch(/\| linux-x86_64 \| mint \| tag v0\.2\.1 \|[^\n]*✅/);
 });
 
 test('strings from an artifact cannot inject workflow commands or break the summary table', () => {

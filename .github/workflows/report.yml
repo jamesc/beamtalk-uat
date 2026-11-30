@@ -36,7 +36,7 @@ on:
         type: string
         default: ''
       marker:
-        description: 'Upload an artifact with this name once every leg reported (edge-hourly "tested")'
+        description: 'Upload an artifact with this name once every leg reported cleanly (edge-hourly "tested"); also records an attempt'
         required: false
         type: string
         default: ''
@@ -123,6 +123,21 @@ jobs:
             -f state="$STATE" -f context="$CONTEXT" -f description="$DESCRIPTION" -f target_url="$TARGET_URL" >/dev/null
           echo "posted $CONTEXT=$STATE on jamesc/beamtalk@${sha}"
 
+      # Every attempt is recorded, so edge-hourly gives up on an edge that never reports
+      # cleanly (a leg that always crashes) instead of re-running it every hour.
+      - name: Record this attempt
+        if: inputs.marker != ''
+        run: echo attempt > attempt.txt
+      - if: inputs.marker != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ inputs.marker }}-attempt-${{ github.run_id }}
+          path: attempt.txt
+          retention-days: 7
+          overwrite: true
+
+      # `complete`: every leg reported and no leg has errors (a leg cut off by its global
+      # timeout is not a full observation, so the edge is retried next hour).
       - name: Record this edge as tested
         if: inputs.marker != '' && steps.report.outputs.complete == 'true'
         env:

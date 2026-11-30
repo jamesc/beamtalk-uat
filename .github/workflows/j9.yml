@@ -15,6 +15,12 @@
 # The verdict is NOT computed here (third-party code could have rewritten this checkout
 # before it ran): report.yml reads these artifacts as data in a separate job.
 #
+# Residual risk (BT-5380): third-party code runs as the runner user, so it
+# can tamper with the steps that run after it on this VM (the upload's Actions runtime
+# token can upload artifacts and write caches in this run). Nothing downstream trusts an
+# artifact from here beyond its content as data; hardening the runner itself (an
+# unprivileged user or a container for the test step) is BT-5380.
+#
 # Called by gate.yml (nightly, release, weekly) and edge-hourly.yml.
 
 name: J9 canaries (isolated)
@@ -38,7 +44,10 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     permissions: {}
-    timeout-minutes: 80
+    # Setup (checkout, npm ci without a cache, OTP, install) plus the 75-min run below
+    # plus the upload: the job must outlive Playwright's global timeout, so a slow shard
+    # still writes and uploads its report (a test cut off by it shows as "did not run").
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.matrix) }}
@@ -77,8 +86,8 @@ jobs:
         run: npm run install-toolchain
 
       # Playwright's exit code is not the result: report.yml decides from targets.toml.
-      # The run budget is J9's own (a cold clone + deps + build + test per package and
-      # pass over this shard's slice of the index), inside this job's timeout.
+      # The run budget is J9's own: four tests in order over this shard's slice of the
+      # index (on linux today, ~2 min each for ~3 packages), well inside the job timeout.
       - name: Run J9 (third-party code from here on)
         shell: bash
         run: |

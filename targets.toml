@@ -141,6 +141,15 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# Permanent regression test for BT-5283 / BT-5290 with a fixture uat owns (J9 also
+# covers it on mint, but mint can move on).
+[[test]]
+id = "smoke/regressions.test.ts::BT-5283/BT-5290: x isError ifTrue: [^x] builds and tests with --warnings-as-errors"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-5283/BT-5290 regression"]
+
 # J9 downstream canaries (BT-5310). One test per (ref, pass); each walks its shard of the
 # registry index, so a newly published package is covered with no edit here.
 #
@@ -153,7 +162,10 @@ id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › consumer: bui
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-notes = ["BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] (src/mint_http1.bt) must build and test"]
+notes = [
+  "BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] (src/mint_http1.bt) must build and test",
+  "Red on 0.6.0-edge+afff161: catalina v0.2.7, http v0.3.6, oauth v0.2.1 (fixes on main, unreleased): BT-5379",
+]
 
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › new warnings: build and test --warnings-as-errors"

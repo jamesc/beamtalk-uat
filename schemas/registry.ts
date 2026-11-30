@@ -96,5 +96,7 @@ export const CanaryRecord = z.object({
   toolchain: z.string().max(200),
   consumer: PassResult.optional(),
   werror: PassResult.optional(),
+  /** The ref could not be checked out or a pass could not run (clone failed, guard fired). */
+  error: z.string().max(2000).optional(),
 });
 export type CanaryRecord = z.infer<typeof CanaryRecord>;

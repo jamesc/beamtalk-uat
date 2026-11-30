@@ -217,17 +217,24 @@ export async function canaryRecord(ctx: CanaryContext, pkg: IndexPackage, ref: R
     };
     await writeRecord(path, rec);
   }
-  if (rec.skipped) return rec;
+  if (rec.skipped || rec.error) return rec;
 
-  const src = join(ctx.cacheDir, 'src', `${pkg.name}-${ref}`);
-  if (!rec.commit || !existsSync(src)) {
-    await mkdir(join(ctx.cacheDir, 'src'), { recursive: true });
-    rec.commit = await checkout(ctx.exec, latest.git, ref === 'tag' ? latest.tag : undefined, src, ctx.cacheDir);
-    await writeRecord(path, rec);
-  }
-  for (const pass of needed) {
-    if (rec[pass]) continue;
-    rec[pass] = await runPass(ctx.exec, src, join(ctx.workDir, `${pkg.name}-${ref}-${pass}`), pass);
+  // A clone or pass that cannot run is recorded on the record (and reported), never
+  // retried by the next test, and never silently dropped.
+  try {
+    const src = join(ctx.cacheDir, 'src', `${pkg.name}-${ref}`);
+    if (!rec.commit || !existsSync(src)) {
+      await mkdir(join(ctx.cacheDir, 'src'), { recursive: true });
+      rec.commit = await checkout(ctx.exec, latest.git, ref === 'tag' ? latest.tag : undefined, src, ctx.cacheDir);
+      await writeRecord(path, rec);
+    }
+    for (const pass of needed) {
+      if (rec[pass]) continue;
+      rec[pass] = await runPass(ctx.exec, src, join(ctx.workDir, `${pkg.name}-${ref}-${pass}`), pass);
+      await writeRecord(path, rec);
+    }
+  } catch (e) {
+    rec.error = (e as Error).message.slice(0, 2000);
     await writeRecord(path, rec);
   }
   return rec;
@@ -240,6 +247,8 @@ export async function canaryRecord(ctx: CanaryContext, pkg: IndexPackage, ref: R
  */
 export function findingFor(rec: CanaryRecord, pass: PassKind): string | undefined {
   if (rec.skipped) return undefined;
+  // Reported once, by the consumer test of that ref.
+  if (rec.error) return pass === 'consumer' ? `${rec.package}@${rec.refName}: could not be tested: ${rec.error}` : undefined;
   if (pass === 'consumer') return rec.consumer && !rec.consumer.ok ? describeFinding(rec, 'consumer') : undefined;
   if (!rec.werror || rec.werror.ok) return undefined;
   if (!rec.consumer) throw new Error(`${rec.package}@${rec.refName}: werror is red but the consumer pass was never run`);

@@ -35,7 +35,7 @@ import { join } from 'node:path';
 import type { TestInfo } from '@playwright/test';
 import { evaluateCanary, GIT_SAFE, GIT_TIMEOUT_MS, type CanaryContext } from '../../lib/canary.ts';
 import { expect, test, type Uat } from '../../lib/index.ts';
-import { candidateVersion, loadIndex, registrySource, shardPackages } from '../../lib/registry.ts';
+import { candidateVersion, loadIndex, parseShard, registrySource, shardPackages } from '../../lib/registry.ts';
 import type { IndexPackage, PassKind, RefKind } from '../../schemas/index.ts';
 
 // The four tests share per-(package, ref) records on disk and run in order in one worker.
@@ -57,16 +57,26 @@ async function indexCheckout(uat: Uat, cacheDir: string): Promise<{ dir: string;
   return { dir, commit: head.code === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : undefined };
 }
 
-async function context(uat: Uat, testInfo: TestInfo): Promise<{ ctx: CanaryContext; packages: IndexPackage[] }> {
+interface J9Run {
+  ctx: CanaryContext;
+  packages: IndexPackage[];
+  /** Index entries J9 cannot read, reported by this shard (shard 1 of n). */
+  invalid: { file: string; error: string }[];
+}
+
+async function context(uat: Uat, testInfo: TestInfo): Promise<J9Run> {
   const cacheDir = join(testInfo.project.outputDir, '.j9-cache');
   const recordsDir = join(testInfo.project.outputDir, 'j9');
   await mkdir(cacheDir, { recursive: true });
   return uat.step('read the registry index', async () => {
     const index = await indexCheckout(uat, cacheDir);
-    let packages = await loadIndex(index.dir);
+    const loaded = await loadIndex(index.dir);
+    let packages = loaded.packages;
     const only = process.env.BEAMTALK_UAT_J9_PACKAGES?.split(',').map((s) => s.trim()).filter(Boolean);
     if (only?.length) packages = packages.filter((p) => only.includes(p.name));
     packages = shardPackages(packages, process.env.BEAMTALK_UAT_J9_SHARD);
+    const invalid = parseShard(process.env.BEAMTALK_UAT_J9_SHARD).index === 1 ? loaded.invalid : [];
+    for (const i of invalid) testInfo.annotations.push({ type: 'j9-invalid-index-entry', description: `packages/${i.file}: ${i.error}` });
     testInfo.annotations.push({
       type: 'j9-index',
       description: `${registrySource()}${index.commit ? ` @ ${index.commit}` : ''}; this shard: ${packages.map((p) => p.name).join(', ') || '(none)'}`,
@@ -84,8 +94,8 @@ async function context(uat: Uat, testInfo: TestInfo): Promise<{ ctx: CanaryConte
       cacheDir,
       workDir: uat.env.work,
     };
-    return { ctx, packages };
-  });
+    return { ctx, packages, invalid };
+  }, { timeoutMs: 5 * 60_000 }); // the index clone alone may take GIT_TIMEOUT_MS
 }
 
 const REF_LABEL: Record<RefKind, string> = { tag: 'latest tag', default: 'default branch' };
@@ -95,29 +105,40 @@ const PASS_TITLE: Record<PassKind, string> = {
 };
 
 async function canaries(uat: Uat, testInfo: TestInfo, ref: RefKind, pass: PassKind): Promise<void> {
-  const { ctx, packages } = await context(uat, testInfo);
+  const { ctx, packages, invalid } = await context(uat, testInfo);
+  // An index entry J9 cannot read is a finding, but never a blocking one: reported by the
+  // advisory default-branch consumer test only.
+  if (ref === 'default' && pass === 'consumer') {
+    for (const i of invalid) expect.soft(`packages/${i.file}: ${i.error}`, `registry index entry J9 cannot read`).toBeUndefined();
+  }
   for (const pkg of packages) {
-    await uat.step(
-      `${pkg.name} @ ${REF_LABEL[ref]}`,
-      async () => {
-        const { rec, finding } = await evaluateCanary(ctx, pkg, ref, pass);
-        const at = `${rec.package}@${rec.refName}${rec.commit ? ` = ${rec.commit}` : ''}`;
-        if (rec.skipped) {
-          testInfo.annotations.push({ type: 'j9-skipped', description: `${rec.package}@${rec.refName}: ${rec.skipped}` });
-          return;
-        }
-        testInfo.annotations.push({ type: 'j9-commit', description: at });
-        if (pass === 'werror' && rec.werror && !rec.werror.ok && !finding) {
-          testInfo.annotations.push({ type: 'j9-note', description: `${at}: also red without --warnings-as-errors (the consumer test reports it)` });
-        }
-        // Soft: one package's red must not hide the others'. The message names the first
-        // (package, file, diagnostic), so triage can tell `toolchain` from `downstream`.
-        expect.soft(finding, finding).toBeUndefined();
-      },
-      // A cold clone, dependency fetch, build and test per pass; each command has its own
-      // limit (lib/canary.ts), so this guard only names a step that hangs outside them.
-      { timeoutMs: 45 * 60_000 },
-    );
+    try {
+      await uat.step(
+        `${pkg.name} @ ${REF_LABEL[ref]}`,
+        async () => {
+          const { rec, finding } = await evaluateCanary(ctx, pkg, ref, pass);
+          const at = `${rec.package}@${rec.refName}${rec.commit ? ` = ${rec.commit}` : ''}`;
+          if (rec.skipped) {
+            testInfo.annotations.push({ type: 'j9-skipped', description: `${rec.package}@${rec.refName}: ${rec.skipped}` });
+            return;
+          }
+          testInfo.annotations.push({ type: 'j9-commit', description: at });
+          if (pass === 'werror' && rec.werror && !rec.werror.ok && !finding) {
+            testInfo.annotations.push({ type: 'j9-note', description: `${at}: also red without --warnings-as-errors (the consumer test reports it)` });
+          }
+          // Soft: one package's red must not hide the others'. The message names the first
+          // (package, file, diagnostic), so triage can tell `toolchain` from `downstream`.
+          expect.soft(finding, finding).toBeUndefined();
+        },
+        // Worst case for one package: a clone, then a --warnings-as-errors pass and the
+        // consumer pass it needs for classification, each a build and a test bounded in
+        // lib/canary.ts (3 + 2 x (10 + 15) min). The guard sits above that sum.
+        { timeoutMs: 60 * 60_000 },
+      );
+    } catch (e) {
+      // A step that throws (a hang guard) must not stop the packages after it.
+      expect.soft(`${pkg.name} @ ${REF_LABEL[ref]}: ${(e as Error).message}`, 'the package step failed').toBeUndefined();
+    }
   }
 }
 

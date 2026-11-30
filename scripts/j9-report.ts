@@ -71,7 +71,7 @@ r.legs.forEach((leg, i) => {
 });
 writeFileSync(
   join(out, 'j9-report.json'),
-  JSON.stringify({ verdict: r.verdict, complete: r.complete, blockingClass: r.blockingClass, newWarnings: r.newWarnings, defaultBranch: r.defaultBranch, skipped: r.skipped, records: r.records }, null, 2),
+  JSON.stringify({ verdict: r.verdict, complete: r.complete, blockingClass: r.blockingClass, newWarnings: r.newWarnings, defaultBranch: r.defaultBranch, untested: r.untested, skipped: r.skipped, records: r.records }, null, 2),
 );
 console.log(r.summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${r.summary}\n`);
