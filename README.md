@@ -304,6 +304,7 @@ promote.yml) and `workflow_dispatch` with a tag.
 and `workflow_dispatch` with a selector. `ci.yml` runs the
 harness self-tests (Linux and Windows) and a smoke against `edge` on every PR.
 `governance.yml` runs on every PR and review; `graduate.yml` runs daily.
+A `repository_dispatch` of any other type (the retired `beamtalk-release` included) triggers nothing, silently.
 `gate.yml` also runs weekly on `latest`; `edge-hourly.yml` runs hourly (J9 on edge).
 
 The fast set (ADR § 10, through `fast-set.yml`): `edge-fast.yml` runs on every
