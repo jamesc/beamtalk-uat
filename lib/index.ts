@@ -170,3 +170,7 @@ export function reproLine(tc: ToolchainInfo, file: string, title: string, projec
     `npx playwright test ${rel} --project=${project} -g ${JSON.stringify(title)}`
   );
 }
+
+export * from './project.ts';
+export { StdioRpc, type RpcResponse } from './rpc.ts';
+export { runInPty, type PtyStep } from './pty.ts';

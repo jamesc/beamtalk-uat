@@ -45,5 +45,14 @@ export default defineConfig({
       testDir: 'tests/smoke',
       testMatch: '*.test.ts',
     },
+    // The acceptance suite: every layer under tests/ except the harness's own tests.
+    // This is what gate.yml and `npm run uat` run, and what targets.toml lists. The
+    // `smoke` project above stays as the quick plumbing check of ci.yml.
+    {
+      name: 'gate',
+      testDir: 'tests',
+      testMatch: '*.test.ts',
+      testIgnore: ['**/harness/**'],
+    },
   ],
 });

@@ -70,7 +70,8 @@ channels = ["nightly", "release"]
 shards = 1
 
 # ── Gated tests (ADR 0154 § 10) ──────────────────────────────────────────
-# One [[test]] per test in the gated project (`smoke` today) and nothing else: the
+# One [[test]] per test in the gated project (`gate`: everything under tests/ except
+# `harness`) and nothing else: the
 # `harness` project tests the harness itself and is not gated here. The runner
 # (scripts/governance/gate-result.ts) reads this file, and a test that runs but is not
 # listed fails its leg, so a new test cannot slip in un-classified.
@@ -103,5 +104,357 @@ otp = ["min", "max"]
 [[test]]
 id = "smoke/plumbing.test.ts::beamtalk new scaffolds a project that builds"
 status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/build.test.ts::a second build compiles nothing; --force recompiles everything"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/build.test.ts::build -v keeps stdout empty, logging to stderr (BT-5371)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/build.test.ts::build compiles to BEAM bytecode under _build and reports progress on stderr only"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/build.test.ts::build fails on a syntax error: exit 1, the diagnostic on stderr, stdout empty"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/build.test.ts::build on a missing path or an empty directory exits 1 with the reason on stderr"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/build.test.ts::build picks up an edit"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt-check.test.ts::fmt-check never modifies a file (that is fmt)"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt-check.test.ts::fmt-check on a missing path or an empty directory exits 1 with the reason on stderr"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt-check.test.ts::fmt-check on formatted sources is silent and exits 0"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt-check.test.ts::fmt-check reports a needed reformat as a diff on stdout, a summary on stderr, exit 1"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt-check.test.ts::fmt-check with a path checks only that path"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt.test.ts::fmt accepts the global -v flag"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt.test.ts::fmt is idempotent: a second run changes nothing"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt.test.ts::fmt on a path that does not exist exits 1 with the reason on stderr"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt.test.ts::fmt rewrites a mis-formatted file in place, silently, and exits 0"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt.test.ts::fmt with a path formats only that path"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/fmt.test.ts::fmt with nothing to format exits 1 and says why"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/help.test.ts::--help lists the command surface on stdout and exits 0"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/help.test.ts::--help needs no project and leaves the directory untouched"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/help.test.ts::--print-sysroot prints an installation prefix that exists"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/help.test.ts::--version and -V print the version on stdout and exit 0"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/help.test.ts::a usage error exits 2 with the message on stderr and nothing on stdout"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/help.test.ts::every covered command answers --help with its usage on stdout"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint --format json -v keeps stdout machine-readable (BT-5371)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint --format json emits Zod-valid records on stdout and exits 1 on findings"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint --format json on clean sources emits just a zero summary and exits 0"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint --warnings-as-errors is accepted and still exits 0 on clean sources"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint never modifies files"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint on clean sources is silent and exits 0"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint rejects an unknown --format with exit 2 and a usage error on stderr"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint reports a syntax error as an error diagnostic and exits 1"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint reports findings on stderr, nothing on stdout, and exits 1"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/lint.test.ts::lint with no sources exits 1 and says why"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::a freshly scaffolded application is fmt-clean (BT-2476)"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::a freshly scaffolded library is fmt-clean (BT-2476)"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::a scaffolded application passes its own build and tests (BT-5370)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5370 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::a scaffolded library passes its own build and tests"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::new --app scaffolds an application package with a supervisor and Main"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::new accepts the global -v flag"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::new refuses an existing directory and leaves it alone"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::new rejects invalid package names with exit 1 and creates nothing"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::new scaffolds a library package and says so on stdout"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/new.test.ts::new without a name is a usage error: exit 2, stderr only"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/type-coverage.test.ts::type-coverage --at-least is a CI ratchet: exit 1 below the threshold, 0 at or above"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/type-coverage.test.ts::type-coverage --class narrows the report to one class; an unknown class exits 1"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/type-coverage.test.ts::type-coverage --format json -v keeps stdout machine-readable (BT-5371)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/type-coverage.test.ts::type-coverage --format json is one Zod-valid document that agrees with the text report"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/type-coverage.test.ts::type-coverage never modifies files"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/type-coverage.test.ts::type-coverage prints the report on stdout, nothing on stderr, and exits 0"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/type-coverage.test.ts::type-coverage rejects bad input with a clear error on stderr"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j2-lifecycle.test.ts::J2: a library goes from new to run"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j2-lifecycle.test.ts::J2: an application starts as a workspace with run . and stops cleanly"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-interim.test.ts::lsp/completion: completion offers self"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-interim.test.ts::lsp/definition: go to definition lands in the defining file"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-interim.test.ts::lsp/document_symbol: the outline lists the class methods"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-interim.test.ts::lsp/hover: hovering a class name reports what it extends"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-interim.test.ts::mcp_evaluate: the evaluate tool runs an expression in the live workspace"
+status = "blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-interim.test.ts::mcp_project_eval: the workspace loaded the project sources"
+status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
