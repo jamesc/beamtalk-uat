@@ -1,0 +1,41 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The operator's entry points, for the launcher's `rpc "Farm <selector> [args]"`. `rpc` hands
+/// a keyword selector its arguments as one list of binaries, so each keyword method takes
+/// `argv` and reads its arguments from it.
+Object subclass: Farm
+
+  /// This node's name.
+  class whoami => Node current name
+
+  /// This node's OS process id, so the test can kill exactly this node.
+  class osPid -> Integer => (Erlang erlang) list_to_integer: (Erlang os) getpid
+
+  /// The peer `Node` named by the first argument.
+  class peer: argv => (Node named: argv first asString unwrap asAtom) unwrap
+
+  /// Connect to the node named by the first argument; true when it succeeded.
+  class connect: argv => ((self peer: argv) connect) isOk
+
+  /// The names of the nodes this node is connected to.
+  class connected => Node connected collect: [:n | n name]
+
+  /// A named send across nodes: house the animal named by the second argument in the
+  /// `#barn` of the node named by the first. Answers the remote barn's count.
+  class house: argv =>
+    barn := (Barn named: #barn on: (self peer: argv)) unwrap
+    barn house: (argv at: 2) asString unwrap
+
+  /// The animals in this node's own barn.
+  class localAnimals => Barn current animals
+
+  /// Send the `Crop` class to the barn of the node named by the first argument.
+  class plantOn: argv =>
+    ((Barn named: #barn on: (self peer: argv)) unwrap) plant: Crop
+
+  /// Hot reload: load the source file named by the first argument into this node.
+  class reload: argv => (Workspace load: argv first asString unwrap) printString
+
+  /// The cluster announcements this node's watchtower recorded, oldest first.
+  class events => Watchtower current seen

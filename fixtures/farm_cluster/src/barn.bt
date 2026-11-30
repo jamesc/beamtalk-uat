@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The barn: a named actor (`#barn`) that the other node sends to by name.
+Actor subclass: Barn
+  state: animals = #()
+
+  class current -> Barn => (self named: #barn) unwrap
+
+  /// House one animal; answers how many the barn holds now.
+  house: anAnimal :: String -> Integer =>
+    self.animals := self.animals add: anAnimal
+    self.animals size
+
+  animals => self.animals
+
+  /// Plant `aCrop`, a class sent over the wire: it arrives as a by-name reference to this
+  /// node's class of that name (ADR 0126 § 5.1), so `grownOn` runs here.
+  plant: aCrop => aCrop grownOn

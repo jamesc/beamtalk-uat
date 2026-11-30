@@ -1,0 +1,411 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Running the user-level perf measurements (BT-5321, ADR 0154 § 8). The method (runs,
+ * percentiles, the gate) is lib/bench.ts; this is the plumbing around it:
+ *
+ *  - the two SIDES of a benchmark: the candidate under test and the previous stable
+ *    release (the baseline), each with its own HOME (so neither reads the other's caches
+ *    or workspaces) and its own `bin/` first on PATH;
+ *  - the baseline install (`scripts/prepare-baseline.ts` -> `.uat/baseline.json`);
+ *  - {@link runBenchmark}: set each side up, measure them interleaved, write the record
+ *    (test-results/bench/<benchmark>.json, read as data by the perf report job), and
+ *    apply the gate;
+ *  - {@link replTimings}: a REPL session with timestamps (the pty helper's clock on
+ *    POSIX, stdio events on Windows, where there is no pty).
+ */
+import { expect, type TestInfo } from '@playwright/test';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { z } from 'zod';
+import { ToolchainInfo, type ThresholdsFile } from '../schemas/index.ts';
+import { buildRecord, loadThresholds, measureInterleaved, resolveMultiplier, runnerClass, type Benchmark, type Role } from './bench.ts';
+import { annotateFailureClass } from './classify.ts';
+import { githubSource } from './github.ts';
+import type { Uat } from './index.ts';
+import { findProcessesMentioning, Proc, run, sleep, type RunResult } from './proc.ts';
+import { runInPty, type PtyStep } from './pty.ts';
+import type { ReleaseHost } from './release.ts';
+import { workspaceEpmdLeaks } from './project.ts';
+import { resolve } from './resolve.ts';
+import { parseSelector } from './selector.ts';
+import { hostTarget } from './targets.ts';
+import { installFromManifest, uatDir, useLocal } from './toolchain.ts';
+
+// ── the baseline install ───────────────────────────────────────────────────
+
+export const baselineJson = (): string => join(uatDir(), 'baseline.json');
+
+/** `.uat/baseline.json`: the baseline toolchain, or why there is none. */
+export const BaselineFile = z.union([z.object({ toolchain: ToolchainInfo }), z.object({ none: z.string().min(1) })]);
+export type BaselineFile = z.infer<typeof BaselineFile>;
+
+/**
+ * Install the previous stable release (the paired ratio's baseline) and write
+ * `.uat/baseline.json`. CI: from the resolve job's baseline artifact
+ * (`BEAMTALK_UAT_BASELINE_DIR`, sha256 re-checked). Local: `BEAMTALK_UAT_BASELINE` is a
+ * selector (`vX.Y.Z`, `latest`, `local:<path>`). Neither: no baseline. The ratio is a
+ * diagnostic, so a failure here is recorded as the reason, never thrown.
+ */
+export async function prepareBaseline(env: NodeJS.ProcessEnv = process.env): Promise<BaselineFile> {
+  const prefix = join(uatDir(), 'baseline');
+  const dir = env.BEAMTALK_UAT_BASELINE_DIR;
+  const sel = env.BEAMTALK_UAT_BASELINE;
+  let out: BaselineFile;
+  try {
+    if (dir && existsSync(join(dir, 'manifest.json'))) {
+      out = { toolchain: await installFromManifest(dir, hostTarget(), prefix) };
+    } else if (sel) {
+      const s = parseSelector(sel);
+      if (s.kind === 'local') out = { toolchain: await useLocal(s.path) };
+      else {
+        const resolved = join(uatDir(), 'baseline-resolved');
+        await resolve({ kind: 'selector', selector: s }, githubSource, resolved);
+        out = { toolchain: await installFromManifest(resolved, hostTarget(), prefix) };
+      }
+    } else {
+      out = { none: dir ? `no baseline artifact in ${dir} (no previous stable release was resolved)` : 'no baseline: neither BEAMTALK_UAT_BASELINE_DIR nor BEAMTALK_UAT_BASELINE is set' };
+    }
+  } catch (e) {
+    out = { none: `the baseline did not install: ${(e as Error).message.split('\n')[0]}` };
+  }
+  await mkdir(uatDir(), { recursive: true });
+  await writeFile(baselineJson(), JSON.stringify(out, null, 2) + '\n');
+  return out;
+}
+
+export async function loadBaseline(): Promise<BaselineFile> {
+  if (!existsSync(baselineJson())) return { none: 'no baseline prepared (run scripts/prepare-baseline.ts)' };
+  return BaselineFile.parse(JSON.parse(await readFile(baselineJson(), 'utf8')));
+}
+
+// ── sides ─────────────────────────────────────────────────────────────────
+
+const exe = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
+
+/** One toolchain of a benchmark, sandboxed under the test's root with its own HOME. */
+export class Side {
+  readonly home: string;
+  /** This side's work directory (projects are created here). */
+  readonly work: string;
+  constructor(
+    readonly uat: Uat,
+    readonly role: Role,
+    readonly toolchain: ToolchainInfo,
+  ) {
+    this.home = join(uat.env.root, `home-${role}`);
+    this.work = join(uat.env.work, role);
+  }
+
+  async init(): Promise<this> {
+    await mkdir(this.home, { recursive: true });
+    await mkdir(this.work, { recursive: true });
+    return this;
+  }
+
+  /** A sibling executable of `beamtalk` in this side's bundle (beamtalk-lsp, ...). */
+  sibling(name: string): string {
+    return join(dirname(this.toolchain.bin), exe(name));
+  }
+
+  /** The test's isolated environment, with this side's HOME and bin/ first on PATH. */
+  env(extra: Record<string, string | undefined> = {}, home = this.home): NodeJS.ProcessEnv {
+    const env = this.uat.env.childEnv();
+    const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+    return this.uat.env.childEnv({
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: join(home, 'AppData', 'Roaming'),
+      LOCALAPPDATA: join(home, 'AppData', 'Local'),
+      XDG_CONFIG_HOME: join(home, '.config'),
+      XDG_CACHE_HOME: join(home, '.cache'),
+      XDG_DATA_HOME: join(home, '.local', 'share'),
+      [pathKey]: [dirname(this.toolchain.bin), env[pathKey] ?? ''].filter(Boolean).join(delimiter),
+      ...extra,
+    });
+  }
+
+  /** `beamtalk <args>` with this side's toolchain, transcribed. */
+  bt(args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; home?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+    return run(this.toolchain.bin, args, {
+      cwd: opts.cwd ?? this.work,
+      env: this.env(opts.env, opts.home),
+      timeoutMs: opts.timeoutMs ?? 180_000,
+      transcript: this.uat.transcript,
+    });
+  }
+
+  /**
+   * Wait up to `seconds` for every process of this side (anything mentioning its HOME, where
+   * its workspaces live, or its work dir) to exit. Returns what is still running.
+   */
+  async processesGone(seconds: number): Promise<string[]> {
+    let left: string[] = [];
+    for (let i = 0; i < seconds * 2; i++) {
+      left = (await findProcessesMentioning([this.home, this.work])).map((p) => `${p.pid} ${p.cmd.slice(0, 160)}`);
+      if (left.length === 0) break;
+      await sleep(500);
+    }
+    return left;
+  }
+
+  /** Workspace registrations on the shared epmd (both sides' workspaces register there). */
+  workspaceRegistrations(): Promise<string[]> {
+    return workspaceEpmdLeaks(this.env());
+  }
+
+  /** What lib/release.ts needs to build and drive a release with this side's toolchain and env. */
+  releaseHost(): ReleaseHost {
+    return {
+      bt: (args, o = {}) => this.bt(args, { cwd: o.cwd, env: o.env, timeoutMs: o.timeoutMs }),
+      run: (cmd, args, o = {}) =>
+        run(cmd, args, { cwd: o.cwd ?? this.work, env: this.env(o.env), timeoutMs: o.timeoutMs, windowsVerbatimArguments: o.windowsVerbatimArguments, transcript: this.uat.transcript }),
+      spawn: async (cmd, args, o = {}) => {
+        const p = await Proc.spawn(cmd, args, { cwd: o.cwd ?? this.work, env: this.env(o.env), label: o.label, windowsVerbatimArguments: o.windowsVerbatimArguments, transcript: this.uat.transcript });
+        this.uat.procs.push(p);
+        return p;
+      },
+    };
+  }
+
+  /** `beamtalk <args>` that must exit 0; returns the result and its wall time. */
+  async btOk(args: string[], opts: Parameters<Side['bt']>[1] = {}): Promise<{ r: RunResult; ms: number }> {
+    const t0 = performance.now();
+    const r = await this.bt(args, opts);
+    const ms = performance.now() - t0;
+    if (r.code !== 0) throw new Error(`${this.role}: beamtalk ${args.join(' ')} exited ${r.code}\n${r.stdout}\n${r.stderr}`.slice(0, 4000));
+    return { r, ms };
+  }
+}
+
+// ── one benchmark ──────────────────────────────────────────────────────────
+
+export interface BenchSpec<C> {
+  benchmark: Benchmark;
+  /** What one sample is, in a sentence (it goes in the record and the report). */
+  measures: string;
+  /** Untimed set-up per side (a project, a server). Not part of any sample. */
+  setup?: (side: Side) => Promise<C>;
+  /** One sample, in milliseconds. Throw on any failure: the candidate's fails the test. */
+  sample: (side: Side, ctx: C, iteration: number) => Promise<number>;
+  /** Untimed tear-down per side; runs whatever happened. */
+  teardown?: (side: Side, ctx: C) => Promise<void>;
+}
+
+/**
+ * Hang guards, a new test's own budgets. Each covers the per-command timeouts inside it (the
+ * longest set-up, hello_web, is 60 + 170 + 290 s), so a slow but healthy command is never
+ * cut off by its step; a step names itself when it really hangs. The test budget
+ * (tests/bench) covers both set-ups, the measurement and both tear-downs.
+ */
+export const SETUP_STEP = { timeoutMs: 10 * 60_000 };
+export const MEASURE_STEP = { timeoutMs: 30 * 60_000 };
+export const TEARDOWN_STEP = { timeoutMs: 3 * 60_000 };
+export const BENCH_TEST_TIMEOUT_MS = 2 * SETUP_STEP.timeoutMs + MEASURE_STEP.timeoutMs + 2 * TEARDOWN_STEP.timeoutMs + 2 * 60_000;
+
+/**
+ * Measure one benchmark: set up each side, run {@link measureInterleaved} (2 warmup + 5
+ * measured, candidate and baseline back to back), write the record and apply the gate.
+ * A breach is annotated `performance` (triage files a performance Bug) and fails the test.
+ */
+export async function runBenchmark<C>(
+  uat: Uat,
+  info: Pick<TestInfo, 'annotations'> & { project: Pick<TestInfo['project'], 'outputDir'> },
+  spec: BenchSpec<C>,
+  deps: { thresholds?: ThresholdsFile; env?: NodeJS.ProcessEnv } = {},
+): Promise<void> {
+  const target = hostTarget();
+  const baselineFile = await loadBaseline();
+  const candidate = await new Side(uat, 'candidate', uat.toolchain).init();
+  let baseline = 'toolchain' in baselineFile ? await new Side(uat, 'baseline', baselineFile.toolchain).init() : undefined;
+  let baselineNote = 'none' in baselineFile ? baselineFile.none : undefined;
+  const ctx = new Map<Role, C>();
+
+  try {
+    await uat.step(`${spec.benchmark}: set up the candidate (${candidate.toolchain.version})`, async () => {
+      ctx.set('candidate', (await spec.setup?.(candidate)) as C);
+    }, SETUP_STEP);
+    if (baseline) {
+      const b = baseline;
+      // The previous release may not support the scenario, or hang in it: the ratio is a
+      // diagnostic, so a failure here, its hang guard included, only drops the baseline.
+      try {
+        await uat.step(`${spec.benchmark}: set up the baseline (${b.toolchain.version})`, async () => {
+          ctx.set('baseline', (await spec.setup?.(b)) as C);
+        }, SETUP_STEP);
+      } catch (e) {
+        baselineNote = `the baseline's set-up failed: ${String((e as Error)?.message ?? e).split('\n')[0]}`;
+        baseline = undefined;
+      }
+    }
+
+    const sides = { candidate, baseline };
+    const runs = await uat.step(`${spec.benchmark}: 2 warmup + 5 measured runs, interleaved`, () =>
+      measureInterleaved((role, i) => spec.sample(sides[role]!, ctx.get(role) as C, i), { baseline: baseline !== undefined }), MEASURE_STEP);
+
+    const thresholds = deps.thresholds ?? loadThresholds();
+    const runner = runnerClass(deps.env);
+    const multiplier = resolveMultiplier(thresholds, runner, deps.env);
+    const record = buildRecord({
+      benchmark: spec.benchmark,
+      measures: spec.measures,
+      target,
+      runnerClass: runner,
+      versions: { candidate: candidate.toolchain.version, ...(runs.baseline && baseline ? { baseline: baseline.toolchain.version } : {}) },
+      runs,
+      baselineNote,
+      thresholds,
+      multiplier,
+    });
+    const dir = join(info.project.outputDir, 'bench');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, `${spec.benchmark}.json`), JSON.stringify(record, null, 2) + '\n');
+    const c = record.candidate;
+    info.annotations.push({
+      type: 'perf',
+      description:
+        `${spec.benchmark} on ${target}: p50 ${c.p50.toFixed(1)} / p75 ${c.p75.toFixed(1)} / p95 ${c.p95.toFixed(1)} ms` +
+        (record.baseline ? `; baseline ${record.baseline.version} p50 ${record.baseline.p50.toFixed(1)} ms, paired ratio ${record.ratio?.toFixed(3) ?? 'n/a'}` : `; no baseline (${record.baselineNote})`) +
+        `; gate ${record.gate.state}: ${record.gate.reason}`,
+    });
+
+    await uat.step(`${spec.benchmark}: the gate (${record.gate.state})`, async () => {
+      if (record.gate.state === 'breach') annotateFailureClass(info, 'performance');
+      expect(record.gate.state, record.gate.reason).not.toBe('breach');
+    });
+  } finally {
+    for (const side of [candidate, baseline]) {
+      if (!side || !spec.teardown || !ctx.has(side.role)) continue;
+      // Best effort: a failed measurement stays the reported failure; the leak check still
+      // catches anything a tear-down could not stop.
+      await uat.step(`${spec.benchmark}: tear down the ${side.role}`, async () => {
+        await spec.teardown!(side, ctx.get(side.role) as C).catch((e) => uat.transcript.write(`[teardown ${side.role}] ${(e as Error).message}\n`));
+      }, TEARDOWN_STEP);
+    }
+  }
+}
+
+/**
+ * Poll `fetch` (up to `seconds`) until it returns fewer than `n` entries; return the last
+ * result. With `n` 0 there is nothing to wait for. A `cannot check epmd` entry (lib/project.ts)
+ * counts as an entry, so an epmd that cannot be asked never reads as "gone".
+ */
+export async function waitForFewer(fetch: () => Promise<string[]>, n: number, seconds: number, intervalMs = 500): Promise<string[]> {
+  let last = await fetch();
+  if (n === 0) return last;
+  const deadline = Date.now() + seconds * 1000;
+  while (last.length >= n && Date.now() < deadline) {
+    await sleep(intervalMs);
+    last = await fetch();
+  }
+  return last;
+}
+
+/** The wall time of `fn`, in milliseconds. */
+export async function timed(fn: () => Promise<unknown>): Promise<number> {
+  const t0 = performance.now();
+  await fn();
+  return performance.now() - t0;
+}
+
+/** `bench_us=<n>` printed or answered by the bench_app fixture, in milliseconds. */
+export function benchMicros(text: string): number {
+  const m = /bench_us=(\d+)/.exec(text);
+  if (!m) throw new Error(`no bench_us=<microseconds> in the output:\n${text.slice(0, 2000)}`);
+  return Number(m[1]) / 1000;
+}
+
+// ── a timed REPL session ───────────────────────────────────────────────────
+
+export interface ReplStep {
+  /** Text to wait for (a prompt, a result). */
+  waitFor?: string;
+  /** Keys to send once waited ("\r" ends a line; "\x04" is Ctrl+D). */
+  send?: string;
+  timeoutSeconds?: number;
+}
+
+/**
+ * Run `beamtalk repl` through `steps`, and return when each wait matched and each send
+ * went out, in ms since the REPL was started. POSIX drives a real pty (lib/pty.ts, the
+ * helper's own clock); Windows has none, so it pipes stdio as a non-tty client does and
+ * timestamps the output as it arrives.
+ */
+export async function replTimings(side: Side, cwd: string, steps: ReplStep[]): Promise<Array<{ met?: number; sent?: number }>> {
+  if (process.platform !== 'win32') {
+    const r = await runInPty(side.uat.env.tmp, side.toolchain.bin, ['repl'], steps as PtyStep[], {
+      cwd,
+      env: side.env(),
+      transcript: side.uat.transcript,
+      exitTimeoutSeconds: 30,
+    });
+    if (!r.allWaitsMet) throw new Error(`${side.role}: the REPL never showed what a step waited for\n${r.output.slice(-2000)}`);
+    if (r.code !== 0) throw new Error(`${side.role}: the REPL exited ${r.code}\n${r.output.slice(-2000)}`);
+    return r.marks ?? [];
+  }
+  const t0 = performance.now();
+  const proc = await Proc.spawn(side.toolchain.bin, ['repl'], { cwd, env: side.env(), transcript: side.uat.transcript, label: `${side.role} repl` });
+  side.uat.procs.push(proc);
+  // stdout and stderr in arrival order, so a cursor into it stays where it was.
+  const out = { text: '' };
+  proc.child.stdout!.on('data', (d: Buffer) => (out.text += d.toString()));
+  proc.child.stderr!.on('data', (d: Buffer) => (out.text += d.toString()));
+  const marks: Array<{ met?: number; sent?: number }> = [];
+  let pos = 0;
+  try {
+    for (const s of steps) {
+      const mark: { met?: number; sent?: number } = {};
+      marks.push(mark);
+      if (s.waitFor) {
+        const at = await nextOutput(proc, out, s.waitFor, pos, (s.timeoutSeconds ?? 60) * 1000);
+        mark.met = performance.now() - t0;
+        pos = at + s.waitFor.length;
+      }
+      if (s.send !== undefined) {
+        if (s.send.includes('\x04')) proc.child.stdin!.end(s.send.replace(/\x04/g, '').replace(/\r/g, '\r\n'));
+        else proc.write(s.send.replace(/\r/g, '\r\n'));
+        mark.sent = performance.now() - t0;
+      }
+    }
+    await Promise.race([proc.done, new Promise((r) => setTimeout(r, 30_000))]);
+    if (!proc.exited) throw new Error(`${side.role}: the REPL did not exit after end of input`);
+    proc.stopped = true;
+    return marks;
+  } finally {
+    if (!proc.exited) await proc.stop();
+  }
+}
+
+/** Resolve with the index of `text` in `out` (the output in arrival order) after `from`, as soon as it arrives. */
+function nextOutput(proc: Proc, out: { text: string }, text: string, from: number, timeoutMs: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      const at = out.text.indexOf(text, from);
+      if (at >= 0) {
+        done();
+        resolve(at);
+      } else if (proc.exited) {
+        done();
+        reject(new Error(`${proc.label} exited before printing ${JSON.stringify(text)}\n${out.text.slice(-2000)}`));
+      }
+    };
+    const timer = setTimeout(() => {
+      done();
+      reject(new Error(`${proc.label}: no ${JSON.stringify(text)} within ${timeoutMs} ms\n${out.text.slice(-2000)}`));
+    }, timeoutMs);
+    const onData = () => setImmediate(check);
+    const done = () => {
+      clearTimeout(timer);
+      proc.child.stdout!.off('data', onData);
+      proc.child.stderr!.off('data', onData);
+      proc.child.off('close', onData);
+    };
+    proc.child.stdout!.on('data', onData);
+    proc.child.stderr!.on('data', onData);
+    proc.child.on('close', onData);
+    check();
+  });
+}

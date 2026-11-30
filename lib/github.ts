@@ -62,6 +62,12 @@ export const githubSource: ReleaseSource = {
     return join(dir, name);
   },
 
+  async stableTags() {
+    // The newest 100 releases: the previous stable release is always among them.
+    const out = await gh(['api', `repos/${RELEASE_REPO}/releases?per_page=100`, '--jq', '.[] | select((.draft | not) and (.prerelease | not)) | .tag_name']);
+    return out.split('\n').map((l) => l.trim()).filter(Boolean);
+  },
+
   async otpWindow(ref) {
     const out = await gh([
       'api',
