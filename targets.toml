@@ -1451,6 +1451,7 @@ notes = ["Windows: a process kill (taskkill /F), ADR 0154 § 7"]
 [[test]]
 id = "adversarial/signals.test.ts::SIGKILL during release at its swap: the output is old, new or journalled, and the next release recovers it"
 status = "incubating"
+fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1480,6 +1481,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/locks.test.ts::two releases on one --output serialise, and the output is one complete release"
 status = "incubating"
+fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 

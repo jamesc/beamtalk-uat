@@ -100,7 +100,7 @@ async function deployedVersion(uat: Uat, deploy: string): Promise<string | undef
   return r.code === 0 ? r.stdout.split(/\r?\n/)[0]?.trim() : undefined;
 }
 
-test('SIGKILL during release at its swap: the output is old, new or journalled, and the next release recovers it', async ({ uat }) => {
+test('SIGKILL during release at its swap: the output is old, new or journalled, and the next release recovers it', { tag: '@fast' }, async ({ uat }) => {
   const project = await stageFixture('hello_release', join(uat.env.work, 'hello_release'));
   const deploy = join(uat.env.work, 'deploy');
   const journal = `${deploy}.beamtalk-swap`;

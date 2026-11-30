@@ -111,7 +111,7 @@ test('concurrent builds of one project: the second waits, both succeed, and the 
   }, BUILD);
 });
 
-test('two releases on one --output serialise, and the output is one complete release', async ({ uat }) => {
+test('two releases on one --output serialise, and the output is one complete release', { tag: '@fast' }, async ({ uat }) => {
   // Two copies of the project: two project locks, so only the output's own lock can serialise them.
   const one = await stageFixture('hello_release', join(uat.env.work, 'one', 'hello_release'));
   const two = await stageFixture('hello_release', join(uat.env.work, 'two', 'hello_release'));
