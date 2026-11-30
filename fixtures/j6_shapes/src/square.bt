@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A square, defined in the dependency.
+Value subclass: Square
+  field: side :: Integer = 1
+
+  /// The area of the square.
+  area -> Integer => self.side * self.side

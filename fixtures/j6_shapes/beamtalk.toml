@@ -1,0 +1,11 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# J6's LSP dependency (BT-5322): a first-party PATH dependency of fixtures/j6_app, so
+# go-to-definition has a dependency's class to land in without third-party code.
+
+[package]
+name = "j6_shapes"
+version = "0.1.0"
+
+[dependencies]
