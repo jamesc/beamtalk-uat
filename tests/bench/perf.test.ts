@@ -105,8 +105,15 @@ test('lifecycle.new_build_test: new, build and test a fresh project', { tag: ['@
 
 // ── REPL ──────────────────────────────────────────────────────────────────
 
+/**
+ * `workspace stop`, then wait for this side's workspace node to be gone. The node exits
+ * shortly after `stop` returns; J2 gives it 15 s (lib/project.ts remainingWorkspaceProcs).
+ * Without the wait the next cold start races the old node, and teardown sees it.
+ */
 const stopWorkspace = async (side: Side, dir: string) => {
-  await side.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: 120_000 });
+  const r = await side.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: 120_000 });
+  const left = await side.processesGone(15);
+  if (left.length) throw new Error(`${side.role}: workspace stop (exit ${r.code}) left the workspace running after 15 s:\n${left.join('\n')}\n${r.stdout}${r.stderr}`);
 };
 
 test('repl.startup: from `beamtalk repl` to the first prompt, no workspace running', { tag: ['@perf', '@thirdparty'] }, async ({ uat }, info) => {

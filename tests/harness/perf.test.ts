@@ -65,6 +65,10 @@ test('the previous stable release is the highest stable tag older than the candi
   expect(previousStable('0.6.0-nightly.20261130', tags)).toBe('v0.5.10');
   expect(previousStable('0.4.0', tags)).toBeUndefined();
   expect(previousStable('1.0.0', [])).toBeUndefined();
+  // a rolling selector (the manifest's version is the tag): newer than every stable release
+  expect(previousStable('edge', tags)).toBe('v0.6.0');
+  expect(previousStable('nightly', tags)).toBe('v0.6.0');
+  expect(previousStable('edge', [])).toBeUndefined();
 });
 
 // ── isolation (ADR § 7) ────────────────────────────────────────────────────

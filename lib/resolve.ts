@@ -495,10 +495,13 @@ export function buildPerfMatrix(manifest: Manifest, cadence: Cadence | undefined
  */
 export function previousStable(version: string, stableTags: readonly string[]): string | undefined {
   const v = version.replace(/^v/, '');
+  // A rolling selector (`edge`, `nightly`) has no version in its tag, and a rolling build is
+  // newer than every stable release: its baseline is the newest one.
+  const rolling = !/^\d+\.\d+\.\d+/.test(v);
   let best: string | undefined;
   for (const tag of stableTags) {
     if (!/^v\d+\.\d+\.\d+$/.test(tag)) continue;
-    if (compareSemver(tag.slice(1), v) >= 0) continue;
+    if (!rolling && compareSemver(tag.slice(1), v) >= 0) continue;
     if (!best || compareSemver(tag.slice(1), best.slice(1)) > 0) best = tag;
   }
   return best;

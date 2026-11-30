@@ -26,7 +26,7 @@ import { buildRecord, loadThresholds, measureInterleaved, resolveMultiplier, run
 import { annotateFailureClass } from './classify.ts';
 import { githubSource } from './github.ts';
 import type { Uat } from './index.ts';
-import { Proc, run, type RunResult } from './proc.ts';
+import { findProcessesMentioning, Proc, run, sleep, type RunResult } from './proc.ts';
 import { runInPty, type PtyStep } from './pty.ts';
 import type { ReleaseHost } from './release.ts';
 import { resolve } from './resolve.ts';
@@ -135,6 +135,20 @@ export class Side {
       timeoutMs: opts.timeoutMs ?? 180_000,
       transcript: this.uat.transcript,
     });
+  }
+
+  /**
+   * Wait up to `seconds` for every process of this side (anything mentioning its HOME, where
+   * its workspaces live, or its work dir) to exit. Returns what is still running.
+   */
+  async processesGone(seconds: number): Promise<string[]> {
+    let left: string[] = [];
+    for (let i = 0; i < seconds * 2; i++) {
+      left = (await findProcessesMentioning([this.home, this.work])).map((p) => `${p.pid} ${p.cmd.slice(0, 160)}`);
+      if (left.length === 0) break;
+      await sleep(500);
+    }
+    return left;
   }
 
   /** What lib/release.ts needs to build and drive a release with this side's toolchain and env. */
