@@ -33,7 +33,7 @@ async function listed(uat: Uat, cwd: string, name: string): Promise<ListedWorksp
 
 /** This test's workspace registrations on the shared epmd (the workspace name carries the test id). */
 async function ownRegistrations(uat: Uat, name: string): Promise<string[]> {
-  return (await workspaceEpmdLeaks(uat.env.childEnv())).filter((n) => n.includes(name));
+  return workspaceEpmdLeaks(uat.env.childEnv(), [name]);
 }
 
 /** One REPL session in a pty, `attach` being the argv after `beamtalk`. */
@@ -56,6 +56,7 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
   const dir = await scaffold(uat, 'proj');
   const name = `${uat.env.id}ws`;
   let pid: number | null = null;
+  let cleanStop = '';
 
   try {
     await uat.step('workspace create --background starts a named workspace', async () => {
@@ -112,12 +113,13 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
       expect(r.code, r.stdout + r.stderr).toBe(0);
       expect(r.stdout).toMatch(/Status:\s+stopped/);
       expect((await listed(uat, dir, name))?.status).toBe('stopped');
+      cleanStop = r.stdout.match(/Status:.*/)?.[0] ?? '';
     }, STEP);
 
     await uat.step('the stopped node is gone from epmd and the process table', async () => {
       // Not the contract under test here (the next test covers create right after stop):
       // wait for the node to be fully gone so the kill -9 step starts from a clean slate.
-      const left = await remainingWorkspaceProcs(uat);
+      const left = await remainingWorkspaceProcs(uat, 15, [name]);
       expect(left.procs, 'processes still running').toEqual([]);
       expect(await ownRegistrations(uat, name), 'epmd registrations still present').toEqual([]);
     }, STEP);
@@ -146,6 +148,13 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
       expect(l.stdout).toContain('(0 running, 1 stopped)');
     }, STEP);
 
+    await uat.step('a killed workspace is reported differently from a cleanly stopped one', async () => {
+      // BT-5401: both say `stopped` today, so the user cannot tell the node crashed. Soft, so
+      // the prune step still runs; the test stays red.
+      const r = await uat.bt(['workspace', 'status', name], { cwd: dir });
+      expect.soft(r.stdout.match(/Status:.*/)?.[0] ?? '', 'status of a crashed workspace').not.toBe(cleanStop);
+    });
+
     await uat.step('prune removes it and leaves no epmd registration or process', async () => {
       const p = await uat.bt(['workspace', 'prune'], { cwd: dir });
       expect(p.code, p.stdout + p.stderr).toBe(0);
@@ -163,7 +172,7 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
   } finally {
     // Best effort: a failed step above must stay the reported failure.
     await uat.bt(['workspace', 'stop', name], { cwd: dir, ...SLOW }).catch(() => undefined);
-    await remainingWorkspaceProcs(uat);
+    await remainingWorkspaceProcs(uat, 15, [name]);
   }
 });
 
@@ -182,6 +191,6 @@ test('J10: workspace create works straight after workspace stop', { tag: ['@max-
     }, STEP);
   } finally {
     await uat.bt(['workspace', 'stop', name], { cwd: dir, ...SLOW }).catch(() => undefined);
-    await remainingWorkspaceProcs(uat);
+    await remainingWorkspaceProcs(uat, 15, [name]);
   }
 });

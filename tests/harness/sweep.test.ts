@@ -137,3 +137,13 @@ test('an epmd that cannot be queried is a harness error, never a clean sweep', a
     await uat.env.dispose();
   }
 });
+
+// BT-5396: workspace nodes register with the shared default epmd, so a test's "nothing left
+// behind" check is scoped to the workspace ids it created.
+test('scopeWorkspaceNames: a foreign workspace is ignored, the test\'s own leak still counts', async () => {
+  const { scopeWorkspaceNames } = await import('../../lib/project.ts');
+  const names = ['beamtalk_workspace_mine', 'beamtalk_workspace_other', 'u1a2b3c_n1', 'rebar_node'];
+  expect(scopeWorkspaceNames(names, ['mine'])).toEqual(['beamtalk_workspace_mine']);
+  expect(scopeWorkspaceNames(['beamtalk_workspace_other'], ['mine'])).toEqual([]);
+  expect(scopeWorkspaceNames(names)).toEqual(['beamtalk_workspace_mine', 'beamtalk_workspace_other']);
+});

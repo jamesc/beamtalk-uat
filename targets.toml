@@ -740,8 +740,9 @@ id = "journeys/j10-workspaces.test.ts::J10: a named workspace across shells, fro
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5397: bindings are per REPL session, so a second shell does not see them.
-issues = ["BT-5397"]
+# Red until BT-5397 (bindings are per REPL session, so a second shell does not see them) and
+# BT-5401 (a crashed workspace reads the same as a stopped one).
+issues = ["BT-5397", "BT-5401"]
 
 [[test]]
 id = "journeys/j10-workspaces.test.ts::J10: workspace create works straight after workspace stop"

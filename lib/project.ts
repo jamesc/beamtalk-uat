@@ -57,16 +57,29 @@ export function plain(s: string): string {
   return s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
 }
 
+/** The epmd name of a workspace node: `beamtalk_workspace_<workspace id>`. */
+export const workspaceNodeName = (id: string): string => `beamtalk_workspace_${id}`;
+
 /**
- * Workspace epmd registrations visible in `env`. When no epmd can be found, or `epmd -names`
- * fails, it cannot say "nothing registered", so it returns one `cannot check epmd` entry that fails any
- * "left nothing behind" assertion (as the teardown sweep treats a missing epmd), instead of
- * a false clean.
+ * Of the epmd `names`, the workspace registrations; with `own` (workspace ids a test created),
+ * only those. Workspace nodes register with the shared default epmd (BT-5396), so another
+ * test's workspace must not fail this test's "nothing left behind" check.
  */
-export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv): Promise<string[]> {
+export function scopeWorkspaceNames(names: string[], own?: string[]): string[] {
+  const mine = own?.map(workspaceNodeName);
+  return names.filter((n) => n.includes('beamtalk_workspace') && (!mine || mine.includes(n)));
+}
+
+/**
+ * Workspace epmd registrations visible in `env` (only those of `own` workspace ids, when given).
+ * When no epmd can be found, or `epmd -names` fails, it cannot say "nothing registered", so it
+ * returns one `cannot check epmd` entry that fails any "left nothing behind" assertion (as the
+ * teardown sweep treats a missing epmd), instead of a false clean.
+ */
+export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv, own?: string[]): Promise<string[]> {
   const found = await epmdNames(env);
   if (found.missing) return [`cannot check epmd: ${found.raw}`];
-  return found.names.filter((n) => n.includes('beamtalk_workspace'));
+  return scopeWorkspaceNames(found.names, own);
 }
 
 /**
@@ -74,12 +87,12 @@ export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv): Promise<string
  * sandbox and every workspace epmd registration to be gone. Returns what is still there
  * (empty when clean), so a leak is a named red step, not a flaky teardown.
  */
-export async function remainingWorkspaceProcs(uat: Uat, seconds = 15): Promise<{ procs: string[]; names: string[] }> {
+export async function remainingWorkspaceProcs(uat: Uat, seconds = 15, own?: string[]): Promise<{ procs: string[]; names: string[] }> {
   let procs: string[] = [];
   let names: string[] = [];
   for (let i = 0; i < seconds * 2; i++) {
     procs = (await findProcessesMentioning([uat.env.root])).map((p) => p.cmd.slice(0, 160));
-    names = await workspaceEpmdLeaks(uat.env.childEnv());
+    names = await workspaceEpmdLeaks(uat.env.childEnv(), own);
     if (procs.length === 0 && names.length === 0) break;
     await sleep(500);
   }
