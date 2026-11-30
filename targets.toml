@@ -63,14 +63,17 @@ channels = ["nightly", "release"]
 shards = 1
 
 # windows: the erlang.org installer offers the newest -> max-major.
-# BT-5424: three shards. One shard hit the 25-minute Playwright globalTimeout on run
+# BT-5424: eight shards. One shard hit the 25-minute Playwright globalTimeout on run
 # 46518420915 (v0.6.0): ~1,900 s of its test time was the BT-5376 hang guards of
 # cli/workspace/*, cli/repl and cli/run, and 55 tests (journeys, editors) never started.
+# Three shards (run 46530346481) were not enough: Playwright shards by contiguous test
+# ranges, so all of cli/workspace/* (~2,800 test-seconds of hang guards) landed in shard 3,
+# which timed out again (1/3: 4 min, 2/3: 13 min, 3/3: 25 min, timed out).
 [[leg]]
 target = "windows-x86_64"
 otp = "max"
 channels = ["nightly", "release"]
-shards = 3
+shards = 8
 
 # ── J9 downstream canaries (ADR 0154 § 6, § 7, § 12) ────────────────────────
 # J9 builds and tests every registry package, i.e. it runs THIRD-PARTY code, so it never
