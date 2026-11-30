@@ -7,12 +7,12 @@
 // job's handling of untrusted artifacts, and the isolation of the workflows (ADR § 7).
 
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { canaryRecord, evaluateCanary, firstDiagnostic, GIT_SAFE, type CanaryContext, type CanaryExec } from '../../lib/canary.ts';
+import { canaryRecord, evaluateCanary, firstDiagnostic, GIT_SAFE, withLock, type CanaryContext, type CanaryExec } from '../../lib/canary.ts';
 import { buildJ9Report, legArtifact, statusFor, triageLegs, J9_CONSUMER_TAG, type LegInput } from '../../lib/j9-report.ts';
 import type { RunResult } from '../../lib/proc.ts';
 import {
@@ -578,4 +578,21 @@ test('two passes of one (package, ref) at once share one clone and keep both res
   expect(onDisk.consumer?.ok).toBe(true);
   expect(onDisk.werror?.ok).toBe(true);
   expect(calls.filter((c) => c === 'git clone')).toHaveLength(1);
+});
+
+test('a lock left by a dead process, or with no readable holder, is taken over', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'btuat-lock-'));
+  // a pid that existed and is gone
+  const dead = await new Promise<number>((res) => {
+    const c = spawn(process.execPath, ['-e', '0']);
+    c.on('exit', () => res(c.pid!));
+  });
+  await writeFile(join(dir, 'a.lock'), String(dead));
+  expect(await withLock(join(dir, 'a.lock'), async () => 'got it')).toBe('got it');
+  // a lock whose holder never wrote its pid (killed in between), once past the grace period
+  await writeFile(join(dir, 'b.lock'), '');
+  const old = new Date(Date.now() - 10 * 60_000);
+  await utimes(join(dir, 'b.lock'), old, old);
+  expect(await withLock(join(dir, 'b.lock'), async () => 'got it too')).toBe('got it too');
+  expect(existsSync(join(dir, 'a.lock'))).toBe(false);
 });

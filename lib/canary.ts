@@ -19,7 +19,7 @@
  * permissions (§ 7); see .github/workflows/j9.yml.
  */
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, link, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   CanaryRecord,
@@ -200,30 +200,42 @@ async function readRecord(path: string): Promise<CanaryRecord | undefined> {
   return CanaryRecord.parse(JSON.parse(await readFile(path, 'utf8')));
 }
 
+/** A lock whose holder cannot be read (none, or garbage) is stale after this long. */
+export const LOCK_GRACE_MS = 30_000;
+
 /**
- * Run `fn` holding a cross-process lock (an atomic `mkdir`). A lock whose holder process
- * is gone (a worker killed by a timeout) is taken over.
+ * Run `fn` holding a cross-process lock file. The claim is an atomic `link()` of a file
+ * that already holds this process's pid, so a lock never exists without its holder. A lock
+ * whose holder process is gone (a worker killed by a timeout), or whose holder cannot be
+ * read once it is older than LOCK_GRACE_MS, is taken over.
  */
-export async function withLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
-  for (;;) {
-    try {
-      await mkdir(dir);
-      await writeFile(join(dir, 'pid'), String(process.pid));
-      break;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-      const holder = Number(await readFile(join(dir, 'pid'), 'utf8').catch(() => 'NaN'));
-      if (Number.isInteger(holder) && holder !== process.pid && !alive(holder)) {
-        await rm(dir, { recursive: true, force: true });
-        continue;
+export async function withLock<T>(lock: string, fn: () => Promise<T>): Promise<T> {
+  const mine = `${lock}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  await writeFile(mine, String(process.pid));
+  try {
+    for (;;) {
+      try {
+        await link(mine, lock);
+        break;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+        const holder = Number((await readFile(lock, 'utf8').catch(() => '')).trim() || NaN);
+        const age = await stat(lock).then((st) => Date.now() - st.mtimeMs, () => 0);
+        const stale = Number.isInteger(holder) ? holder !== process.pid && !alive(holder) : age > LOCK_GRACE_MS;
+        if (stale) {
+          await rm(lock, { force: true });
+          continue;
+        }
+        await new Promise((r) => setTimeout(r, 100));
       }
-      await new Promise((r) => setTimeout(r, 100));
     }
+  } finally {
+    await rm(mine, { force: true });
   }
   try {
     return await fn();
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(lock, { force: true });
   }
 }
 
