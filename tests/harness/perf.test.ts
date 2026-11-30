@@ -18,7 +18,7 @@ import { UatEnv } from '../../lib/env.ts';
 import { Uat } from '../../lib/index.ts';
 import { buildPerfReport, CI_RUNNER_CLASS, PERF_FILE, perfArtifact, perfTriageLegs, testIdFor, type PerfLegInput } from '../../lib/perf-report.ts';
 import { loadBaseline, prepareBaseline, replTimings, runBenchmark, Side } from '../../lib/perf.ts';
-import { Transcript } from '../../lib/proc.ts';
+import { findProcessesMentioning, Transcript } from '../../lib/proc.ts';
 import { runInPty } from '../../lib/pty.ts';
 import { buildPerfMatrix, j9Cadence, previousStable, type MatrixLeg } from '../../lib/resolve.ts';
 import { hostTarget, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PROJECT, THIRDPARTY_TAG } from '../../lib/targets.ts';
@@ -469,8 +469,10 @@ test('replTimings measures start-up and an eval round trip from the REPL output'
     ]);
     expect(marks[0]!.met!).toBeGreaterThanOrEqual(250);
     expect(marks[1]!.met! - marks[0]!.sent!).toBeGreaterThanOrEqual(150);
-    // nothing left running
-    expect(await uat.sweep()).toEqual([]);
+    // the REPL exited on end of input, and nothing of the sandbox is left running (the epmd
+    // half of the sweep needs Erlang, which the hermetic harness job does not have)
+    expect(uat.procs.every((p) => p.exited), 'the REPL exited').toBe(true);
+    expect(await findProcessesMentioning([uat.env.root])).toEqual([]);
   } finally {
     await done();
   }
