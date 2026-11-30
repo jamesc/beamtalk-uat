@@ -58,6 +58,13 @@ export default defineConfig({
       testDir: 'tests/journeys',
       testMatch: '*.test.ts',
     },
+    // Editors (ADR 0154 § 6, BT-5323): the candidate .vsix in a real VS Code. First-party code, so it
+    // runs in the normal gate legs; linux gets a virtual display from the test itself.
+    {
+      name: 'editors',
+      testDir: 'tests/editors',
+      testMatch: '*.test.ts',
+    },
     // User-level perf (BT-5321, ADR 0154 § 8): runs ONLY in perf.yml's isolated jobs (one per
     // target, `permissions: {}`, no secrets), never a gate project. Every test is @perf and
     // @thirdparty (it builds and runs registry code). Listed in targets.toml (lib/targets.ts
