@@ -150,3 +150,15 @@ export async function compiledOutput(project: string): Promise<Record<string, st
   const all = await snapshot(join(project, '_build', 'dev', 'ebin'));
   return Object.fromEntries(Object.entries(all).filter(([f]) => !f.startsWith('.beamtalk-')));
 }
+
+/**
+ * A condition for lib/signals.ts `interruptWhen`: `ms` milliseconds after the process first
+ * reports it is compiling (`Compiling <n> ...`), so the interrupt lands mid-compile.
+ */
+export function compilingFor(ms: number): (s: { ms: number; output: string }) => boolean {
+  let seen: number | undefined;
+  return ({ ms: now, output }) => {
+    if (seen === undefined && /Compiling \d+/.test(output)) seen = now;
+    return seen !== undefined && now - seen >= ms;
+  };
+}

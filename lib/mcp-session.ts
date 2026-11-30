@@ -68,15 +68,11 @@ export class McpSession {
     return this.rpc.pid;
   }
 
-  /** Stop the server (not the workspace). */
-  async close(): Promise<void> {
-    await this.rpc.stop();
-  }
-
   /**
    * Stop the server, then the workspace `--start` booted, as a user would (`workspace stop`).
    * Repeated (up to `tries`) while the project's workspace node is still a process: a server
-   * whose workspace died can have started another one just before it was stopped.
+   * whose workspace died can have started another one just before it was stopped. Throws if
+   * the node is still running after that.
    */
   async stop(tries = 3): Promise<void> {
     await this.rpc.stop();
@@ -85,5 +81,8 @@ export class McpSession {
       if (!(await workspaceNodeProcess(this.uat.env.home, this.project))) return;
       await sleep(1_000);
     }
+    // Say so here, by name, rather than leave a confusing leak for the teardown sweep.
+    const node = await workspaceNodeProcess(this.uat.env.home, this.project);
+    if (node) throw new Error(`the workspace node of ${this.project} (pid ${node.pid}) is still running after ${tries} \`workspace stop\`s`);
   }
 }

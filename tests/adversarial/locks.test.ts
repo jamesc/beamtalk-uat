@@ -19,7 +19,7 @@ import { cp, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse as parseToml } from 'smol-toml';
-import { bareRemote, compiledOutput, generateClasses, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
+import { bareRemote, compiledOutput, compilingFor, generateClasses, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, StdioRpc, test, type Proc, type Uat } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp-session.ts';
@@ -61,13 +61,7 @@ async function msUntil(proc: Proc, re: RegExp, timeoutMs: number): Promise<numbe
 test('a SIGKILLed build lock holder: the next build proceeds within 5 s', { tag: '@fast' }, async ({ uat }) => {
   const project = await uat.step('a project with many classes, built once, then edited', () => bigProject(uat), BUILD);
   const holder = await uat.spawn(uat.toolchain.bin, ['build'], { cwd: project, label: 'build (the lock holder)' });
-  let seen: number | undefined;
-  const outcome = await uat.step('SIGKILL the build while it holds the lock (compiling)', () =>
-    interruptWhen(holder, 'SIGKILL', ({ ms, output }) => {
-      if (seen === undefined && /Compiling \d+/.test(output)) seen = ms;
-      return seen !== undefined && ms - seen >= 300;
-    }),
-  BUILD);
+  const outcome = await uat.step('SIGKILL the build while it holds the lock (compiling)', () => interruptWhen(holder, 'SIGKILL', compilingFor(300)), BUILD);
   holder.stopped = true;
   if (!outcome.interrupted) {
     annotateFailureClass(test.info(), 'harness');
@@ -99,9 +93,11 @@ test('concurrent builds of one project: the second waits, both succeed, and the 
     }
     return [first, second] as const;
   });
-  await uat.step('both exit 0, and the second said it was waiting', async () => {
+  await uat.step('both exit 0, the second said it was waiting, and finished after the first', async () => {
+    const bDone = b.done.then(() => a.exited); // was A already done when B finished?
     expect(await exitWithin(a, 150_000), `${a.label}\n${a.stderr}`).toEqual({ code: 0, signal: null });
     expect(await exitWithin(b, 150_000), `${b.label}\n${b.stderr}`).toEqual({ code: 0, signal: null });
+    expect(await bDone, 'build B finished before build A: it did not wait').toBe(true);
     a.stopped = b.stopped = true;
     expect(b.stderr, 'build B ran beside build A instead of waiting for it').toMatch(WAITING);
     expect(a.stderr).not.toMatch(WAITING);
@@ -135,9 +131,11 @@ test('two releases on one --output serialise, and the output is one complete rel
     }
     return [a, b] as const;
   }, BUILD);
-  await uat.step('both exit 0, and one waited for the other to finish writing', async () => {
+  await uat.step('both exit 0, the second waited for the first to finish writing, and finished after it', async () => {
+    const r2Done = r2.done.then(() => r1.exited);
     expect(await exitWithin(r1, 170_000), `${r1.label}\n${r1.stderr}`).toEqual({ code: 0, signal: null });
     expect(await exitWithin(r2, 170_000), `${r2.label}\n${r2.stderr}`).toEqual({ code: 0, signal: null });
+    expect(await r2Done, 'release 1.2.0 finished before release 1.1.0: it did not wait').toBe(true);
     r1.stopped = r2.stopped = true;
     expect(r1.stdout + r1.stderr + r2.stdout + r2.stderr, 'neither release waited for the other').toMatch(/waiting for another beamtalk release to finish writing/);
   }, { timeoutMs: 360_000 });
