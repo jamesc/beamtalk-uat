@@ -58,7 +58,8 @@ test('doc --site builds the landing page and prose pages when the prose docs exi
   await uat.step('beamtalk doc --site names the prose docs it needs', async () => {
     const r = await uat.bt(['doc', '--site'], { cwd: dir });
     expect(r.code).toBe(1);
-    const needed = plain(r.stderr).replace(/-[│\s]+/g, '-').match(/[\w.-]+\.md/g) ?? [];
+    const missing = plain(r.stderr).replace(/-[│\s]+/g, '-').split('Missing prose docs')[1] ?? '';
+    const needed = missing.match(/[\w.-]+\.md/g) ?? [];
     expect(needed.length, r.stderr).toBeGreaterThan(0);
     for (const name of needed) await writeSource(dir, `docs/${name}`, `# ${name}\n\nProse.\n`);
   });

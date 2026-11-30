@@ -88,6 +88,7 @@ test('version bump with an unknown or missing part exits 1 with the reason on st
   await uat.step('beamtalk version bump', async () => {
     const r = await uat.bt(['version', 'bump'], { cwd: dir });
     expect(r.code).toBe(1);
+    expect(r.stderr).toContain('Invalid version');
     expect(r.stdout).toBe('');
   });
   await uat.step('beamtalk version 1.0.0 extra', async () => {
