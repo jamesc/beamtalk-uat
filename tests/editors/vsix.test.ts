@@ -40,6 +40,7 @@ const BROKEN_LINE = 1; // 0-based line of the `)`
 const SEVERITY_ERROR = 0; // vscode.DiagnosticSeverity.Error
 
 interface HostResult {
+  stage?: string;
   extensionId: string;
   extensionFound: boolean;
   activated: boolean;
@@ -160,6 +161,7 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
         runError = e;
       }
       expect(existsSync(resultFile), `VS Code never wrote ${resultFile}: ${String(runError)}`).toBe(true);
+      if (runError) throw new Error(`VS Code exited abnormally (${String(runError)}); the host last reported: ${await readFile(resultFile, 'utf8')}`);
     }, { timeoutMs: 8 * 60_000 });
   } finally {
     await xvfb?.stop();
