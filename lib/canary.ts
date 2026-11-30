@@ -19,7 +19,7 @@
  * permissions (§ 7); see .github/workflows/j9.yml.
  */
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   CanaryRecord,
@@ -200,6 +200,42 @@ async function readRecord(path: string): Promise<CanaryRecord | undefined> {
   return CanaryRecord.parse(JSON.parse(await readFile(path, 'utf8')));
 }
 
+/**
+ * Run `fn` holding a cross-process lock (an atomic `mkdir`). A lock whose holder process
+ * is gone (a worker killed by a timeout) is taken over.
+ */
+export async function withLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  for (;;) {
+    try {
+      await mkdir(dir);
+      await writeFile(join(dir, 'pid'), String(process.pid));
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      const holder = Number(await readFile(join(dir, 'pid'), 'utf8').catch(() => 'NaN'));
+      if (Number.isInteger(holder) && holder !== process.pid && !alive(holder)) {
+        await rm(dir, { recursive: true, force: true });
+        continue;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 async function writeRecord(path: string, rec: CanaryRecord): Promise<void> {
   await writeFile(`${path}.tmp`, JSON.stringify(CanaryRecord.parse(rec), null, 2) + '\n');
   await rename(`${path}.tmp`, path);
@@ -211,6 +247,12 @@ async function writeRecord(path: string, rec: CanaryRecord): Promise<void> {
  */
 export async function canaryRecord(ctx: CanaryContext, pkg: IndexPackage, ref: RefKind, needed: PassKind[]): Promise<CanaryRecord> {
   await mkdir(ctx.recordsDir, { recursive: true });
+  // One caller at a time per (package, ref): the record and the checkout are shared, so a
+  // concurrent caller (another worker, another test) waits, then re-reads what was done.
+  return withLock(join(ctx.recordsDir, `.${pkg.name}-${ref}.lock`), () => recordLocked(ctx, pkg, ref, needed));
+}
+
+async function recordLocked(ctx: CanaryContext, pkg: IndexPackage, ref: RefKind, needed: PassKind[]): Promise<CanaryRecord> {
   const path = recordPath(ctx.recordsDir, pkg.name, ref);
   const latest = latestVersion(pkg);
   let rec = await readRecord(path);

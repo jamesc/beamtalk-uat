@@ -556,3 +556,26 @@ test('a red --warnings-as-errors pass is still reported when the consumer pass t
   expect(rec.error).toMatch(/ENOENT/);
   expect(finding).toMatch(/^warns@v1\.0\.0 \(a+\): .*--warnings-as-errors.*src\/mint_h2frame\.bt:72.*\(not classified: .*ENOENT/);
 });
+
+test('two passes of one (package, ref) at once share one clone and keep both results', async () => {
+  // J9's tests run in order in one worker, but the record and checkout must not depend
+  // on that: a concurrent caller waits for the (package, ref) lock, then re-reads.
+  const calls: string[] = [];
+  const base = fakeExec({}, calls);
+  const ctx = await ctxFor({
+    ...base,
+    git: async (args, cwd) => {
+      const a = args.slice(GIT_SAFE.length);
+      if (a[0] === 'clone' && existsSync(a.at(-1)!)) return { ...rr("fatal: destination path already exists and is not an empty directory"), code: 128 };
+      await new Promise((r) => setTimeout(r, 50)); // let the other caller interleave
+      return base.git(args, cwd);
+    },
+  });
+  const [a, b] = await Promise.all([canaryRecord(ctx, pkg('race'), 'tag', ['consumer']), canaryRecord(ctx, pkg('race'), 'tag', ['werror'])]);
+  for (const r of [a, b]) expect(r.error).toBeUndefined();
+  const onDisk = JSON.parse(readFileSync(join(ctx.recordsDir, 'race-tag.json'), 'utf8')) as CanaryRecord;
+  expect(onDisk.error).toBeUndefined();
+  expect(onDisk.consumer?.ok).toBe(true);
+  expect(onDisk.werror?.ok).toBe(true);
+  expect(calls.filter((c) => c === 'git clone')).toHaveLength(1);
+});
