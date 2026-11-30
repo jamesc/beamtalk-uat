@@ -36,6 +36,11 @@ on:
         description: "The run's resolve artifact (toolchain archives + manifest.json)"
         required: true
         type: string
+      registry-ref:
+        description: 'The registry index commit every shard tests (read once by the resolve job)'
+        required: false
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -56,6 +61,7 @@ jobs:
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
       BEAMTALK_UAT_LEG: j9-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
       BEAMTALK_UAT_J9_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
+      BEAMTALK_UAT_REGISTRY_REF: ${{ inputs.registry-ref }}
       CI: 'true'
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6

@@ -35,7 +35,7 @@ import { join } from 'node:path';
 import type { TestInfo } from '@playwright/test';
 import { evaluateCanary, GIT_SAFE, GIT_TIMEOUT_MS, type CanaryContext } from '../../lib/canary.ts';
 import { expect, test, type Uat } from '../../lib/index.ts';
-import { candidateVersion, loadIndex, parseShard, registrySource, shardPackages } from '../../lib/registry.ts';
+import { candidateVersion, loadIndex, parseShard, registryRef, registrySource, shardPackages } from '../../lib/registry.ts';
 import type { IndexPackage, PassKind, RefKind } from '../../schemas/index.ts';
 
 // The four tests share per-(package, ref) records on disk and run in order in one worker.
@@ -53,6 +53,17 @@ async function indexCheckout(uat: Uat, cacheDir: string): Promise<{ dir: string;
     if (!existsSync(join(dir, 'packages'))) {
       const r = await git(['clone', '--quiet', '--depth', '1', '--', src, dir]);
       expect(r.code, `cloning the registry index ${src}: ${r.stderr}`).toBe(0);
+    }
+  }
+  // The run's pinned index commit (resolve job), so every shard splits the same list.
+  const ref = registryRef();
+  if (ref && dir !== src) {
+    const cur = await git(['-C', dir, 'rev-parse', 'HEAD']);
+    if (cur.stdout.trim() !== ref) {
+      const f = await git(['-C', dir, 'fetch', '--quiet', '--depth', '1', 'origin', ref]);
+      expect(f.code, `fetching registry commit ${ref}: ${f.stderr}`).toBe(0);
+      const c = await git(['-C', dir, 'checkout', '--quiet', '--detach', ref]);
+      expect(c.code, `checking out registry commit ${ref}: ${c.stderr}`).toBe(0);
     }
   }
   const head = await git(['-C', dir, 'rev-parse', 'HEAD']);

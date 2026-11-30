@@ -202,6 +202,8 @@ async function readRecord(path: string): Promise<CanaryRecord | undefined> {
 
 /** A lock whose holder cannot be read (none, or garbage) is stale after this long. */
 export const LOCK_GRACE_MS = 30_000;
+/** No holder keeps a lock longer than this (the package step guard is 60 minutes). */
+export const LOCK_MAX_MS = 90 * 60_000;
 
 /**
  * Run `fn` holding a cross-process lock file. The claim is an atomic `link()` of a file
@@ -221,7 +223,11 @@ export async function withLock<T>(lock: string, fn: () => Promise<T>): Promise<T
         if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
         const holder = Number((await readFile(lock, 'utf8').catch(() => '')).trim() || NaN);
         const age = await stat(lock).then((st) => Date.now() - st.mtimeMs, () => 0);
-        const stale = Number.isInteger(holder) ? holder !== process.pid && !alive(holder) : age > LOCK_GRACE_MS;
+        // A live-looking holder past LOCK_MAX_MS is a reused pid, not a holder: no legitimate
+        // holder keeps one (package, ref) longer than its 60-minute step guard.
+        const stale = Number.isInteger(holder)
+          ? holder !== process.pid && (!alive(holder) || age > LOCK_MAX_MS)
+          : age > LOCK_GRACE_MS;
         if (stale) {
           await rm(lock, { force: true });
           continue;

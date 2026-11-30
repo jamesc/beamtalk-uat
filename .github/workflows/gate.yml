@@ -87,6 +87,7 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       j9: ${{ steps.resolve.outputs.j9 }}
       j9_matrix: ${{ steps.resolve.outputs.j9_matrix }}
+      j9_registry_ref: ${{ steps.resolve.outputs.j9_registry_ref }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -242,6 +243,7 @@ jobs:
     with:
       matrix: ${{ needs.resolve.outputs.j9_matrix }}
       artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      registry-ref: ${{ needs.resolve.outputs.j9_registry_ref }}
 
   # Reads the J9 artifacts as data; never runs anything from them.
   j9-report:

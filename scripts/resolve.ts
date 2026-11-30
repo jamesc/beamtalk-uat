@@ -20,7 +20,10 @@
  *   FAST_OTP_ROLE   min | max
  *   FAST_SHARDS     shard count
  */
+import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
+import { promisify } from 'node:util';
+import { lsRemoteHead, registrySource } from '../lib/registry.ts';
 import { githubSource } from '../lib/github.ts';
 import { TargetName } from '../schemas/index.ts';
 import { NotPublishedError, SupersededError, buildFastMatrix, buildJ9Matrix, buildMatrix, inputFromEvent, j9Cadence, resolve, type FastSet } from '../lib/resolve.ts';
@@ -63,6 +66,8 @@ async function main(): Promise<void> {
     output('j9_cadence', cadence ?? '');
     output('j9_matrix', JSON.stringify({ include: j9 }));
     output('j9', j9.length ? 'true' : 'false');
+    // Every J9 shard tests the same index commit (read once, here).
+    if (j9.length) output('j9_registry_ref', await registryHead());
     if (manifest.unverified.length) {
       console.log(`::warning::no independent sha256 for: ${manifest.unverified.join(', ')}`);
     }
@@ -85,6 +90,11 @@ async function main(): Promise<void> {
     }
     throw e;
   }
+}
+
+async function registryHead(): Promise<string> {
+  const { stdout } = await promisify(execFile)('git', ['ls-remote', '--', registrySource(), 'HEAD'], { timeout: 120_000 });
+  return lsRemoteHead(stdout);
 }
 
 function fastSet(): FastSet | undefined {

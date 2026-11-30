@@ -147,3 +147,22 @@ export function edgeIdentity(versionLine: string): { version: string; commit: st
   if (!commit) throw new Error(`edge version ${JSON.stringify(version)} names no commit (+<sha>)`);
   return { version, commit, marker: `edge-hourly-tested-${version.replace(/[^A-Za-z0-9._-]/g, '_')}` };
 }
+
+/**
+ * `BEAMTALK_UAT_REGISTRY_REF`: the index commit every J9 shard of a run tests. The resolve
+ * job reads it once (`git ls-remote`), so shards that clone at different moments still
+ * split the same package list.
+ */
+export const registryRef = (): string | undefined => {
+  const ref = process.env.BEAMTALK_UAT_REGISTRY_REF?.trim();
+  if (!ref) return undefined;
+  if (!/^[0-9a-f]{40}$/.test(ref)) throw new Error(`BEAMTALK_UAT_REGISTRY_REF must be a 40-hex commit, got ${JSON.stringify(ref)}`);
+  return ref;
+};
+
+/** The commit `git ls-remote <url> HEAD` names. */
+export function lsRemoteHead(out: string): string {
+  const m = /^([0-9a-f]{40})\tHEAD$/m.exec(out);
+  if (!m) throw new Error(`git ls-remote printed no HEAD: ${JSON.stringify(out.slice(0, 200))}`);
+  return m[1]!;
+}

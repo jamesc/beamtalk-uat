@@ -50,6 +50,7 @@ jobs:
     outputs:
       run: ${{ steps.moved.outputs.run }}
       j9_matrix: ${{ steps.resolve.outputs.j9_matrix }}
+      j9_registry_ref: ${{ steps.resolve.outputs.j9_registry_ref }}
       channel: ${{ steps.resolve.outputs.channel }}
       version: ${{ steps.identity.outputs.version }}
       commit: ${{ steps.identity.outputs.commit }}
@@ -127,6 +128,7 @@ jobs:
     with:
       matrix: ${{ needs.resolve.outputs.j9_matrix }}
       artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      registry-ref: ${{ needs.resolve.outputs.j9_registry_ref }}
 
   report:
     name: Report

@@ -17,6 +17,8 @@ import { buildJ9Report, legArtifact, statusFor, triageLegs, J9_CONSUMER_TAG, typ
 import type { RunResult } from '../../lib/proc.ts';
 import {
   candidateVersion,
+  lsRemoteHead,
+  registryRef,
   compareSemver,
   edgeIdentity,
   latestVersion,
@@ -598,4 +600,34 @@ test('a lock left by a dead process, or with no readable holder, is taken over',
   await utimes(join(dir, 'b.lock'), old, old);
   expect(await withLock(join(dir, 'b.lock'), async () => 'got it too')).toBe('got it too');
   expect(existsSync(join(dir, 'a.lock'))).toBe(false);
+});
+
+test('every J9 shard of a run tests one registry commit, pinned by the resolve job', () => {
+  expect(lsRemoteHead(`${'c'.repeat(40)}\tHEAD\n${'d'.repeat(40)}\trefs/heads/main\n`)).toBe('c'.repeat(40));
+  expect(() => lsRemoteHead('')).toThrow(/no HEAD/);
+  const prev = process.env.BEAMTALK_UAT_REGISTRY_REF;
+  try {
+    process.env.BEAMTALK_UAT_REGISTRY_REF = 'e'.repeat(40);
+    expect(registryRef()).toBe('e'.repeat(40));
+    process.env.BEAMTALK_UAT_REGISTRY_REF = '--upload-pack=x';
+    expect(() => registryRef()).toThrow(/40-hex/);
+  } finally {
+    if (prev === undefined) delete process.env.BEAMTALK_UAT_REGISTRY_REF;
+    else process.env.BEAMTALK_UAT_REGISTRY_REF = prev;
+  }
+  expect(readFileSync(join(ROOT, 'scripts', 'resolve.ts'), 'utf8')).toContain("output('j9_registry_ref'");
+  expect(WF('j9.yml')).toContain('BEAMTALK_UAT_REGISTRY_REF: ${{ inputs.registry-ref }}');
+  for (const f of ['gate.yml', 'edge-hourly.yml']) {
+    expect(WF(f), f).toContain('j9_registry_ref: ${{ steps.resolve.outputs.j9_registry_ref }}');
+    expect(jobs(WF(f))['j9'], f).toContain('registry-ref: ${{ needs.resolve.outputs.j9_registry_ref }}');
+  }
+});
+
+test('a lock whose holder pid looks alive but is older than any real hold is taken over (pid reuse)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'btuat-lock-'));
+  const lock = join(dir, 'c.lock');
+  await writeFile(lock, String(process.ppid)); // a live process that is not us
+  const old = new Date(Date.now() - 2 * 60 * 60_000);
+  await utimes(lock, old, old);
+  expect(await withLock(lock, async () => 'reclaimed')).toBe('reclaimed');
 });
