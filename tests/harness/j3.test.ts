@@ -16,7 +16,7 @@ import { httpGet, refusesConnections, waitForHttp } from '../../lib/http.ts';
 import { buildJ9Report, legArtifact, statusFor, triageLegs, type LegInput } from '../../lib/j9-report.ts';
 import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
 import { buildJ9Matrix, type MatrixLeg } from '../../lib/resolve.ts';
-import { GATED_PROJECTS, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
+import { GATED_PROJECTS, ISOLATED_SUITES, ISOLATED_TEST_SUITES, isolatedGrep, isolatedGreps, LISTED_PROJECTS, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
 import type { Manifest } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -41,7 +41,7 @@ test('J3 runs on one isolated linux leg in edge-hourly, nightly and weekly runs,
   expect(j3Legs('release')).toEqual([]);
   expect(buildJ9Matrix({ ...ALL, toolchains: { 'macos-arm64': 'b' } } as unknown as Manifest, 'nightly').filter((l) => l.suite === 'j3')).toEqual([]);
   // Every isolated leg names its suite, and greps exactly that suite's tag.
-  for (const l of buildJ9Matrix(ALL, 'weekly')) expect(l.grep).toBe(ISOLATED_SUITES[l.suite!].grep);
+  for (const l of buildJ9Matrix(ALL, 'weekly')) expect(l.grep).toBe(isolatedGrep(l.suite!));
 });
 
 test('a J3 leg uploads under its own artifact name, which j9.yml builds the same way', () => {
@@ -55,7 +55,7 @@ test('a J3 leg uploads under its own artifact name, which j9.yml builds the same
   const name = /name: (j9-report-\$\{\{.*)/.exec(WF('j9.yml'))![1]!;
   const render = (l: MatrixLeg) =>
     name
-      .replace("${{ matrix.suite == 'j3' && 'j3-' || '' }}", l.suite === 'j3' ? 'j3-' : '')
+      .replace("${{ matrix.suite && matrix.suite != 'j9' && format('{0}-', matrix.suite) || '' }}", l.suite && l.suite !== 'j9' ? `${l.suite}-` : '')
       .replace('${{ matrix.target }}', l.target)
       .replace('${{ matrix.otp_role }}', l.otp_role)
       .replace('${{ matrix.shard }}', String(l.shard))
@@ -75,7 +75,12 @@ test("j9.yml greps the leg's own suite, from the matrix through the environment,
   expect(run).not.toContain('${{');
   // ...and anything but an isolated suite's tag stops the job before Playwright runs
   const allow = /case "\$SUITE_GREP" in ([^)]+)\)/.exec(run)![1]!.split('|');
-  expect(new Set(allow)).toEqual(new Set(Object.values(ISOLATED_SUITES).map((s) => s.grep)));
+  expect(new Set(allow)).toEqual(new Set(isolatedGreps()));
+  // ...and the project comes from the matrix the same way, limited to the suites' projects.
+  expect(yml).toContain("SUITE_PROJECT: ${{ matrix.project || 'journeys' }}");
+  expect(yml).toContain('--project="$SUITE_PROJECT"');
+  const projects = /case "\$SUITE_PROJECT" in ([^)]+)\)/.exec(run)![1]!.split('|');
+  expect(new Set(projects)).toEqual(new Set(['journeys', ...Object.values(ISOLATED_TEST_SUITES).map((s) => s.project)]));
 });
 
 // ── the report job: each leg is scoped to its suite ─────────────────────────
@@ -128,6 +133,22 @@ test('a J3 test that did not run on its leg is an error (and a blocking one fail
 
 // ── @thirdparty: registry code only in the isolated jobs (ADR § 7) ──────────
 
+/**
+ * The source of every test in `src` that is NOT tagged @thirdparty: from its `test(` call to
+ * the next `test(` call (or the end). The file's header (imports, helpers) is not a test.
+ */
+function gatedTestSources(src: string): string[] {
+  const starts = [...src.matchAll(/^\s*test\(/gm)].map((m) => m.index!);
+  // The options are `{ tag: ... }` inline, or a constant naming such an object.
+  const isolated = (body: string) => {
+    const m = /^\s*test\(\s*(?:(['"`]).*?\1|[\w.[\]]+),\s*(\{[^}]*\}|[A-Z_]+)\s*,/.exec(body);
+    if (!m) return false;
+    const opts = /^[A-Z_]+$/.test(m[2]!) ? (new RegExp(`^const ${m[2]} = (\\{[^}]*\\});`, 'm').exec(src)?.[1] ?? '') : m[2]!;
+    return /['"]@thirdparty['"]/.test(opts);
+  };
+  return starts.map((at, i) => src.slice(at, starts[i + 1] ?? src.length)).filter((body) => !isolated(body));
+}
+
 /** `test(` calls of a test file and the options text before their body. */
 // A title is a string literal or an expression (J9's `PASS_TITLE[pass]`).
 const testCalls = (src: string) =>
@@ -146,15 +167,22 @@ test('every test of an isolated suite carries @thirdparty and its own suite tag'
 
 test('no other listed test touches the registry or claims an isolated tag', () => {
   const isolated = new Set<string>(Object.values(ISOLATED_SUITES).map((s) => s.file));
+  // A per-test isolated suite's directory (the adversarial layer, BT-5319) mixes isolated and
+  // gated tests in one file: there each TEST that is not tagged @thirdparty is checked, its
+  // source from its `test(` call to the next one.
+  const perTest = new Set<string>(Object.values(ISOLATED_TEST_SUITES).map((s) => s.dir));
   for (const project of LISTED_PROJECTS) {
     for (const f of readdirSync(join(ROOT, 'tests', project)).filter((n) => n.endsWith('.test.ts'))) {
       const rel = `${project}/${f}`;
       if (isolated.has(rel)) continue;
-      const src = readFileSync(join(ROOT, 'tests', rel), 'utf8');
-      // registry code is fetched by `deps add` (or the registry/canary helpers); a test that
-      // does that belongs in ISOLATED_SUITES, run only by j9.yml.
-      expect(src, rel).not.toMatch(/['"]deps['"],\s*['"](add|update)['"]|lib\/(registry|canary)\.ts/);
-      expect(src, rel).not.toMatch(/['"]@(thirdparty|j9|j3)['"]/);
+      const file = readFileSync(join(ROOT, 'tests', rel), 'utf8');
+      for (const src of perTest.has(project) ? gatedTestSources(file) : [file]) {
+        // registry code is fetched by `deps add` (or the registry/canary helpers); a test that
+        // does that belongs in ISOLATED_SUITES (or is an isolated member), run only by j9.yml.
+        expect(src, rel).not.toMatch(/['"]deps['"],\s*['"](add|update)['"]|lib\/(registry|canary)\.ts/);
+        expect(src, rel).not.toMatch(/['"]@(thirdparty|j9|j3)['"]/);
+        if (perTest.has(project)) expect(src, rel).not.toMatch(/BEAMTALK_REGISTRY|localRegistry\(|bareRemote\(/);
+      }
     }
   }
   expect([...isolated].every((f) => GATED_PROJECTS.some((p) => f.startsWith(`${p}/`)))).toBe(true);
