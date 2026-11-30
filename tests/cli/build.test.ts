@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Layer 1: `beamtalk build` (ADR 0154 § 5). Absorbs the legacy `cli_build` scenario.
-// There is no `--format json` for build yet; exit codes, streams and effects are asserted.
+// There is no `--format json` for build yet (BT-5387); exit codes, streams and effects are asserted.
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
