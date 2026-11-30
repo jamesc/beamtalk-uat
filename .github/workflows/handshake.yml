@@ -69,24 +69,32 @@ jobs:
           cache: npm
       - run: npm ci
 
-      # The newest `handshake-input-<n>` with n <= this attempt: a re-run of failed jobs that
-      # did not re-run the `result` job (only the legacy `report` failed, say) keeps the
-      # earlier attempt's input. A `beamtalk-release` (legacy) dispatch has none: nothing to send.
+      # The newest `handshake-input-<n>` with n <= this attempt, across EVERY page of the run's
+      # artifacts (BT-5385: a single page of 100 silently missed it): a re-run of failed jobs
+      # that did not re-run the `result` job (only the legacy `report` failed, say) keeps the
+      # earlier attempt's input. A `beamtalk-release` (legacy) dispatch has none: nothing to
+      # send. A listing that cannot be read fails the run.
+      - name: Find the run's handshake input
+        id: lookup
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx tsx scripts/handshake-lookup.ts
+
       - name: Download the run's handshake input
         id: input
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FOUND: ${{ steps.lookup.outputs.found }}
+          FOUND_ATTEMPT: ${{ steps.lookup.outputs.attempt }}
         run: |
           set -euo pipefail
-          name="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
-            --jq "[.artifacts[] | select(.expired | not) | .name | select(test(\"^handshake-input-[0-9]+$\")) | ltrimstr(\"handshake-input-\") | tonumber | select(. <= ${ATTEMPT})] | max // empty")"
-          if [ -z "$name" ]; then
+          if [ "$FOUND" != "true" ]; then
             echo "::notice title=handshake::gate run $RUN_ID (attempt $ATTEMPT) recorded no handshake input (not a beamtalk-artifact dispatch); nothing to send"
             echo "found=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "handshake-input-${name}" --dir handshake-in
-          echo "using handshake-input-${name}"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "handshake-input-${FOUND_ATTEMPT}" --dir handshake-in
+          echo "using handshake-input-${FOUND_ATTEMPT}"
           echo "found=true" >> "$GITHUB_OUTPUT"
 
       - name: Plan the status and the dispatch
