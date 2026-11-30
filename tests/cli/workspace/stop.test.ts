@@ -18,7 +18,7 @@ test('workspace stop stops a running workspace, reports on stdout, leaves no pro
       expect(r.stdout).toContain(`Workspace '${hot}' stopped`);
       expect(r.stderr).toContain(`Stopping workspace '${hot}'`);
     }, BUILD);
-    await uat.step('no BEAM process is left (workspace nodes register with the default epmd, BT-5396, so the epmd check is the teardown's), and the workspace is listed as stopped', async () => {
+    await uat.step('no BEAM process is left (workspace nodes register with the default epmd, BT-5396, so the epmd check is left to the teardown), and the workspace is listed as stopped', async () => {
       const { procs } = await remainingWorkspaceProcs(uat);
       expect(procs, 'processes still running').toEqual([]);
       const r = await uat.bt(['workspace', 'list', '--format', 'json'], { cwd: dir, env });
