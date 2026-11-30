@@ -34,7 +34,7 @@ jobs:
       - name: install edge
         shell: bash
         env:
-          BEAMTALK_UAT_VERSION: edge
+          BEAMTALK_UAT_VERSION: ${{ runner.os == 'Windows' && 'nightly' || 'edge' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run install-toolchain
       - name: explore

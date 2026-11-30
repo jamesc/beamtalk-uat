@@ -1,0 +1,589 @@
++ ROOT=/home/runner/work/beamtalk-uat/beamtalk-uat
++ OUT=/home/runner/work/beamtalk-uat/beamtalk-uat/explore-out
++ mkdir -p /home/runner/work/beamtalk-uat/beamtalk-uat/explore-out
++ P=/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install
+++ ls /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk.exe
+++ head -1
++ B=/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk
++ export PATH=/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin:/home/runner/work/_temp/.setup-beam/otp/bin:/opt/hostedtoolcache/node/22.23.5/x64/bin:/snap/bin:/home/runner/.local/bin:/opt/pipx_bin:/home/runner/.cargo/bin:/home/runner/.config/composer/vendor/bin:/usr/local/.ghcup/bin:/home/runner/.dotnet/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
++ PATH=/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin:/home/runner/work/_temp/.setup-beam/otp/bin:/opt/hostedtoolcache/node/22.23.5/x64/bin:/snap/bin:/home/runner/.local/bin:/opt/pipx_bin:/home/runner/.cargo/bin:/home/runner/.config/composer/vendor/bin:/usr/local/.ghcup/bin:/home/runner/.dotnet/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
++ find /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install -maxdepth 3
++ head -100
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/share
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/share/beamtalk
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/share/beamtalk/stdlib
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/share/beamtalk/corpus.json
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk-compiler-port
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk-mcp
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk-lsp
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk-exec
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/lib
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/lib/beamtalk
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/lib/beamtalk/tools
+/home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/lib/beamtalk/lib
++ find /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install -iname '*.md'
++ head -50
+++ grep -rIl RELEASE_DISTRIBUTION /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install
+++ head -20
+++ find /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install -iname 'deploying*'
++ /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk --version
+beamtalk 0.6.0-edge+4ca00b3 (2026-11-30)
++ /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk --help
+Beamtalk compiler command-line interface
+
+Usage: beamtalk [OPTIONS] [COMMAND]
+
+Commands:
+  build          Compile Beamtalk source files to BEAM bytecode
+  release        Assemble a standard OTP release, bootable with `erl -boot` (ADR 0125)
+  run            Compile and run a Beamtalk program
+  new            Create a new Beamtalk project (library by default, --app for application)
+  clean          Remove generated build artifacts (never source)
+  repl           Start an interactive REPL
+  check          Check source files for errors without compiling
+  fmt            Format Beamtalk source files in-place
+  fmt-check      Check Beamtalk source formatting without modifying files
+  lint           Run style/redundancy lint checks on source files
+  workspace      Manage workspaces (list, stop, status, attach, transcript, logs, create, prune)
+  test           Run `BUnit` tests — discover and run `TestCase` subclasses
+  doctor         Check environment setup (Erlang, runtime, stdlib)
+  agents         Refresh or check the generated part of AGENTS.md and copilot-instructions.md
+  deps           Manage package dependencies (add, list, update)
+  version        Show, set, or bump the package version in beamtalk.toml
+  publish        Tag and publish a release to the package registry
+  registry       Render the package registry index as a static site
+  generate       Generate code from Beamtalk sources (native Erlang stubs, FFI stubs)
+  doc            Generate HTML API documentation from source files
+  type-coverage  Report type coverage statistics per class and per file
+  help           Print this message or the help of the given subcommand(s)
+
+Options:
+  -v, --verbose...     Increase logging verbosity (-v: debug, -vv+: trace)
+      --print-sysroot  Print the installation prefix (sysroot) and exit
+  -h, --help           Print help
+  -V, --version        Print version
++ /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk release --help
+Assemble a standard OTP release, bootable with `erl -boot` (ADR 0125)
+
+Usage: beamtalk release [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Project directory to release [default: .]
+
+Options:
+      --output <OUTPUT>
+          Override the release output directory (defaults to `_build/release/<name>-<vsn>/`)
+  -v, --verbose...
+          Increase logging verbosity (-v: debug, -vv+: trace)
+      --force
+          Force recompilation of all files, bypassing change detection
+      --force-output
+          Replace a pre-existing --output directory that lacks the `.beamtalk-release` marker, provided it is release-shaped (a `releases/` directory and only bin/, lib/, releases/, erts-*/ at the top level); any other non-empty directory is still refused
+      --no-include-erts
+          Skip bundling this machine's ERTS (slim image; requires a host OTP install within the artifact's `required_otp` range)
+      --upgrade-from <PREV_RELEASE_DIR_OR_TARBALL>
+          Run the shape-compatibility preflight (ADR 0125 §2.3) against a previously built release directory or `.tar.gz`/`.tgz` tarball, after this build finishes. Exits non-zero if it finds an unmigrated shape change
+  -h, --help
+          Print help
++ /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk new --help
+Create a new Beamtalk project (library by default, --app for application)
+
+Usage: beamtalk new [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Name of the project to create
+
+Options:
+      --app         Create an application project with supervisor and Main entry point
+  -v, --verbose...  Increase logging verbosity (-v: debug, -vv+: trace)
+  -h, --help        Print help
++ /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk build --help
+Compile Beamtalk source files to BEAM bytecode
+
+Usage: beamtalk build [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Source file or directory to compile [default: .]
+
+Options:
+      --allow-primitives            Allow @primitive pragmas in non-stdlib code (advanced FFI use)
+  -v, --verbose...                  Increase logging verbosity (-v: debug, -vv+: trace)
+      --stdlib-mode                 Compile in stdlib mode (enables @primitive without warnings)
+      --no-warnings                 Suppress warning diagnostics
+      --warnings-as-errors          Treat warnings and hints as errors: fail if any are emitted
+      --force                       Force recompilation of all files, bypassing change detection
+      --escript                     Package the project as a single-file executable escript (ADR 0099)
+      --entry <ClassName selector>  Entry point for `--escript`, as `"ClassName selector"` (e.g. `"Greeter main:"`)
+  -o, --output <OUTPUT>             Output filename for `--escript` (defaults to the package name)
+  -h, --help                        Print help
+++ mktemp -d
++ W=/tmp/tmp.nNKXWM7sKQ
++ cd /tmp/tmp.nNKXWM7sKQ
++ /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk new hello_release
+Created library package 'hello_release'
+
+Next steps:
+  cd hello_release
+  just build
+  just test
++ find hello_release -type f
++ head -50
+hello_release/.gitignore
+hello_release/.mcp.json
+hello_release/test/hello_release_test.bt
+hello_release/AGENTS.md
+hello_release/beamtalk.toml
+hello_release/src/hello_release.bt
+hello_release/Justfile
+hello_release/README.md
+hello_release/.github/copilot-instructions.md
+hello_release/.github/workflows/ci.yml
+++ find hello_release -type f -not -path '*/.git/*'
+++ head -20
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/.gitignore'
+===== hello_release/.gitignore
++ head -80 hello_release/.gitignore
+# Build outputs
+/_build/
+*.beam
+*.core
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/.mcp.json'
+===== hello_release/.mcp.json
++ head -80 hello_release/.mcp.json
+{
+  "mcpServers": {
+    "beamtalk": {
+      "command": "beamtalk-mcp",
+      "args": ["--start"]
+    }
+  }
+}
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/test/hello_release_test.bt'
+===== hello_release/test/hello_release_test.bt
++ head -80 hello_release/test/hello_release_test.bt
+// Copyright 2026 hello_release authors
+// SPDX-License-Identifier: Apache-2.0
+
+TestCase subclass: HelloReleaseTest
+
+  testBasic =>
+    self assert: (HelloRelease greet) equals: "Hello from hello_release!"
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/AGENTS.md'
+===== hello_release/AGENTS.md
++ head -80 hello_release/AGENTS.md
+# hello_release — Agent Guide
+
+## Project Structure
+
+```text
+hello_release/
+├── beamtalk.toml          # Package manifest and dependencies
+├── src/                   # Source files (.bt), one class per file
+├── test/                  # BUnit tests (TestCase subclasses)
+├── _build/                # Build output (generated, gitignored)
+├── Justfile               # just build / test / fmt / lint / ci
+├── AGENTS.md              # This file
+├── .github/
+│   ├── copilot-instructions.md
+│   └── workflows/ci.yml
+├── .mcp.json              # MCP server config (live REPL for agents)
+├── README.md
+└── .gitignore
+```
+
+<!-- beamtalk:template begin -->
+<!-- Generated by `beamtalk agents refresh`. Add project notes outside these markers. -->
+
+Each `.bt` file holds exactly one class, named in snake_case after it:
+`Counter` lives in `src/counter.bt`, `CheckRegistry` in
+`src/check_registry.bt`, `CounterTest` in `test/counter_test.bt`. Putting two
+classes in one file is a compile error, and so is a file name that doesn't
+match its class.
+
+## Build & Run
+
+```bash
+beamtalk build       # Compile to BEAM bytecode
+beamtalk test        # Run BUnit tests
+beamtalk fmt         # Format sources in place (fmt-check to verify)
+beamtalk lint        # Style and redundancy checks
+beamtalk repl        # Interactive development (auto-loads the package)
+beamtalk run         # Run an application (projects created with --app)
+just ci              # fmt + lint + build + test, as CI runs it
+```
+
+Dependencies: `beamtalk deps add <name>` (registry), `--git <url>` or
+`--path <dir>`. For example, `HTTPClient`/`HTTPServer` come from the `http`
+package and `Yaml` from `yaml`; they are not in the standard library.
+
+## Beamtalk Syntax Basics
+
+```beamtalk
+// Variables: no declarations, just assign
+x := 42
+name := "world"
+greeting := "hello {name}"      // string interpolation
+both := "hello " ++ name        // concatenation
+
+// Message sends
+x factorial                     // unary
+3 + 4                           // binary
+x between: 1 and: 100           // keyword
+#(1, 2, 3) inject: 0 into: [:sum :each | sum + each]
+
+// Blocks (closures)
+square := [:n | n * n]
+square value: 5                 // => 25
+
+// Equality: =:= strict, == loose (1 == 1.0). There is no bare `=`.
+x =:= 42
+```
+
+Type annotations use `::` (double colon): `field: x :: Integer = 0`,
+`add: n :: Integer -> Integer => ...`. A `typed` class
+(`typed Value subclass: Point`) asks the checker to warn on missing annotations.
+
+## Class Kinds
+
+The data keyword states the mutability contract, and using the wrong one is a
+compile error.
+
+```beamtalk
+// Value: immutable data, no process. field: slots; you get getters,
+// withX: copies, a keyword constructor (Point x: 3 y: 4) and structural equality.
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/beamtalk.toml'
+===== hello_release/beamtalk.toml
++ head -80 hello_release/beamtalk.toml
+# Copyright 2026 hello_release authors
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "hello_release"
+version = "0.1.0"
+
+[dependencies]
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/src/hello_release.bt'
+===== hello_release/src/hello_release.bt
++ head -80 hello_release/src/hello_release.bt
+// Copyright 2026 hello_release authors
+// SPDX-License-Identifier: Apache-2.0
+
+/// HelloRelease — main class for the hello_release library.
+Object subclass: HelloRelease
+
+  /// Return a greeting string.
+  class greet => "Hello from hello_release!"
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/Justfile'
+===== hello_release/Justfile
++ head -80 hello_release/Justfile
+# Copyright 2026 hello_release authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Standard Beamtalk project targets.
+# See: https://beamtalk.dev/docs/tooling
+
+# Build the project
+build:
+    beamtalk build
+
+# Run the test suite
+test:
+    beamtalk test
+
+# Check formatting
+fmt:
+    beamtalk fmt-check
+
+# Format in place
+fmt-fix:
+    beamtalk fmt
+
+# Lint source files
+lint:
+    beamtalk lint
+
+# Remove build artifacts
+clean:
+    rm -rf _build
+
+# Full CI check (fmt + lint + build + test)
+ci: fmt lint build test
+
+# Tag a release from beamtalk.toml version
+release:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(grep '^version' beamtalk.toml | head -1 | sed 's/.*= *"\(.*\)"/\1/')
+    git tag "v${version}"
+    echo "Tagged v${version}"
+
+# Push release tags to origin
+publish:
+    git push origin --tags
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/README.md'
+===== hello_release/README.md
++ head -80 hello_release/README.md
+# hello_release
+
+A Beamtalk library.
+
+## Building
+
+```bash
+just build
+```
+
+## Testing
+
+```bash
+just test
+```
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/.github/copilot-instructions.md'
+===== hello_release/.github/copilot-instructions.md
++ head -80 hello_release/.github/copilot-instructions.md
+# Copilot Instructions for hello_release
+
+This is a [Beamtalk](https://www.beamtalk.dev) project that compiles to the BEAM virtual machine.
+
+<!-- beamtalk:template begin -->
+<!-- Generated by `beamtalk agents refresh`. Add project notes outside these markers. -->
+
+## Key Conventions
+
+- Source files use `.bt` extension and live in `src/`
+- Tests use BUnit (TestCase subclasses) and live in `test/`
+- Build output goes to `_build/` (gitignored)
+- Package manifest is `beamtalk.toml`
+
+## Beamtalk Syntax
+
+- Smalltalk-inspired message passing: `object message`, `object message: arg`
+- Blocks are closures: `[:x | x + 1]`
+- Use `//` for line comments
+- Implicit returns (last expression is the return value)
+- Use `^` only for early returns, never on the last expression
+- Newlines separate statements (no periods)
+- One class per `.bt` file, named in snake_case after the class (`CheckRegistry` → `check_registry.bt`)
+- `Value subclass:` declares immutable `field:` slots, `Actor subclass:` declares mutable `state:` slots, and `Object subclass:` holds no instance data
+- Type annotations use `::` (`field: x :: Integer = 0`); equality is `=:=` (strict) or `==` (loose), never `=`
+- Erlang FFI calls return a `Result` (`ifOk:ifError:`, `andThen:`, `unwrap`)
+
+## Build Commands
+
+```bash
+beamtalk build    # Compile the project
+beamtalk repl     # Start interactive REPL
+beamtalk test     # Run tests
+```
+
+## MCP / Live Workspace
+
+`.mcp.json` configures the `beamtalk` MCP server. In Claude Code it starts
+automatically. Call `describe` first, then `load_project` to load all source.
+Use `evaluate`, `test`, `inspect`, and `show_codegen` to interact with a live
+REPL rather than inferring behaviour from source. See `AGENTS.md` for the
+full tool list and development workflow.
+
+<!-- beamtalk:template end -->
++ for f in $(find hello_release -type f -not -path '*/.git/*' | head -20)
++ echo '===== hello_release/.github/workflows/ci.yml'
+===== hello_release/.github/workflows/ci.yml
++ head -80 hello_release/.github/workflows/ci.yml
+# Copyright 2026 hello_release authors
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Erlang/OTP
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+
+      - name: Install Beamtalk
+        run: |
+          curl -fsSL https://beamtalk.dev/install.sh | sudo sh -s -- --nightly --prefix /usr/local
+          beamtalk --version
+
+      - name: Install just
+        uses: extractions/setup-just@v3
+
+      - name: Format check
+        run: just fmt
+
+      - name: Lint
+        run: just lint
+        continue-on-error: true
+
+      - name: Build
+        run: just build
+
+      - name: Test
+        run: just test
++ cd hello_release
++ timeout 300 /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk release
+  × `beamtalk release` requires a root supervisor.
+  │ 
+  │   beamtalk.toml has no [application] section, so there is nothing for the
+  │   release to supervise. A release is a long-running service.
+  │ 
+  │   For a one-shot program, build an escript instead:
+  │       beamtalk build --escript --entry "Main main:"
+  │ 
+  │   To make this project a service, declare its root supervisor:
+  │       [application]
+  │       supervisor = "AppSup"
+
++ echo 'release exit=1'
+release exit=1
++ find . -maxdepth 4 -not -path './.git*'
++ grep -v /lib/
++ head -120
+.
+./.mcp.json
+./test
+./test/hello_release_test.bt
+./_build
+./_build/.build.lock
+./AGENTS.md
+./beamtalk.toml
+./src
+./src/hello_release.bt
+./Justfile
+./README.md
+++ find . -type d -path '*/rel/*' -maxdepth 4
+++ head -5
++ REL=
++ echo REL=
+REL=
+++ find . -path '*bin/hello_release*' -type f
+++ find . -path '*bin/hello_release' -type f
+++ head -1
++ L=
++ echo L=
+L=
+++ find . -path '*bin/hello_release.cmd' -type f
+++ head -1
++ LC=
++ echo LC=
+LC=
++ '[' -n '' ']'
++ '[' -n '' ']'
++ grep -a -o -E '(RELEASE_[A-Z_]+|--upgrade-from[^"]{0,200}|shape[^"]{0,120})' /home/runner/work/beamtalk-uat/beamtalk-uat/.uat/install/bin/beamtalk
++ sort
++ uniq -c
++ sort -rn
++ head -80
+     32 RELEASE_NODE
+     22 RELEASE_COOKIE
+     19 RELEASE_DISTRIBUTION
+     16 RELEASE_NAME
+      9 RELEASE_VSN
+      8 shaped
+      6 shapeVerH
+      6 RELEASE_HOST
+      6 RELEASE_DIST_INTERFACE
+      6 RELEASE_DIR
+      3 RELEASE_VSN__
+      3 RELEASE_SSL_DIST_OPTFILE
+      3 RELEASE_NAME__
+      2 shaped registry entries) is
+      2 shapeManH
+      2 shape: returns the receiver on
+      2 shape.
+      2 shape as `appendSendersIn:selector:class:methodSelector:into:`.
+      1 shapesstruct ShapesDoc with 1 elementfieldsmigrationsmodule_abistruct ShapeEntry with 4 elementsdisplayarityhiddennode_namest
+      1 shapes_json17h108d22a3bd352960E _ZN8tempfile7Builder10tempdir_in17h7996dc182312db70E _ZN8beamtalk8commands7release8assembly12
+      1 shapes_doc17hc2027bae7435f6c4E GCC_except_table362 _ZN8beamtalk8commands7release7upgrade17fresh_scratch_dir17h4158c51720cdd17
+      1 shapes:write_shapes_json([
+      1 shapes17h4999bf792e9b86baE _ZN13beamtalk_core15source_analysis6parser6binary64_$LT$impl$u20$beamtalk_core..source_analysis..p
+      1 shapes17h4715e76d08b3c8a4E _ZN111_$LT$alloc..vec..Vec$LT$T$GT$$u20$as$u20$alloc..vec..spec_from_iter_nested..SpecFromIterNest
+      1 shapes.jsonbeamtalk-provenance.jsonlibextractA beamtalk package.beamtalk-app.,
+      1 shapes.jsonbeamtalk-provenance.jsonarg▸ 
+      1 shapes.json` (BT-3571), built from the same
+      1 shapes.jsonBuilding tarball...
+      1 shapes.json extraction failed: ~p~n
+      1 shapes.json (it predates ADR 0125) and the on-the-fly extractor failed  Last WebSocket error: 
+      1 shapes.json (is the runtime built?)io:format(
+      1 shapes from Failed to stage '
+      1 shaped value;
+      1 shaped tokens (e.g. `beamtalk run Greeter main: -- --verbose`)CONNECTDispatch the entry into the project's live shared worksp
+      1 shaped subtree
+      1 shaped remote
+      1 shaped registry entries; see `sendersOf:`) — are
+      1 shaped registry entries) is silently skipped.appendFfiSitesIn:module:function:arity:owner:methodSelector:into:Append one reco
+      1 shaped registry entries) is silently skipped rather than
+      1 shaped registry entries)
+      1 shaped `stop/1`
+      1 shaped `args/1` call.Lifecycle hook called after all children have started.
+      1 shaped (a `releases/` directory and only bin/, lib/, releases/, erts-*/ at the top level); any other non-empty directory is s
+      1 shape_with_class17hc53eb2791196822dE GCC_except_table70 _ZN4core3ptr118drop_in_place$LT$core..option..Option$LT$beamtalk_core
+      1 shape_versiontype_paramssuperclass_type_argsClassDefinitionStateFieldIdentifierClassReferenceSuperFieldAccessfieldMessageSend
+      1 shape_version_keyword17h3ec0f035d7875884E _ZN13beamtalk_core15source_analysis6parser12declarations25is_state_or_field_keyword
+      1 shape_version_and_migrations17hbbcedd3aac5a0a46E _ZN13beamtalk_core17semantic_analysis10validators22sendability_validators29c
+      1 shape_version_ahead | #shape_migration_failed | #wire_version_unsupported | #insecure_distribution | #invalid_node_name | #un
+      1 shape_version__~{'class' => , 'reason' => , 'stacktrace' => , 'domain' => ['beamtalk'|['runtime'|[]]]}~loggererrorbeamtalk_er
+      1 shape_version__in let CheckedArgs = $bt_init_ack%% BT-1417/BT-1541: Defer initialize to handle_continue unless called as a pa
+      1 shape_version' => ~{'class' => ,
+      1 shape_migrations17h9abae98eb5783df4E _ZN13beamtalk_core3ast5class15ClassDefinition23effective_shape_version17hf7539355b8789ea
+      1 shape_migrations' => initialize'actor''value',
+      1 shape_migration:migrate/3`), exposed so a migration chain
+      1 shape_member_ok17h85d4d5c32d743832E _ZN13beamtalk_core17semantic_analysis12type_checker9inference10assignment77_$LT$impl$u20$
+      1 shape_manifests_to_tarball17he9c3dc7230f88aa2E _RNvMsC_NtCsjrHSEGnQ3l9_3std2fsNtB5_8DirEntry9file_type _ZN8beamtalk8commands7
+      1 shape_manifests_to_tarball..$u7b$$u7b$closure$u7d$$u7d$$GT$$C$beamtalk..commands..release..assembly..append_shape_manifests_t
+      1 shape_keyed_send28_$u7b$$u7b$closure$u7d$$u7d$17hd2ebe727aae5024bE _ZN13beamtalk_core17semantic_analysis12type_checker11shape
+      1 shape_keyed77_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..TypeChecker$GT$21warn_map_pattern_keys17h4b4ff006e
+      1 shape_keyed77_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..TypeChecker$GT$21warn_key_not_in_shape17hd0bd6890d
+      1 shape_keyed77_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..TypeChecker$GT$17shape_value_parts17hece3d6060709c
+      1 shape_keyed77_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..TypeChecker$GT$14shape_with_key17h96508e5244402a43
+      1 shape_keyed14singleton_keys17hcc9eb0f1523e3cb7E _ZN13beamtalk_core17semantic_analysis12type_checker11shape_keyed21dictionary_
+      1 shape_keyed13SplitReceiver2of17h97924fa286b85a8eE _ZN13beamtalk_core3ast7visitor9walk_expr17h07ef69ada15925faE _ZN111_$LT$all
+      1 shape_keyed.rs this `
+      1 shape_keyed..SplitReceiver$GT$17hb4c7254162e4e56fE GCC_except_table83 _ZN13beamtalk_core17semantic_analysis12type_checker11sh
+      1 shape_field17h84fae3cdc35cc6c9E _ZN13beamtalk_core15source_analysis6parser5types64_$LT$impl$u20$beamtalk_core..source_analysi
+      1 shape_field(
+      1 shape_chI3$A
+      1 shape_assignability85_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..types..InferredType$GT$14contains_shape17h
+      1 shape_assignability77_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..TypeChecker$GT$25shape_mismatch_diagnostic
+      1 shape_assignability77_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..TypeChecker$GT$21declared_may_be_shape28_$
+      1 shape_assignability77_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..TypeChecker$GT$16shape_assignable17h7294c1
+      1 shape_assignability77_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..TypeChecker$GT$16known_assignable17h029c33
+      1 shape_assignability77_$LT$impl$u20$beamtalk_core..semantic_analysis..type_checker..TypeChecker$GT$14shape_to_shape17ha79db712
+      1 shape_assignability23declared_type_has_shape28_$u7b$$u7b$closure$u7d$$u7d$17hc1379ab03c8ec187E.llvm.18358162101078829743 _ZN1
+      1 shape_assignability23declared_type_any_shape17hdc4d2b655c0722f3E _ZN13beamtalk_core17semantic_analysis12type_checker13type_re
+      1 shape_assignability13ShapeMismatch8describe17h1f79c37e09fa1352E _ZN4core3ptr94drop_in_place$LT$beamtalk_core..semantic_analys
+      1 shape_assignability13ShapeMismatch11key_span_in17hf220e769eab8a257E _ZN13beamtalk_core17semantic_analysis12type_checker5types
+      1 shape_assignability.rs Write it as `class 
++ find . -name '*.app' -o -name 'sys.config*' -o -name 'vm.args*' -o -name '*.rel'
++ head -20
+++ find . '(' -name 'sys.config*' -o -name 'vm.args*' -o -name '*.rel' ')'
+++ head -8
