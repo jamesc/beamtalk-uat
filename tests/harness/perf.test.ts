@@ -17,7 +17,7 @@ import { runVerdict } from '../../lib/gate-result.ts';
 import { UatEnv } from '../../lib/env.ts';
 import { Uat } from '../../lib/index.ts';
 import { buildPerfReport, CI_RUNNER_CLASS, PERF_FILE, perfArtifact, perfArtifactDir, perfTriageLegs, testIdFor, type PerfLegInput } from '../../lib/perf-report.ts';
-import { loadBaseline, prepareBaseline, replTimings, runBenchmark, Side } from '../../lib/perf.ts';
+import { loadBaseline, prepareBaseline, replTimings, runBenchmark, Side, waitForFewer } from '../../lib/perf.ts';
 import { findProcessesMentioning, Transcript } from '../../lib/proc.ts';
 import { runInPty } from '../../lib/pty.ts';
 import { buildPerfMatrix, j9Cadence, previousStable, type MatrixLeg } from '../../lib/resolve.ts';
@@ -231,6 +231,23 @@ test('the report is incomplete when a benchmark did not run or left no record, a
   const none = buildPerfReport([{ leg: LEG, records: {} }], loadTargets(), NONE);
   expect(none.legs[0]!.errors[0]).toMatch(/no report\.json/);
   expect(none.complete).toBe(false);
+});
+
+test('waitForFewer waits for a registration to go, keeps another side\'s, and never reads an unaskable epmd as gone', async () => {
+  // this side's workspace deregisters on the third poll; the other side's stays
+  let polls = 0;
+  const regs = async () => (++polls < 3 ? ['beamtalk_workspace_a', 'beamtalk_workspace_b'] : ['beamtalk_workspace_b']);
+  expect(await waitForFewer(regs, 2, 5, 10)).toEqual(['beamtalk_workspace_b']);
+  expect(polls).toBe(3);
+  // a registration that never goes: the last result, after the deadline
+  const stuck = await waitForFewer(async () => ['beamtalk_workspace_a'], 1, 0.05, 10);
+  expect(stuck).toEqual(['beamtalk_workspace_a']);
+  // an epmd that cannot be asked is never "fewer"
+  expect(await waitForFewer(async () => ['cannot check epmd: no epmd'], 1, 0.05, 10)).toHaveLength(1);
+  // nothing registered before: nothing to wait for
+  let calls = 0;
+  await waitForFewer(async () => (calls++, []), 0, 5, 10);
+  expect(calls).toBe(1);
 });
 
 test('a leg artifact is found in its own directory, or in the root when it was the only one downloaded', () => {

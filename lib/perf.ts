@@ -29,6 +29,7 @@ import type { Uat } from './index.ts';
 import { findProcessesMentioning, Proc, run, sleep, type RunResult } from './proc.ts';
 import { runInPty, type PtyStep } from './pty.ts';
 import type { ReleaseHost } from './release.ts';
+import { workspaceEpmdLeaks } from './project.ts';
 import { resolve } from './resolve.ts';
 import { parseSelector } from './selector.ts';
 import { hostTarget } from './targets.ts';
@@ -149,6 +150,11 @@ export class Side {
       await sleep(500);
     }
     return left;
+  }
+
+  /** Workspace registrations on the shared epmd (both sides' workspaces register there). */
+  workspaceRegistrations(): Promise<string[]> {
+    return workspaceEpmdLeaks(this.env());
   }
 
   /** What lib/release.ts needs to build and drive a release with this side's toolchain and env. */
@@ -280,6 +286,22 @@ export async function runBenchmark<C>(
       }, TEARDOWN_STEP);
     }
   }
+}
+
+/**
+ * Poll `fetch` (up to `seconds`) until it returns fewer than `n` entries; return the last
+ * result. With `n` 0 there is nothing to wait for. A `cannot check epmd` entry (lib/project.ts)
+ * counts as an entry, so an epmd that cannot be asked never reads as "gone".
+ */
+export async function waitForFewer(fetch: () => Promise<string[]>, n: number, seconds: number, intervalMs = 500): Promise<string[]> {
+  let last = await fetch();
+  if (n === 0) return last;
+  const deadline = Date.now() + seconds * 1000;
+  while (last.length >= n && Date.now() < deadline) {
+    await sleep(intervalMs);
+    last = await fetch();
+  }
+  return last;
 }
 
 /** The wall time of `fn`, in milliseconds. */

@@ -22,7 +22,7 @@ import { cp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { StdioRpc, test, writeSource } from '../../lib/index.ts';
-import { BENCH_TEST_TIMEOUT_MS, benchMicros, replTimings, runBenchmark, timed, type Side } from '../../lib/perf.ts';
+import { BENCH_TEST_TIMEOUT_MS, benchMicros, replTimings, runBenchmark, timed, waitForFewer, type Side } from '../../lib/perf.ts';
 import { epmdPortEnv, waitForClient, waitForExit } from '../../lib/node.ts';
 import type { Proc } from '../../lib/proc.ts';
 import { deadProxyEnv } from '../../lib/registry.ts';
@@ -106,15 +106,36 @@ test('lifecycle.new_build_test: new, build and test a fresh project', { tag: ['@
 // ── REPL ──────────────────────────────────────────────────────────────────
 
 /**
- * `workspace stop`, then wait for this side's workspace node to be gone. The node exits
- * shortly after `stop` returns; J2 gives it 15 s (lib/project.ts remainingWorkspaceProcs).
- * Without the wait the next cold start races the old node, and teardown sees it.
+ * `workspace stop`, then wait for this side's workspace node to be gone: its process AND its
+ * epmd registration, which can lag independently (J2 checks both; lib/project.ts
+ * remainingWorkspaceProcs gives them 15 s). Without the wait the next cold start races the
+ * old node, and teardown sees it. The other side's workspace may legitimately still be
+ * registered on the shared epmd (repl.eval_rtt keeps both up), so the check is that this
+ * side's registration went: one fewer than before the stop.
  */
 const stopWorkspace = async (side: Side, dir: string) => {
+  const before = await side.workspaceRegistrations();
   const r = await side.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: 120_000 });
   const left = await side.processesGone(15);
   if (left.length) throw new Error(`${side.role}: workspace stop (exit ${r.code}) left the workspace running after 15 s:\n${left.join('\n')}\n${r.stdout}${r.stderr}`);
+  const regs = await waitForFewer(() => side.workspaceRegistrations(), before.length, 15);
+  if (before.length > 0 && regs.length >= before.length) {
+    throw new Error(`${side.role}: workspace stop (exit ${r.code}) left its epmd registration after 15 s: ${regs.join(', ')} (before the stop: ${before.join(', ')})`);
+  }
 };
+
+/** A REPL sample that stops its workspace after it; a failed sample keeps its own error. */
+async function coldSample<T>(side: Side, dir: string, fn: () => Promise<T>): Promise<T> {
+  let out: T;
+  try {
+    out = await fn();
+  } catch (e) {
+    await stopWorkspace(side, dir).catch(() => {}); // best effort: the sample's error is the finding
+    throw e;
+  }
+  await stopWorkspace(side, dir); // the next sample starts cold again
+  return out;
+}
 
 test('repl.startup: from `beamtalk repl` to the first prompt, no workspace running', { tag: ['@perf', '@thirdparty'] }, async ({ uat }, info) => {
   await runBenchmark(uat, info, {
@@ -124,14 +145,11 @@ test('repl.startup: from `beamtalk repl` to the first prompt, no workspace runni
       await side.btOk(['new', 'rs'], { timeoutMs: 60_000 });
       return join(side.work, 'rs');
     },
-    sample: async (side, dir) => {
-      try {
+    sample: (side, dir) =>
+      coldSample(side, dir, async () => {
         const marks = await replTimings(side, dir, [{ waitFor: '> ', send: '\x04', timeoutSeconds: 120 }]);
         return marks[0]!.met!;
-      } finally {
-        await stopWorkspace(side, dir); // the next sample starts cold again
-      }
-    },
+      }),
     teardown: stopWorkspace,
   });
 });
