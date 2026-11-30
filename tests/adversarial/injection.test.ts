@@ -17,11 +17,12 @@
 // The registry cases feed the toolchain a malicious index (local directory, local git remote):
 // isolated members (`isolated = "adv"`, @thirdparty @adv), run only in j9.yml's no-secret jobs.
 
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { bareRemote, indexEntry, localRegistry, out, payload, payloadsThatRan, registryEnv } from '../../lib/adversarial.ts';
 import { parseErlTerm } from '../../lib/erlterm.ts';
 import { expect, listFiles, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
+import { McpSession } from '../../lib/mcp-session.ts';
 import { epmdPortEnv, waitForClient, waitForExit } from '../../lib/node.ts';
 import { Release, buildRelease, stageFixture } from '../../lib/release.ts';
 
@@ -206,11 +207,6 @@ test('registry git URLs with ext:: or --upload-pack are refused, from the index,
   await refusedGit(uat, project, 'index git = fd::17', ['deps', 'add', 'fdpkg'], env, TRANSPORT);
   await refusedGit(uat, project, 'index git = --upload-pack=<payload>', ['deps', 'add', 'uppkg'], env, OPTION_URL);
   await refusedGit(uat, project, 'index git = -u<url>', ['deps', 'add', 'optpkg'], env, OPTION_URL);
-  await uat.step('index git = ssh://-oProxyCommand=<payload>: refused, and runs nothing', async () => {
-    const r = await uat.bt(['deps', 'add', 'sshpkg'], { cwd: project, env, timeoutMs: 60_000 });
-    expect(r.code, out(r)).not.toBe(0);
-    expect(await payloadsThatRan(uat)).toEqual([]);
-  });
 
   // The registry URL itself (BEAMTALK_REGISTRY, `[registry] url`).
   await refusedGit(uat, project, 'BEAMTALK_REGISTRY = ext::<payload>', ['deps', 'add', 'anything'], { ...env, BEAMTALK_REGISTRY: p.ext }, TRANSPORT);
@@ -231,6 +227,10 @@ test('registry git URLs with ext:: or --upload-pack are refused, from the index,
   await uat.step('no payload ran', async () => {
     expect(await payloadsThatRan(uat)).toEqual([]);
   });
+  // An option-looking ssh host: beamtalk must refuse it itself, as it does a URL starting with
+  // `-`. git's own "strange hostname" block catches it today, but that depends on the user's
+  // git version, so it is not the guarantee (BT-5425). Last, so the checks above still run.
+  await refusedGit(uat, project, 'index git = ssh://-oProxyCommand=<payload>', ['deps', 'add', 'sshpkg'], env, OPTION_URL);
 });
 
 // `--rev` already refuses a value starting with `-` ("A git reference must not start with
@@ -249,4 +249,41 @@ test('a tag or branch that looks like a git option is refused before git sees it
   await refusedGit(uat, project, 'deps add --tag=--upload-pack=<payload>', ['deps', 'add', 'r2', `--git=${pkg.url}`, `--tag=--upload-pack=${p.command}`], env, OPTION_REF);
   await refusedGit(uat, project, 'deps add --branch=--upload-pack=<payload>', ['deps', 'add', 'r3', `--git=${pkg.url}`, `--branch=--upload-pack=${p.command}`], env, OPTION_REF);
   expect(await payloadsThatRan(uat)).toEqual([]);
+});
+
+// BT-5411's permanent regression test (found while developing BT-5319): PATH precedence is an
+// injection route. A `beamtalk` earlier on PATH than the bundle (another install, or a planted
+// one) must not be what the bundle's `beamtalk-mcp --start` runs: it starts its own bundle's.
+test('beamtalk-mcp --start runs its own bundle\'s beamtalk, not one earlier on PATH (BT-5411)', async ({ uat }) => {
+  const p = await payload(uat, 'decoy');
+  const decoy = join(uat.env.root, 'decoy-bin');
+  await uat.step('a decoy beamtalk first on PATH (it records that it ran, and fails)', async () => {
+    await mkdir(decoy, { recursive: true });
+    if (process.platform === 'win32') {
+      await writeFile(join(decoy, 'beamtalk.cmd'), `@echo off\r\n${p.command.replace(/\//g, '\\')}\r\nexit /b 1\r\n`);
+    } else {
+      await writeFile(join(decoy, 'beamtalk'), `#!/bin/sh\n${p.command}\nexit 1\n`, { mode: 0o755 });
+    }
+  });
+  const project = await uat.step('a project', () => scaffold(uat, 'mcp_path'));
+  const base = uat.env.childEnv();
+  const pathKey = Object.keys(base).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  const env = { [pathKey]: [decoy, base[pathKey]].join(delimiter) };
+  await uat.step('the bundle\'s beamtalk-mcp --start (by absolute path) answers evaluate', async () => {
+    const mcp = await McpSession.start(uat, project, { env }).catch(async (e: unknown) => {
+      // A failed start may still have booted the workspace node: stop it (as locks.test does).
+      await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 });
+      throw e;
+    });
+    try {
+      const r = await mcp.call('evaluate', { code: '1 + 1' }, 120_000);
+      expect(r.isError, r.raw).toBe(false);
+      expect(r.text).toMatch(/\b2\b/);
+    } finally {
+      await mcp.stop();
+    }
+  }, { timeoutMs: 240_000 });
+  await uat.step('the decoy never ran', async () => {
+    expect(await payloadsThatRan(uat)).toEqual([]);
+  });
 });
