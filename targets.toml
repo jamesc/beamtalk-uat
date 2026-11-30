@@ -1457,6 +1457,9 @@ id = "adversarial/signals.test.ts::SIGTERM during an MCP flush: the source file 
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+# Red (intermittently: it depends where the SIGTERM lands) on 0.6.0-edge+4ca00b3: an interrupted
+# flush can leave <file>.bt-staging.*.tmp in src/ (BT-5409).
+issues = ["BT-5409"]
 
 [[test]]
 id = "adversarial/locks.test.ts::a SIGKILLed build lock holder: the next build proceeds within 5 s"

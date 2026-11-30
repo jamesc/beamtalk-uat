@@ -55,23 +55,36 @@ export async function interruptWhen(
 ): Promise<InterruptOutcome> {
   const started = Date.now();
   const deadline = started + (opts.timeoutMs ?? 120_000);
-  for (;;) {
-    if (proc.exited) return { interrupted: false, exitCode: proc.exitCode };
-    if (when({ ms: Date.now() - started, output: proc.stdout + proc.stderr })) {
-      const pid = proc.pid!;
-      let descendants: ProcInfo[] = [];
+  // The process table is read in the background (it takes ~1-3 s on Windows), so the signal
+  // goes out the moment `when` holds; the descendants are the latest snapshot, at most one
+  // read old (a child spawned in the last read's window can be missed, never a long-lived one).
+  let descendants: ProcInfo[] = [];
+  let watching = true;
+  const snapshots = (async () => {
+    while (watching && !proc.exited) {
       try {
-        descendants = descendantsOf(pid, await listProcesses());
+        const seen = descendantsOf(proc.pid!, await listProcesses());
+        if (watching) descendants = seen;
       } catch {
-        // the process table could not be read: the orphan check below then has nothing to check
+        // the process table could not be read this time: keep the last snapshot
       }
-      if (proc.exited) return { interrupted: false, exitCode: proc.exitCode };
-      const sent = await interrupt(pid, sig);
-      if (!sent) return { interrupted: false, exitCode: proc.exitCode };
-      return { interrupted: true, afterMs: Date.now() - started, descendants };
+      await sleep(50);
     }
-    if (Date.now() > deadline) throw new Error(`interruptWhen: the moment to send ${sig} to ${proc.label} never came within ${opts.timeoutMs ?? 120_000}ms`);
-    await sleep(opts.pollMs ?? 1);
+  })();
+  try {
+    for (;;) {
+      if (proc.exited) return { interrupted: false, exitCode: proc.exitCode };
+      if (when({ ms: Date.now() - started, output: proc.stdout + proc.stderr })) {
+        const sent = await interrupt(proc.pid!, sig);
+        if (!sent) return { interrupted: false, exitCode: proc.exitCode };
+        return { interrupted: true, afterMs: Date.now() - started, descendants };
+      }
+      if (Date.now() > deadline) throw new Error(`interruptWhen: the moment to send ${sig} to ${proc.label} never came within ${opts.timeoutMs ?? 120_000}ms`);
+      await sleep(opts.pollMs ?? 1);
+    }
+  } finally {
+    watching = false;
+    void snapshots;
   }
 }
 
@@ -123,5 +136,31 @@ export async function workspaceNodeProcess(home: string, project: string): Promi
   const rec = workspaceRecords(home).find((w) => norm(w.projectPath) === norm(project));
   if (!rec) return undefined;
   const short = rec.nodeName.split('@')[0]!;
-  return (await listProcesses()).find((p) => /beam(\.smp)?|erl/i.test(p.cmd) && p.cmd.includes(short));
+  return (await listProcesses()).find((p) => isEmulatorFor(p.cmd, short));
+}
+
+/**
+ * Is `cmd` the Erlang emulator itself (`beam.smp`, `beam.smp.exe`, `beam`) running node `short`?
+ * Not an `erl`/`erl.exe` or shell wrapper naming the same node: the emulator writes the files.
+ */
+export function isEmulatorFor(cmd: string, short: string): boolean {
+  const c = cmd.trim();
+  // The program: up to the closing quote when quoted (a Windows path can hold spaces), else the first word.
+  const program = (c.startsWith('"') ? /^"([^"]*)"/.exec(c)?.[1] : /^(\S+)/.exec(c)?.[1]) ?? '';
+  const base = program.split(/[\\/]/).pop() ?? '';
+  if (!/^beam(\.smp)?(\.exe)?$/i.test(base)) return false;
+  return new RegExp(`(^|\\s)-s?name\\s+"?${short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(@|"|\\s|$)`).test(cmd);
+}
+
+/**
+ * This test's workspaces still running: every workspace recorded under `home` whose node is
+ * still a process. Scoped to the test's own HOME, so a parallel test's workspace on the shared
+ * epmd is never mistaken for a leak (a workspace node's environment is the toolchain's: it
+ * cannot be put on a private epmd).
+ */
+export async function runningWorkspaces(home: string): Promise<string[]> {
+  const procs = await listProcesses();
+  return workspaceRecords(home)
+    .filter((w) => procs.some((p) => p.cmd.includes(w.nodeName.split('@')[0]!)))
+    .map((w) => `${w.nodeName} (${w.projectPath})`);
 }

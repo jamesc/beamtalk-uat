@@ -15,16 +15,15 @@
 // toolchain clones and refreshes it into its cache, as it does the real one): an isolated
 // member (`isolated = "adv"`, @thirdparty @adv), run only in j9.yml's no-secret jobs.
 
-import { existsSync } from 'node:fs';
 import { cp, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse as parseToml } from 'smol-toml';
 import { bareRemote, compiledOutput, generateClasses, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
-import { expect, listFiles, remainingWorkspaceProcs, scaffold, StdioRpc, test, type Proc, type Uat } from '../../lib/index.ts';
+import { expect, listFiles, scaffold, StdioRpc, test, type Proc, type Uat } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp.ts';
-import { exitWithin, interruptWhen, survivors } from '../../lib/signals.ts';
+import { exitWithin, interruptWhen, runningWorkspaces, survivors } from '../../lib/signals.ts';
 import { setPackageVersion, stageFixture } from '../../lib/release.ts';
 
 const BUILD = { timeoutMs: 180_000 };
@@ -94,6 +93,10 @@ test('concurrent builds of one project: the second waits, both succeed, and the 
     const first = await uat.spawn(uat.toolchain.bin, ['build'], { cwd: project, label: 'build A' });
     await first.waitForOutput(/Compiling \d+/, 60_000);
     const second = await uat.spawn(uat.toolchain.bin, ['build'], { cwd: project, label: 'build B' });
+    if (first.exited) {
+      annotateFailureClass(test.info(), 'harness');
+      throw new Error('build A finished before build B started: the fixture is too small for this runner to overlap them');
+    }
     return [first, second] as const;
   });
   await uat.step('both exit 0, and the second said it was waiting', async () => {
@@ -121,11 +124,17 @@ test('two releases on one --output serialise, and the output is one complete rel
       expect(r.code, out(r)).toBe(0);
     }
   }, BUILD);
-  const [r1, r2] = await uat.step('release both into the same --output at once', async () => {
+  const [r1, r2] = await uat.step('release 1.1.0, and once it is writing the output, release 1.2.0 into the same --output', async () => {
     const a = await uat.spawn(uat.toolchain.bin, ['release', '--output', deploy], { cwd: one, label: 'release 1.1.0' });
+    // "Writing launcher scripts" is printed while the release writes its output.
+    await a.waitForOutput(/Writing launcher scripts/, 150_000);
     const b = await uat.spawn(uat.toolchain.bin, ['release', '--output', deploy], { cwd: two, label: 'release 1.2.0' });
+    if (a.exited) {
+      annotateFailureClass(test.info(), 'harness');
+      throw new Error('release 1.1.0 finished before release 1.2.0 started: they never overlapped');
+    }
     return [a, b] as const;
-  });
+  }, BUILD);
   await uat.step('both exit 0, and one waited for the other to finish writing', async () => {
     expect(await exitWithin(r1, 170_000), `${r1.label}\n${r1.stderr}`).toEqual({ code: 0, signal: null });
     expect(await exitWithin(r2, 170_000), `${r2.label}\n${r2.stderr}`).toEqual({ code: 0, signal: null });
@@ -175,12 +184,12 @@ test('the CLI, the LSP and MCP on one registry cache at once: each finishes, and
       env: uat.env.childEnv(env),
       transcript: uat.transcript,
     });
-    let mcp: McpSession | undefined;
+    const starting = McpSession.start(uat, projects[2]!, { env });
     try {
       const [ua, ub, m, l] = await Promise.all([
         uat.bt(['deps', 'update'], { cwd: projects[0]!, env, timeoutMs: 120_000 }),
         uat.bt(['deps', 'update'], { cwd: projects[1]!, env, timeoutMs: 120_000 }),
-        McpSession.start(uat, projects[2]!, { env }).then((s) => (mcp = s)),
+        starting,
         lsp.request('initialize', { processId: null, rootUri: pathToFileURL(projects[0]!).href, capabilities: {} }, 60_000),
       ]);
       expect(ua.code, out(ua)).toBe(0);
@@ -191,6 +200,8 @@ test('the CLI, the LSP and MCP on one registry cache at once: each finishes, and
       expect(r.text).toContain('Hello from goodpkg');
     } finally {
       await lsp.stop();
+      // Whatever else failed, wait for the MCP start to settle and stop what it started.
+      const mcp = await starting.catch(() => undefined);
       if (mcp) await mcp.stop();
       else await uat.bt(['workspace', 'stop'], { cwd: projects[2]!, timeoutMs: 60_000 });
     }
@@ -205,7 +216,7 @@ test('the CLI, the LSP and MCP on one registry cache at once: each finishes, and
     }
     const files = await listFiles(cache);
     expect(files.filter((f) => /staging|\.tmp|orphan/i.test(f)), 'refresh leftovers in the registry cache').toEqual([]);
-    const indexes = [...new Set(files.filter((f) => /\/index\/packages\/goodpkg\.toml$/.test(f)))];
+    const indexes = [...new Set(files.filter((f) => /(^|\/)index\/packages\/goodpkg\.toml$/.test(f)))];
     expect(indexes.length, `index checkouts in the cache: ${indexes.join(', ')}`).toBe(1);
     expect(await readFile(join(cache, indexes[0]!), 'utf8')).toContain('goodpkg');
   });
@@ -218,7 +229,8 @@ test('the CLI, the LSP and MCP on one registry cache at once: each finishes, and
     }
   }, BUILD);
   await uat.step('the workspace is gone', async () => {
-    expect(await remainingWorkspaceProcs(uat)).toEqual({ procs: [], names: [] });
-    expect(existsSync(join(cache))).toBe(true);
+    // Scoped to this test's HOME: the MCP workspace runs on the shared epmd (its environment is
+    // the toolchain's, so uat.privateEpmd() cannot apply, as in J2 and J3).
+    expect(await runningWorkspaces(uat.env.home)).toEqual([]);
   });
 });

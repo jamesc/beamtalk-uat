@@ -8,7 +8,9 @@
  */
 import { dirname, join } from 'node:path';
 import type { Uat } from './index.ts';
+import { sleep } from './proc.ts';
 import { StdioRpc, type RpcResponse } from './rpc.ts';
+import { workspaceNodeProcess } from './signals.ts';
 
 const exe = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
 
@@ -70,9 +72,17 @@ export class McpSession {
     await this.rpc.stop();
   }
 
-  /** Stop the server, then the workspace `--start` booted, as a user would (`workspace stop`). */
-  async stop(): Promise<void> {
+  /**
+   * Stop the server, then the workspace `--start` booted, as a user would (`workspace stop`).
+   * Repeated (up to `tries`) while the project's workspace node is still a process: a server
+   * whose workspace died can have started another one just before it was stopped.
+   */
+  async stop(tries = 3): Promise<void> {
     await this.rpc.stop();
-    await this.uat.bt(['workspace', 'stop'], { cwd: this.project, timeoutMs: 60_000 });
+    for (let i = 0; i < tries; i++) {
+      await this.uat.bt(['workspace', 'stop'], { cwd: this.project, timeoutMs: 60_000 });
+      if (!(await workspaceNodeProcess(this.uat.env.home, this.project))) return;
+      await sleep(1_000);
+    }
   }
 }

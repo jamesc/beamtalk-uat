@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isAlive, Proc } from '../../lib/proc.ts';
-import { exitWithin, interrupt, interruptWhen, survivors, workspaceRecords } from '../../lib/signals.ts';
+import { exitWithin, interrupt, interruptWhen, isEmulatorFor, survivors, workspaceRecords } from '../../lib/signals.ts';
 
 const node = (src: string, label: string) => Proc.spawn(process.execPath, ['-e', src], { label });
 
@@ -85,4 +85,15 @@ test('workspaceRecords reads metadata.json, and skips a missing or half-written 
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('isEmulatorFor picks the emulator of the node, not a wrapper that names it, nor another node', () => {
+  const short = 'beamtalk_workspace_abc123';
+  expect(isEmulatorFor(`/opt/otp/erts-16.4/bin/beam.smp -- -root /opt/otp -progname erl -- -sname ${short}@localhost -noshell`, short)).toBe(true);
+  expect(isEmulatorFor(`"C:\\Program Files\\Erlang OTP\\erts-16.4\\bin\\beam.smp.exe" -- -root C:\\otp -- -sname ${short} -noshell`, short)).toBe(true);
+  expect(isEmulatorFor(`/opt/otp/bin/erl -sname ${short}@localhost -noshell`, short), 'erl (the wrapper)').toBe(false);
+  expect(isEmulatorFor(`C:\\otp\\bin\\erl.exe -sname ${short}`, short), 'erl.exe (the wrapper)').toBe(false);
+  expect(isEmulatorFor(`/bin/sh -c beam.smp -sname ${short}`, short), 'a shell').toBe(false);
+  expect(isEmulatorFor(`/opt/otp/erts-16.4/bin/beam.smp -- -sname ${short}0@localhost`, short), 'another workspace whose id extends this one').toBe(false);
+  expect(isEmulatorFor(`/opt/otp/erts-16.4/bin/beam.smp -- -name ${short}@127.0.0.1`, short), '-name').toBe(true);
 });

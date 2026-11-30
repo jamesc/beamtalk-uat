@@ -15,13 +15,13 @@
 // shell does: what the toolchain does with its own children is part of what is under test.
 
 import { existsSync } from 'node:fs';
-import { cp, readFile, writeFile } from 'node:fs/promises';
+import { cp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compiledOutput, generateClasses, out } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
-import { expect, listFiles, remainingWorkspaceProcs, scaffold, test, type Uat } from '../../lib/index.ts';
+import { expect, listFiles, scaffold, test, type Uat } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp.ts';
-import { exitWithin, interrupt, interruptWhen, survivors, workspaceNodeProcess, type InterruptOutcome } from '../../lib/signals.ts';
+import { exitWithin, interrupt, interruptWhen, runningWorkspaces, survivors, workspaceNodeProcess, type InterruptOutcome } from '../../lib/signals.ts';
 import { setPackageVersion, stageFixture } from '../../lib/release.ts';
 
 const BUILD = { timeoutMs: 180_000 };
@@ -126,7 +126,8 @@ test('SIGKILL during release at its swap: the output is old, new or journalled, 
     rel.stopped = true;
     if (!outcome.interrupted) {
       // The swap was too quick to catch this time: the release completed. Only the first moment
-      // is required (the journal is written before anything moves).
+      // is required (the journal is written before anything moves); missing it is the harness's.
+      if (required) annotateFailureClass(test.info(), 'harness');
       expect(required, `release ${vsn} finished before ${what}: the kill never landed`).toBe(false);
       test.info().annotations.push({ type: 'not hit', description: `release ${vsn} completed before "${what}" could be caught` });
       expect(await deployedVersion(uat, deploy)).toBe(`hello_release ${vsn}`);
@@ -149,7 +150,8 @@ test('SIGKILL during release at its swap: the output is old, new or journalled, 
     }, BUILD);
   }
   await uat.step('nothing of the swap is left beside the deploy directory', async () => {
-    const beside = (await listFiles(uat.env.work, ['hello_release', 'deploy'])).filter((f) => /beamtalk-(swap|previous)|\.beamtalk-tarball-/.test(f));
+    // Top-level entries (an empty leftover directory counts), not just files.
+    const beside = (await readdir(uat.env.work)).filter((f) => /beamtalk-(swap|previous)|\.beamtalk-tarball-/.test(f));
     expect(beside).toEqual([]);
   });
 });
@@ -185,11 +187,12 @@ test('SIGTERM during an MCP flush: the source file is the old one or the new one
       }, { timeoutMs: 240_000 });
       await uat.step(`trial ${k + 1}: flush, and SIGTERM the ${t.target} ${t.ms} ms in`, async () => {
         const node = await workspaceNodeProcess(uat.env.home, project);
-        expect(node, 'the workspace node serving the project').toBeDefined();
+        if (!node) annotateFailureClass(test.info(), 'harness');
+        expect(node, 'the workspace node (beam.smp) serving the project').toBeDefined();
         const pid = t.target === 'node' ? node!.pid : mcp.pid!;
         const flush = mcp.callLater('flush', {}, 30_000).catch((e: Error) => ({ text: e.message, isError: true, raw: '' }));
         if (t.ms) await new Promise((r) => setTimeout(r, t.ms));
-        await interrupt(pid, 'SIGTERM');
+        expect(await interrupt(pid, 'SIGTERM'), `SIGTERM reached the ${t.target} (pid ${pid})`).toBe(true);
         await flush; // answered, failed or cut off: the file decides
       }, { timeoutMs: 60_000 });
       await uat.step(`trial ${k + 1}: the file is the old one or holds all ${SAVED} methods, and compiles`, async () => {
@@ -212,7 +215,9 @@ test('SIGTERM during an MCP flush: the source file is the old one or the new one
       expect(r.code, out(r)).toBe(0);
     }, BUILD);
   }
-  await uat.step('every workspace is gone', async () => {
-    expect(await remainingWorkspaceProcs(uat)).toEqual({ procs: [], names: [] });
+  await uat.step('every workspace of this test is gone', async () => {
+    // Scoped to this test's HOME: MCP workspaces run on the shared epmd (the toolchain fixes a
+    // workspace node's environment, so uat.privateEpmd() cannot apply, as in J2 and J3).
+    expect(await runningWorkspaces(uat.env.home)).toEqual([]);
   });
 });
