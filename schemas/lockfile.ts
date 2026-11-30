@@ -25,7 +25,7 @@ export const LockedPackage = z.object({
   name: PackageName,
   version: SemverString,
   /** The index a registry dependency was resolved through; absent for a plain git or path dep. */
-  registry: z.string().regex(/^https:\/\/\S+$/, 'registry must be an https URL').optional(),
+  registry: GitUrl.optional(),
   url: GitUrl,
   /** What the dependency tracks: `tag:<t>`, `branch:<b>` or `rev:<sha>`. */
   reference: z.string().regex(/^(tag|branch|rev):\S+$/, 'reference must be tag:, branch: or rev:'),

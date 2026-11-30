@@ -55,9 +55,12 @@ const DEAD_PORT = 9;
 
 // J3's initial budget (a new test, not a widened one): cold clones of three packages, a
 // cold build, a service start and a rebuild, each bounded by its own step guard below.
+// The test budget sits above the sum of the HTTP journey's step guards (~33.5 min with the default 60 s guards), so a
+// slow step is named by its own guard and `workspace stop` still runs; never the test clock.
+// Both tests in order (~51 min worst case) stay inside j9.yml's 75-min global timeout.
 // `default` mode: the two tests run in order in one worker (they share the epmd the leak
 // check reads), and a red in the first does not skip the second.
-test.describe.configure({ mode: 'default', timeout: 12 * 60_000 });
+test.describe.configure({ mode: 'default', timeout: 36 * 60_000 });
 const NET = { timeoutMs: 180_000 };
 const BUILD = { timeoutMs: 300_000 };
 const SLOW = { timeoutMs: 240_000 };
