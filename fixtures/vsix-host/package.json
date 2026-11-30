@@ -1,0 +1,9 @@
+{
+  "name": "beamtalk-uat-vsix-host",
+  "displayName": "beamtalk-uat extension host",
+  "publisher": "beamtalk-uat",
+  "version": "0.0.0",
+  "private": true,
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./noop.cjs"
+}
