@@ -1,0 +1,13 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The adversarial layer's hot-reload fixture (BT-5319, ADR 0154 § 7): an actor whose method
+# is replaced (`#v1` -> `#v2`, then `Workspace sync`) while several senders drive it, a tally
+# of what each sender saw, and the driver that forks the senders. The test copies it and edits
+# the copy.
+
+[package]
+name = "counter_live"
+version = "0.1.0"
+
+[dependencies]

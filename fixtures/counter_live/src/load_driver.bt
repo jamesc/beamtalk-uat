@@ -1,0 +1,45 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Drives a LiveCounter from several senders at once, at a steady rate (BT-5319).
+Object subclass: LoadDriver
+
+  /// Fork `k` senders. Each sends `batches` batches of `size` bump messages to `counter`, with
+  /// a `pauseMs` pause after each batch, then reports what it saw to `tally`.
+  class start: counter senders: k batches: batches size: size pauseMs: pauseMs tally: tally =>
+    1
+      to: k
+      do: [:s |
+        [
+          LoadDriver
+            send: batches
+            of: size
+            pause: pauseMs
+            to: counter
+            tally: tally
+        ] fork
+      ]
+    k
+
+  /// One sender: count which version of `bump` answered each message.
+  class send: batches of: size pause: pauseMs to: counter tally: tally =>
+    a := 0
+    b := 0
+    o := 0
+    1
+      to: batches
+      do: [:j |
+        1
+          to: size
+          do: [:i |
+            tag := counter bump
+            tag =:= #v1 ifTrue: [
+              a := a + 1
+            ] ifFalse: [tag =:= #v2 ifTrue: [b := b + 1] ifFalse: [o := o + 1]]
+          ]
+        Timer sleep: pauseMs
+      ]
+    tally
+      addV1: a
+      v2: b
+      other: o
