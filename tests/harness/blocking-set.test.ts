@@ -42,7 +42,9 @@ test('the set is exactly what BT-5314 lists: contracts (7 commands), J1, J2, J4 
     ...contracts,
     'journeys/j1-install.test.ts::J1: install.sh installs the candidate, doctor is healthy, --uninstall removes it',
     'journeys/j1-install.test.ts::J1: the Windows zip plus PATH is the documented install',
-    ...ids((t) => t.id.startsWith('journeys/j2-lifecycle.test.ts::')),
+    // Exact ids, as for J1: a new J2 test lands incubating (BT-5318) and is not in the set.
+    'journeys/j2-lifecycle.test.ts::J2: a library goes from new to run',
+    'journeys/j2-lifecycle.test.ts::J2: an application starts as a workspace with run . and stops cleanly',
     ...ids((t) => t.id.startsWith('journeys/j4-releases.test.ts::')),
     'journeys/j9-canaries.test.ts::J9 canaries › latest tag › consumer: build and test',
   ].sort();
