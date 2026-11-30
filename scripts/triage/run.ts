@@ -13,6 +13,7 @@
 // run never has the secret.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { writeOutput } from '../../lib/gh-output.ts';
 import { loadTargets } from '../../lib/targets.ts';
 import {
   executeTriage,
@@ -178,7 +179,9 @@ async function main(): Promise<void> {
   writeFileSync(join(out, 'rerun'), String(rerun));
   const failed = outcomes.filter((o) => o.kind === 'error');
   if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `rerun=${rerun}\nlinks=${links.length}\ncreated=${outcomes.filter((o) => o.kind === 'created').length}\n`);
+    writeOutput('rerun', String(rerun));
+    writeOutput('links', String(links.length));
+    writeOutput('created', String(outcomes.filter((o) => o.kind === 'created').length));
   }
   if (failed.length) process.exitCode = 1; // after every output is written
 }

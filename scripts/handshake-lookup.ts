@@ -9,12 +9,12 @@
 // GITHUB_OUTPUT: found (true/false), attempt. Exits 1 if the listing cannot be read, so a
 // failed lookup is a red run and never "nothing to send".
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { writeOutput } from '../lib/gh-output.ts';
 import { ARTIFACT_PAGE_SIZE, findHandshakeAttempt, type RunArtifact } from '../lib/handshake.ts';
 
 function output(k: string, v: string): void {
   console.log(`${k}=${v}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+  writeOutput(k, v);
 }
 
 const repo = process.env.GITHUB_REPOSITORY ?? '';

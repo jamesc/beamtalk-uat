@@ -13,13 +13,14 @@
 // GITHUB_OUTPUT: sha, status (true/false), context, state, description, dispatch (true/false).
 // Exits 1 when the input is unusable (no input, a malformed payload): beamtalk hears nothing,
 // so the run must be red and say why.
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeOutput } from '../lib/gh-output.ts';
 import { HandshakeInput, planHandshake } from '../lib/handshake.ts';
 
 function output(k: string, v: string): void {
   console.log(`${k}=${v}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v.replace(/[\r\n]/g, ' ')}\n`);
+  writeOutput(k, v.replace(/[\r\n]/g, ' '));
 }
 const cmd = (s: string) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 

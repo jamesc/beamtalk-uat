@@ -8,9 +8,10 @@
 //
 //   tsx scripts/edge-identity.ts <resolve-artifact-dir>
 // Outputs: version (e.g. 0.6.0-edge+afff161), commit (afff161), marker (an artifact name).
-import { appendFileSync, mkdtempSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeOutput } from '../lib/gh-output.ts';
 import { edgeIdentity } from '../lib/registry.ts';
 import { installFromManifest } from '../lib/toolchain.ts';
 
@@ -19,5 +20,5 @@ const info = await installFromManifest(dir, 'linux-x86_64', join(mkdtempSync(joi
 const id = edgeIdentity(info.version);
 for (const [k, v] of Object.entries(id)) {
   console.log(`${k}=${v}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+  writeOutput(k, v);
 }

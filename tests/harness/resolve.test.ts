@@ -296,6 +296,29 @@ test.describe('local artifact (a caller-built bundle, pr-gate.yml)', () => {
     await expect(run({ [NAME]: BYTES }, '\n')).rejects.toThrow(/no sha256/);
   });
 
+  // BT-5427: the version comes from the CALLER's archive filename (a fork's PR can choose it) and
+  // goes on to GITHUB_OUTPUT, so a name that could smuggle in a line or a command is refused.
+  // Windows cannot store control characters in a file name, so there the list is the part of it
+  // a Windows file system can hold; the validation itself is the same code.
+  test('an archive whose version holds a line break, control character or whitespace is refused', async () => {
+    const hostile = ['0.9.0 pr', '0.9.0;rm', '0.9.0$(id)', "0.9.0'x", '0.9.0%0a', ...(process.platform === 'win32' ? [] : ['0.9.0\nevil=1', '0.9.0\r\nevil=1', '0.9.0\tx', '0.9.0\u001bx'])];
+    for (const v of hostile) {
+      const name = archiveName('linux-x86_64', v);
+      const err = await run({ [name]: BYTES }, sha(BYTES)).catch((e) => e);
+      expect(err, JSON.stringify(v)).toBeInstanceOf(Error);
+      expect(String(err.message), JSON.stringify(v)).toMatch(/invalid version/);
+      expect(String(err.message), JSON.stringify(v)).not.toMatch(/[\r\n]/);
+    }
+  });
+
+  test('every build identifier a real version uses is accepted', async () => {
+    for (const v of ['0.9.0', '1.2.3-rc.1', '0.9.0-pr.7', '0.9.0+build.5', 'edge', 'nightly', '0.9.0_x']) {
+      const name = archiveName('linux-x86_64', v);
+      const { m } = await run({ [name]: BYTES }, sha(BYTES));
+      expect(m.version).toBe(v);
+    }
+  });
+
   test('a malformed input sha256 is rejected', async () => {
     await expect(run({ [NAME]: BYTES }, 'abc123')).rejects.toThrow(/sha256/);
   });

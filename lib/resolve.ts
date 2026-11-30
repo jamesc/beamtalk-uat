@@ -122,6 +122,9 @@ export type ResolveInput =
 
 const TOOLCHAIN_RE = /^beamtalk-(?!ide-)([^/]+)-(linux-x86_64|macos-arm64|macos-x86_64|windows-x86_64)\.(tar\.gz|zip)$/;
 
+/** What the version in a caller-built archive name may contain (BT-5427): semver plus edge/nightly build identifiers. */
+export const LOCAL_VERSION_RE = /^[0-9A-Za-z.+_-]+$/;
+
 /** A VS Code extension package (BT-5323); resolve carries it with the toolchain archives. */
 export const isVsix = (name: string): boolean => /\.vsix$/i.test(name);
 
@@ -374,11 +377,16 @@ export async function resolveLocalArtifact(
   const files = (await readdir(opts.dir, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name);
   const archives = files.filter((n) => toolchainTarget(n) === opts.target);
   if (archives.length === 0) {
-    throw new Error(`local artifact has no ${opts.target} toolchain archive (beamtalk-<version>-${opts.target}.${archiveExt(opts.target)}); it holds: ${files.join(', ') || '(nothing)'}`);
+    throw new Error(`local artifact has no ${opts.target} toolchain archive (beamtalk-<version>-${opts.target}.${archiveExt(opts.target)}); it holds: ${files.map((f) => JSON.stringify(f)).join(', ') || '(nothing)'}`);
   }
-  if (archives.length > 1) throw new Error(`local artifact has more than one ${opts.target} toolchain archive: ${archives.join(', ')}`);
+  if (archives.length > 1) throw new Error(`local artifact has more than one ${opts.target} toolchain archive: ${archives.map((f) => JSON.stringify(f)).join(', ')}`);
   const name = archives[0]!;
   const version = TOOLCHAIN_RE.exec(name)![1]!;
+  // The caller's filename is attacker-influenced (a fork's PR) and `version` goes on to GITHUB_OUTPUT
+  // and the manifest, so a version outside the build identifiers a real one uses is refused here.
+  if (!LOCAL_VERSION_RE.test(version)) {
+    throw new Error(`local artifact ${JSON.stringify(name)} has an invalid version ${JSON.stringify(version)}: it must match ${LOCAL_VERSION_RE} (letters, digits and . + _ - only; no whitespace or control characters)`);
+  }
 
   let want: string;
   const given = opts.sha256?.trim().toLowerCase() ?? '';

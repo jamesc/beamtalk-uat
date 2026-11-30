@@ -38,8 +38,8 @@
  * one leg per target (J1 unflagged), and there are no J9 legs.
  */
 import { execFile } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { writeOutput } from '../lib/gh-output.ts';
 import { GIT_SAFE } from '../lib/canary.ts';
 import { lsRemoteHead, registrySource } from '../lib/registry.ts';
 import { githubSource } from '../lib/github.ts';
@@ -63,7 +63,7 @@ import {
 
 function output(k: string, v: string): void {
   console.log(`${k}=${v}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+  writeOutput(k, v);
 }
 
 async function main(): Promise<void> {
