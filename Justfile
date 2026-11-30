@@ -18,29 +18,13 @@ test:
     npx playwright test --project=harness
 
 # Run the gate against a released toolchain: latest | edge | nightly | vX.Y.Z | local:<path>.
+# (J1 installs a published release, so it needs a published selector, not local:<path>.)
 # Examples:  just uat              (latest release)
 #            just uat v0.4.0       (a specific release)
 #            just uat edge         (the rolling edge pre-release)
 uat version="latest":
     BEAMTALK_UAT_VERSION={{version}} npm run uat
 
-# Run against an already-installed `beamtalk` binary (local dev).
+# Run against an already-installed `beamtalk` binary (local dev), leaving out J1.
 uat-local bin:
-    BEAMTALK_UAT_VERSION=local:{{bin}} npm run uat
-
-# ── Legacy Rust harness ──────────────────────────────────────────────────
-# Kept only until BT-5305's J1/J2 and contracts are green on all four targets
-# against `latest`; the PR that switches uat.yml deletes these and src/, tests/*.rs,
-# Cargo.*, projects/.
-
-legacy-build:
-    cargo build --all-targets
-
-legacy-test:
-    cargo test --lib
-
-legacy-uat version="latest":
-    BEAMTALK_UAT_VERSION={{version}} cargo test --tests -- --ignored --nocapture
-
-legacy-uat-local bin:
-    BEAMTALK_UAT_BIN={{bin}} cargo test --tests -- --ignored --nocapture
+    BEAMTALK_UAT_VERSION=local:{{bin}} npm run install-toolchain && npx playwright test --project=gate --grep-invert @install
