@@ -1,0 +1,49 @@
+# TEMPORARY exploration for BT-5311 (removed before the PR is merged).
+name: zz explore BT-5311
+on:
+  push:
+    branches: [jamesc000/bt-5311-uat-j4-releases-verbs-tls-loopback-client]
+    paths: ['.github/workflows/zz-explore-bt5311.yml', 'scratch/explore.sh']
+permissions:
+  contents: read
+jobs:
+  explore:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        if: runner.os != 'macOS'
+        with:
+          otp-version: '28'
+          version-type: loose
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - if: runner.os == 'macOS'
+        run: brew install erlang
+      - name: install edge
+        shell: bash
+        env:
+          BEAMTALK_UAT_VERSION: edge
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run install-toolchain
+      - name: explore
+        shell: bash
+        run: bash scratch/explore.sh 2>&1 | tee explore.log
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: explore-${{ matrix.os }}
+          path: |
+            explore.log
+            explore-out
