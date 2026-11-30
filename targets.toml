@@ -1007,3 +1007,306 @@ id = "cli/version.test.ts::version with no arguments prints the current version 
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+
+# ── Layer 1 contracts: workspace/*, run, repl (BT-5316, 2/3) ───────────────────
+# Every new test lands incubating (BT-5314); graduate.yml promotes it after 10 green nightlies.
+
+[[test]]
+id = "cli/repl.test.ts::repl --ephemeral stops its detached workspace when the session ends"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/repl.test.ts::repl --foreground evaluates an expression, exits 0 on Ctrl+D, and leaves no node behind"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/repl.test.ts::repl --help prints usage and every documented option on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/repl.test.ts::repl usage errors exit 2 with the message on stderr and nothing on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/run.test.ts::run --connect without a running workspace, and run outside a project, exit 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/run.test.ts::run . starts the application as a workspace and returns 0; workspace stop ends it cleanly"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/run.test.ts::run Class main: delivers the program arguments as a List(String)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/run.test.ts::run Class selector runs the program: output on stdout, progress on stderr, exit 0, no node left"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/run.test.ts::run accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/run.test.ts::run with an unknown selector or class exits 1 with the error on stderr and nothing on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/attach.test.ts::workspace attach --port needs a --cookie, and cannot be combined with a name"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/attach.test.ts::workspace attach accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/attach.test.ts::workspace attach connects to the running workspace and exits 0 when input ends"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/attach.test.ts::workspace attach to an unknown or stopped workspace exits 1 and does not start one"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/create.test.ts::workspace create --background starts the node and reports its port"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/create.test.ts::workspace create accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/create.test.ts::workspace create registers a stopped workspace for the project and starts no node"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/create.test.ts::workspace create rejects a bad name with exit 1, and a missing name with exit 2"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/list.test.ts::workspace list --format json -v keeps stdout machine-readable (BT-5371)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5371"]
+
+[[test]]
+id = "cli/workspace/list.test.ts::workspace list --format json emits Zod-valid records that agree with the text table"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/list.test.ts::workspace list accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/list.test.ts::workspace list rejects an unknown --format with exit 2 and a usage error on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/list.test.ts::workspace list rejects an unknown --status with exit 2 like any other usage error (BT-5395)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5395 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5395"]
+
+[[test]]
+id = "cli/workspace/list.test.ts::workspace list shows running and stopped workspaces, with counts, and filters by --status and --project"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/list.test.ts::workspace list with none says so on stdout and exits 0; --format json is an empty array"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/logs.test.ts::workspace logs --follow streams until it is stopped, and --level rejects an unknown level"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/logs.test.ts::workspace logs --level error drops lower-severity lines without --log-format (BT-5392)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5392 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5392"]
+
+[[test]]
+id = "cli/workspace/logs.test.ts::workspace logs --path prints the log file path, and the file exists"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/logs.test.ts::workspace logs accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/logs.test.ts::workspace logs prints the workspace log on stdout, nothing on stderr, and changes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/logs.test.ts::workspace logs with a --log-format json --level filter drops lower-severity lines"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/logs.test.ts::workspace logs with no workspace for the directory, or an unknown name, exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/prune.test.ts::workspace prune --dry-run lists stopped workspaces and removes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/prune.test.ts::workspace prune --project only prunes workspaces whose project matches"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/prune.test.ts::workspace prune accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/prune.test.ts::workspace prune removes stopped workspaces' state and leaves a running one alone"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/prune.test.ts::workspace prune with nothing stopped says so on stdout and exits 0"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/status.test.ts::workspace status accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/status.test.ts::workspace status of a running workspace prints its details on stdout and exits 0"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/status.test.ts::workspace status of a stopped workspace says so, without a node, port or PID"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/status.test.ts::workspace status of an unknown workspace exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/stop.test.ts::workspace stop --force stops without a graceful shutdown, still leaving nothing behind"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/stop.test.ts::workspace stop accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/stop.test.ts::workspace stop on a stopped, unknown or ambiguous target exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/stop.test.ts::workspace stop stops a running workspace, reports on stdout, leaves no process, keeps its state"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/stop.test.ts::workspace stop with no name stops the current project's workspace"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/transcript.test.ts::workspace transcript accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/transcript.test.ts::workspace transcript of an unknown workspace exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/transcript.test.ts::workspace transcript stays connected to a running workspace until it is stopped"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
