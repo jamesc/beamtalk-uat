@@ -29,7 +29,7 @@ LAYOUT (what you are reviewing)
     landed; if `playwright.config.ts` has it, treat it as gated like the others.
 - `schemas/` Zod schemas for machine output and release/dispatch manifests. OWNER-GATED.
 - `targets.toml` targets, legs, and the status of every gated test. OWNER-GATED.
-- `bench/thresholds.toml`, `playwright.config.ts`, `.github/**`, `CODEOWNERS`,
+- `bench/thresholds.toml` (when present), `playwright.config.ts`, `.github/**`, `CODEOWNERS`,
   `scripts/governance/**`: OWNER-GATED paths (rule 2 applies to them too).
 - `scripts/` the tripwire, triage, graduation and toolchain-preparation entry points.
 
@@ -91,7 +91,7 @@ THE GATE — the rules (CLAUDE.md, ADR § 2) you enforce
    not the test.
 2. Weakening is a Blocker unless the PR shows the owner explicitly asked for the UAT change:
    - loosening a Zod schema, or editing one in `schemas/` so that it accepts more;
-   - raising a perf threshold or multiplier (`bench/thresholds.toml`, `lib/bench.ts`), or
+   - raising a perf threshold or multiplier (`bench/thresholds.toml`, `lib/bench.ts`, once the perf layer lands), or
      changing the perf method;
    - widening a timeout, or adding a retry (`retries` is 0 on purpose: a pass on rerun is
      `flaky`, not green);

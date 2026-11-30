@@ -10,7 +10,6 @@ import {
   Proc,
   Transcript,
   descendantsOf,
-  epmdExecutable,
   epmdNames,
   findEpmdUnder,
   findOnPath,
@@ -196,20 +195,21 @@ test('epmdNames reports an epmd whose `-names` fails as could-not-check, not as 
     const found = await epmdNames({ PATH: dir });
     expect(found.missing, found.raw).toBe(true);
     expect(found.names).toEqual([]);
-    expect(found.raw).toMatch(/bad option|-names/i);
+    expect(found.raw).toMatch(/bad option/i);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
 test('epmdNames treats "no epmd daemon running" as clean: nothing can be registered', async () => {
+  // POSIX only: the fake is a shell script, which execFile cannot launch on Windows.
+  if (process.platform === 'win32') return;
   const dir = await mkdtemp(join(tmpdir(), 'btuat-epmd-'));
   try {
-    // A fake epmd, written as JS and launched by a node-named shim is not portable; use the
-    // real epmd on a port nothing listens on, when this machine has Erlang.
-    const real = await epmdExecutable();
-    test.skip(!real, 'no epmd on this machine');
-    const found = await epmdNames({ ...process.env, ERL_EPMD_PORT: String(await allocatePort()) });
+    // What the real epmd prints, and how it exits, when no daemon runs on the port.
+    const exe = join(dir, 'epmd');
+    await writeFile(exe, '#!/bin/sh\necho "epmd: Cannot connect to local epmd" >&2\nexit 1\n', { mode: 0o755 });
+    const found = await epmdNames({ PATH: dir });
     expect(found.missing, found.raw).toBeFalsy();
     expect(found.names).toEqual([]);
   } finally {
