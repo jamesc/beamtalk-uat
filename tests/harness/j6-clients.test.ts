@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { Transcript, Uat, UatEnv } from '../../lib/index.ts';
 import { LspClient, positionOf } from '../../lib/lsp.ts';
 import { McpAgent, serverEnv } from '../../lib/mcp.ts';
-import { promptAfter, ReplSession, resultText } from '../../lib/repl.ts';
+import { firstPrompt, promptAfter, ReplSession, resultText } from '../../lib/repl.ts';
 import { McpFlushResult, McpTestRun, toolJson } from '../../schemas/mcp.ts';
 
 async function makeUat(): Promise<Uat> {
@@ -44,6 +44,26 @@ test('promptAfter ignores the prompt a line editor redraws while echoing, before
 test('resultText keeps a multi-line value and drops the echoed line', () => {
   const out = '> :sync\r\nReloaded 1 of 1 files\r\nClasses: Counter\r\n> ';
   expect(resultText(out, 2, promptAfter(out, 2))).toBe('Reloaded 1 of 1 files\nClasses: Counter');
+});
+
+test('promptAfter only takes a prompt at the start of a line: `=> 1` or `a -> b` in the output is not one', () => {
+  const out = '> :sync\r\nsrc/counter.bt -> Counter\r\nresult => 1\r\n\x1b[?2004h\x1b[32m> \x1b[0m';
+  const at = promptAfter(out, 2);
+  expect(at).toBe(out.lastIndexOf('> '));
+  expect(resultText(out, 2, at)).toBe('src/counter.bt -> Counter\nresult => 1');
+  // Still running: only `->`/`=>` so far, no prompt yet.
+  expect(promptAfter('> :sync\r\nsrc/counter.bt -> Counter\r\n', 2)).toBe(-1);
+});
+
+test('promptAfter accepts a prompt that ConPTY draws by moving the cursor to column 1', () => {
+  const out = 'c count\r\n\x1b[33m2\x1b[0m\x1b[7;1H\x1b[32m> ';
+  expect(promptAfter(out, 0)).toBe(out.length - 2);
+});
+
+test('firstPrompt finds the prompt at the start of the output or of a line, not inside the banner', () => {
+  expect(firstPrompt('> ')).toBe(0);
+  expect(firstPrompt('Type :help -> more\r\nConnected\r\n\x1b[32m> ')).toBe('Type :help -> more\r\nConnected\r\n\x1b[32m'.length);
+  expect(firstPrompt('Type :help -> more')).toBe(-1);
 });
 
 // A fake REPL: says whether it has a terminal, then reads a line at a time and prints its value.
@@ -112,6 +132,8 @@ process.stdin.on('data', (d) => {
     const msg = JSON.parse(buf.subarray(end + 4, end + 4 + len).toString());
     buf = buf.subarray(end + 4 + len);
     if (msg.method === 'initialize') send({ id: msg.id, result: { capabilities: { hoverProvider: true } } });
+    else if (msg.method === 'initialized') send({ id: 'cfg', method: 'workspace/configuration', params: { items: [{ section: 'a' }, { section: 'b' }] } });
+    else if (msg.id === 'cfg') send({ method: 'textDocument/publishDiagnostics', params: { uri: 'file:///cfg', diagnostics: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, message: JSON.stringify(msg.result) }] } });
     else if (msg.method === 'shutdown') send('params' in msg ? { id: msg.id, error: { code: -32602, message: 'shutdown has no params' } } : { id: msg.id, result: null });
     else if (msg.method === 'exit') { if (mode === 'honour-exit') process.exit(0); }
     else if (msg.method === 'textDocument/didChange') send({ method: 'textDocument/publishDiagnostics', params: { uri: msg.params.textDocument.uri, diagnostics: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, severity: 2, message: 'v' + msg.params.textDocument.version }] } });
@@ -138,6 +160,19 @@ for (const [mode, endInput, expected] of [
   });
 }
 
+test('LspClient answers workspace/configuration with one null per item, as an editor without settings does', async () => {
+  await withUat(async (uat) => {
+    const lsp = await LspClient.launch(uat, process.execPath, ['-e', FAKE_LSP, 'honour-exit'], uat.env.work);
+    try {
+      await lsp.initialize(uat.env.work);
+      const diags = await lsp.waitForDiagnostics('file:///cfg', 0, (d) => d.length > 0, 5_000);
+      expect(diags[0]!.message).toBe('[null,null]');
+    } finally {
+      await lsp.stop();
+    }
+  });
+});
+
 test('LspClient waits for the diagnostics published after a change', async () => {
   await withUat(async (uat) => {
     const lsp = await LspClient.launch(uat, process.execPath, ['-e', FAKE_LSP, 'honour-exit'], uat.env.work);
@@ -150,6 +185,10 @@ test('LspClient waits for the diagnostics published after a change', async () =>
       const diags = await lsp.waitForDiagnostics(uri, since, (d) => d.some((x) => x.message === 'v3'), 5_000);
       expect(diags[0]!.severity).toBe(2);
       await expect(lsp.waitForDiagnostics(uri, since, (d) => d.some((x) => x.message === 'v9'), 300)).rejects.toThrow(/no matching diagnostics/);
+      // Published diagnostics are in the transcript, for the failure bundle.
+      const { readdir, readFile } = await import('node:fs/promises');
+      const logs = await Promise.all((await readdir(uat.transcript.dir)).map((f) => readFile(join(uat.transcript.dir, f), 'utf8')));
+      expect(logs.join('')).toContain('[lsp] <- textDocument/publishDiagnostics {"uri":"file:///x.bt"');
     } finally {
       await lsp.stop();
     }
@@ -185,6 +224,7 @@ test('McpAgent completes the handshake with the SDK, calls a tool, and its close
     await writeFile(script, FAKE_MCP);
     const agent = await McpAgent.connect(uat, uat.env.work, { command: process.execPath, args: [script], timeoutMs: 10_000 });
     const pid = agent.pid;
+    expect(uat.procs.map((p) => p.pid), 'the server is a process the test tracks (teardown sweeps it)').toContain(pid);
     try {
       const r = await agent.call('evaluate', { code: '1 + 1' }, 10_000);
       expect(r.content).toEqual([{ type: 'text', text: 'got 1 + 1' }]);
@@ -194,6 +234,7 @@ test('McpAgent completes the handshake with the SDK, calls a tool, and its close
     expect(pid).toBeDefined();
     const { isAlive } = await import('../../lib/proc.ts');
     expect(isAlive(pid!)).toBe(false);
+    expect(uat.procs.find((p) => p.pid === pid)?.exited, 'ended by close(), not left to teardown').toBe(true);
   });
 });
 
@@ -202,6 +243,13 @@ test('toolJson reads the JSON text of a result, with or without the flush traile
   expect(McpFlushResult.parse(toolJson(flush)).files).toEqual(['/p/src/counter.bt']);
   expect(toolJson({ content: [{ type: 'text', text: '{"a":1}' }] })).toEqual({ a: 1 });
   expect(() => toolJson({ content: [{ type: 'text', text: 'Error: Unknown class: X' }] })).toThrow(/not a JSON document:\nError: Unknown class: X/);
+});
+
+test('McpToolResult rejects a text block without a string text, and keeps other block types', async () => {
+  const { McpToolResult } = await import('../../schemas/mcp.ts');
+  expect(() => McpToolResult.parse({ content: [{ type: 'text', text: { not: 'a string' } }] })).toThrow();
+  expect(() => McpToolResult.parse({ content: [{ type: 'text' }] })).toThrow();
+  expect(McpToolResult.parse({ content: [{ type: 'image', data: 'x', mimeType: 'image/png' }] }).content).toHaveLength(1);
 });
 
 test('McpTestRun checks the counts against the tests listed, and is strict', () => {

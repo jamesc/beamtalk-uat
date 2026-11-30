@@ -68,14 +68,18 @@ export class LspClient {
     const proc = await uat.spawn(cmd, args, { cwd, label: 'language server' });
     const conn = createMessageConnection(new StreamMessageReader(proc.child.stdout!), new StreamMessageWriter(proc.child.stdin!));
     const client = new LspClient(uat, proc, conn);
+    // A method with its own handler never reaches the catch-all below: transcribe it here.
     conn.onNotification('textDocument/publishDiagnostics', (p: { uri: string; version?: number; diagnostics: Diagnostic[] }) => {
       client.published.push(p);
+      void uat.transcript.write(`[lsp] <- textDocument/publishDiagnostics ${show(p, 2000)}\n`);
     });
     conn.onNotification((method: string, params: unknown) => {
       void uat.transcript.write(`[lsp] <- ${method} ${show(params, 500)}\n`);
     });
     // The server registers capabilities and may ask to apply edits; an editor answers both.
     conn.onRequest('client/registerCapability', () => null);
+    // No settings: one null per item asked for, as an editor without them answers.
+    conn.onRequest('workspace/configuration', (p: { items?: unknown[] }) => (p?.items ?? []).map(() => null));
     conn.onRequest('workspace/applyEdit', () => ({ applied: false, failureReason: 'beamtalk-uat applies no edits' }));
     conn.onRequest((method: string) => {
       void uat.transcript.write(`[lsp] <- request ${method} (answered null)\n`);

@@ -32,7 +32,8 @@ import { ReplSession } from '../../lib/repl.ts';
 import { McpFlushResult, McpTestRun, toolJson, toolText } from '../../schemas/mcp.ts';
 
 const TAGS = ['@max-otp', '@j6'];
-const SLOW = { timeoutMs: 180_000 };
+// Step budgets: each a hang guard, kept so a whole test fits Playwright's per-test timeout.
+const SLOW = { timeoutMs: 120_000 };
 
 /**
  * Stop the workspaces of the project at `dir` (as a user does) and return what is left of
@@ -41,7 +42,7 @@ const SLOW = { timeoutMs: 180_000 };
  */
 async function stopWorkspace(uat: Uat, dir: string): Promise<{ stop: RunResult; left: { procs: string[]; names: string[] } }> {
   const own = await ownWorkspaceIds(uat, dir).catch(() => []);
-  const stop = await uat.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: 60_000 });
+  const stop = await uat.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: 45_000 });
   return { stop, left: await remainingWorkspaceProcs(uat, 15, own) };
 }
 
@@ -53,7 +54,7 @@ test('J6: REPL :sync hot-reloads an edited class into the same running actor, wh
   let repl: ReplSession | undefined;
   let done = false;
   try {
-    repl = await uat.step('beamtalk repl starts and shows a prompt', async () => ReplSession.start(uat, ['repl'], { cwd: dir, timeoutMs: 150_000 }), SLOW);
+    repl = await uat.step('beamtalk repl starts and shows a prompt', async () => ReplSession.start(uat, ['repl'], { cwd: dir, timeoutMs: 110_000 }), SLOW);
     const r = repl;
 
     await uat.step('spawn a Counter and send it messages', async () => {
@@ -75,8 +76,8 @@ test('J6: REPL :sync hot-reloads an edited class into the same running actor, wh
     });
 
     await uat.step(':sync reloads the edited file', async () => {
-      await r.eval(':sync', 120_000);
-    }, SLOW);
+      await r.eval(':sync', 90_000);
+    }, { timeoutMs: 100_000 });
 
     await uat.step('the same actor kept its state and runs the new code', async () => {
       expect(await r.eval('c pid =:= before'), 'the actor after :sync is the one spawned before it').toBe('true');
@@ -92,7 +93,7 @@ test('J6: REPL :sync hot-reloads an edited class into the same running actor, wh
     done = true;
   } finally {
     await repl?.stop();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 120_000 });
+    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
@@ -120,7 +121,7 @@ test('J6: an agent evaluates, saves a method, tests it and flushes it to disk ov
   let agent: McpAgent | undefined;
   let done = false;
   try {
-    agent = await uat.step('the SDK client connects to beamtalk-mcp --start', async () => McpAgent.connect(uat, dir, { timeoutMs: 150_000 }), SLOW);
+    agent = await uat.step('the SDK client connects to beamtalk-mcp --start', async () => McpAgent.connect(uat, dir, { timeoutMs: 110_000 }), SLOW);
     const a = agent;
 
     await uat.step('the workspace --start booted already has the project\'s classes', async () => {
@@ -172,7 +173,7 @@ test('J6: an agent evaluates, saves a method, tests it and flushes it to disk ov
     done = true;
   } finally {
     await agent?.close();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 120_000 });
+    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
@@ -180,9 +181,9 @@ test('J6: an agent evaluates, saves a method, tests it and flushes it to disk ov
   }
 
   await uat.step('the flushed source builds and the test passes from disk (beamtalk test)', async () => {
-    const r = await uat.bt(['test'], { cwd: dir, ...SLOW });
+    const r = await uat.bt(['test'], { cwd: dir, timeoutMs: 90_000 });
     expect(r.code, r.stdout + r.stderr).toBe(0);
-  }, { timeoutMs: 200_000 });
+  }, { timeoutMs: 100_000 });
 });
 
 test('J6: MCP test and flush results carry structured content', { tag: TAGS }, async ({ uat }) => {
@@ -192,7 +193,7 @@ test('J6: MCP test and flush results carry structured content', { tag: TAGS }, a
   let agent: McpAgent | undefined;
   let done = false;
   try {
-    agent = await uat.step('the SDK client connects to beamtalk-mcp --start', async () => McpAgent.connect(uat, dir, { timeoutMs: 150_000 }), SLOW);
+    agent = await uat.step('the SDK client connects to beamtalk-mcp --start', async () => McpAgent.connect(uat, dir, { timeoutMs: 110_000 }), SLOW);
     const a = agent;
     await uat.step('load_project with tests', async () => {
       const r = await a.call('load_project', { path: '.', include_tests: true });
@@ -215,7 +216,7 @@ test('J6: MCP test and flush results carry structured content', { tag: TAGS }, a
     done = true;
   } finally {
     await agent?.close();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 120_000 });
+    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
@@ -229,7 +230,7 @@ test('J6: MCP test on a test file that does not exist is an error, not a green r
   let agent: McpAgent | undefined;
   let done = false;
   try {
-    agent = await uat.step('the SDK client connects to beamtalk-mcp --start', async () => McpAgent.connect(uat, dir, { timeoutMs: 150_000 }), SLOW);
+    agent = await uat.step('the SDK client connects to beamtalk-mcp --start', async () => McpAgent.connect(uat, dir, { timeoutMs: 110_000 }), SLOW);
     const a = agent;
     await uat.step('test { file: "test/no_such_test.bt" } is an error', async () => {
       const r = await a.call('test', { file: 'test/no_such_test.bt' });
@@ -239,7 +240,7 @@ test('J6: MCP test on a test file that does not exist is an error, not a green r
     done = true;
   } finally {
     await agent?.close();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 120_000 });
+    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
@@ -314,10 +315,10 @@ test('J6: the LSP in workspace mode reports a type error, hovers, completes, out
   let done = false;
   try {
     await uat.step('the project has a running workspace (beamtalk repl, then :exit), with the dependency loaded', async () => {
-      repl = await ReplSession.start(uat, ['repl'], { cwd: dir, timeoutMs: 150_000 });
+      repl = await ReplSession.start(uat, ['repl'], { cwd: dir, timeoutMs: 110_000 });
       expect(await repl.eval('Geometry area', 60_000), 'the dependency\'s Square is loaded in the workspace').toBe('9');
       expect(await repl.exit(30_000)).toBe(0);
-    }, { timeoutMs: 240_000 });
+    }, { timeoutMs: 180_000 });
 
     lsp = await LspClient.spawn(uat, dir);
     const l = lsp;
@@ -368,7 +369,7 @@ test('J6: the LSP in workspace mode reports a type error, hovers, completes, out
   } finally {
     await lsp?.stop();
     await repl?.stop();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 120_000 });
+    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });

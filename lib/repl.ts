@@ -147,14 +147,34 @@ sys.exit(windows() if os.name == "nt" else posix())
 /** The prompt the REPL draws when it is ready for a line. */
 export const PROMPT = '> ';
 
+/** Escapes the terminal may put between a line start and the prompt (CR, colour, cursor). */
+const NOISE = String.raw`(?:\r|\x1b\[[0-9;?]*[A-Za-z])*`;
+/** A line start: a line break, or (ConPTY repaints) the cursor moved to column 1. */
+const LINE_START = String.raw`(?:\n|\x1b\[[0-9]+;1H)`;
+
+/** The index of the first `prompt` at a line start, at or after `from`; -1 if none. */
+function promptAtLineStart(output: string, from: number, prompt: string): number {
+  const re = new RegExp(LINE_START + NOISE + prompt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+  re.lastIndex = from;
+  const m = re.exec(output);
+  return m ? m.index + m[0].length - prompt.length : -1;
+}
+
 /**
- * Where the next prompt starts in `output`, searching from `from`: the first {@link
- * PROMPT} after a line break, so the line editor redrawing the prompt while it echoes
- * the typed line (no line break) does not count. -1 when it has not appeared yet.
+ * Where the next prompt starts in `output`, searching from `from`: the first {@link PROMPT}
+ * at the START of a line (escapes aside) after the first line break at or after `from`. So
+ * neither the line editor redrawing the prompt while it echoes the typed line (no line
+ * break) nor a `> ` inside printed output (`=> 1`, `a -> b`) counts. -1 until it appears.
  */
 export function promptAfter(output: string, from: number, prompt = PROMPT): number {
   const nl = output.indexOf('\n', from);
-  return nl < 0 ? -1 : output.indexOf(prompt, nl);
+  return nl < 0 ? -1 : promptAtLineStart(output, nl, prompt);
+}
+
+/** The first prompt of a session: {@link PROMPT} at the very start of the output or of a line. */
+export function firstPrompt(output: string, prompt = PROMPT): number {
+  const at = promptAtLineStart(`\n${output}`, 0, prompt);
+  return at < 0 ? -1 : at - 1;
 }
 
 /**
@@ -213,8 +233,8 @@ export class ReplSession {
   private async waitForPrompt(from: number, timeoutMs: number, what: string): Promise<number> {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      // The very first prompt has no submitted line before it: any prompt counts.
-      const at = from === 0 ? this.output.indexOf(PROMPT) : promptAfter(this.output, from);
+      // The very first prompt has no submitted line before it.
+      const at = from === 0 ? firstPrompt(this.output) : promptAfter(this.output, from);
       if (at >= 0) return at;
       if (this.proc.exited) throw new Error(`the REPL exited (code ${this.proc.exitCode}) before ${what}\n${this.tail()}`);
       if (Date.now() > deadline) throw new Error(`no prompt within ${timeoutMs}ms after ${what}\n${this.tail()}`);

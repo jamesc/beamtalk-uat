@@ -15,7 +15,8 @@ export const McpTextContent = z.object({ type: z.literal('text'), text: z.string
 
 /** The parts of an MCP `CallToolResult` J6 relies on (the SDK validates the envelope). */
 export const McpToolResult = z.object({
-  content: z.array(z.union([McpTextContent, z.object({ type: z.string() }).loose()])).min(1),
+  // A `text` block must be a well-formed text block; any other block type is kept as is.
+  content: z.array(z.union([McpTextContent, z.object({ type: z.string().refine((t) => t !== 'text', { message: 'a text block needs a string `text`' }) }).loose()])).min(1),
   isError: z.boolean().optional(),
   structuredContent: z.record(z.string(), z.unknown()).optional(),
 });
