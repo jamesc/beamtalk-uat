@@ -15,7 +15,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFile
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BENCHMARKS, loadThresholds } from '../lib/bench.ts';
-import { buildPerfReport, perfArtifact, perfTriageLegs, type PerfLegInput } from '../lib/perf-report.ts';
+import { buildPerfReport, perfArtifactDir, perfTriageLegs, type PerfLegInput } from '../lib/perf-report.ts';
 import { loadTargets } from '../lib/targets.ts';
 import { TargetName } from '../schemas/index.ts';
 
@@ -55,7 +55,7 @@ const out = process.env.OUT_DIR || 'perf-out';
 mkdirSync(out, { recursive: true });
 
 const inputs: PerfLegInput[] = matrix.include.map((leg) => {
-  const dir = join(artifacts, perfArtifact(leg));
+  const dir = perfArtifactDir(artifacts, leg, matrix.include.length);
   const records: Record<string, string> = {};
   const recDir = join(dir, 'bench');
   if (existsSync(recDir) && lstatSync(recDir).isDirectory()) {

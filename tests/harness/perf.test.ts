@@ -16,7 +16,7 @@ import { classify } from '../../lib/classify.ts';
 import { runVerdict } from '../../lib/gate-result.ts';
 import { UatEnv } from '../../lib/env.ts';
 import { Uat } from '../../lib/index.ts';
-import { buildPerfReport, CI_RUNNER_CLASS, PERF_FILE, perfArtifact, perfTriageLegs, testIdFor, type PerfLegInput } from '../../lib/perf-report.ts';
+import { buildPerfReport, CI_RUNNER_CLASS, PERF_FILE, perfArtifact, perfArtifactDir, perfTriageLegs, testIdFor, type PerfLegInput } from '../../lib/perf-report.ts';
 import { loadBaseline, prepareBaseline, replTimings, runBenchmark, Side } from '../../lib/perf.ts';
 import { findProcessesMentioning, Transcript } from '../../lib/proc.ts';
 import { runInPty } from '../../lib/pty.ts';
@@ -231,6 +231,17 @@ test('the report is incomplete when a benchmark did not run or left no record, a
   const none = buildPerfReport([{ leg: LEG, records: {} }], loadTargets(), NONE);
   expect(none.legs[0]!.errors[0]).toMatch(/no report\.json/);
   expect(none.complete).toBe(false);
+});
+
+test('a leg artifact is found in its own directory, or in the root when it was the only one downloaded', () => {
+  const leg = { target: 'linux-x86_64', otp_role: 'min' } as const;
+  const has = (paths: string[]) => (p: string) => paths.includes(p.replace(/\\/g, '/'));
+  expect(perfArtifactDir('a', leg, 2, has(['a/perf-report-linux-x86_64-otpmin']))).toBe(join('a', 'perf-report-linux-x86_64-otpmin'));
+  // download-artifact with a pattern that matched ONE artifact extracts it into `a` itself
+  expect(perfArtifactDir('a', leg, 1, has(['a/report.json']))).toBe('a');
+  expect(perfArtifactDir('a', leg, 1, has(['a/bench']))).toBe('a');
+  // with several legs a file in the root is never one leg's
+  expect(perfArtifactDir('a', leg, 2, has(['a/report.json']))).toBe(join('a', 'perf-report-linux-x86_64-otpmin'));
 });
 
 test('the run verdict: a failed perf verdict fails the run; an unobserved one is inconclusive; a failed incubating leg job is neither', () => {

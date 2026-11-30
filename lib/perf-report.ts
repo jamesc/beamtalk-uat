@@ -20,6 +20,8 @@ import { evaluateLeg, renderLeg, type GateResult, type PlaywrightReport } from '
 import type { MatrixLeg } from './resolve.ts';
 import { gatesOn, ISOLATED_SUITES, statusOn, type TargetsFile } from './targets.ts';
 import type { BenchRecord, ThresholdsFile } from '../schemas/index.ts';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 export const PERF_FILE = ISOLATED_SUITES.perf.file;
 /** The runner class perf.yml declares (BEAMTALK_UAT_RUNNER_CLASS) and the report judges with. */
@@ -27,6 +29,19 @@ export const CI_RUNNER_CLASS = 'github-hosted';
 
 /** The artifact a perf leg uploads; perf.yml builds the same name. */
 export const perfArtifact = (leg: Pick<MatrixLeg, 'target' | 'otp_role'>) => `perf-report-${leg.target}-otp${leg.otp_role}`;
+
+/**
+ * Where a leg's artifact landed under `root` (actions/download-artifact with `pattern`): its
+ * own `<artifact>/` directory, except when the pattern matched exactly ONE artifact, which
+ * download-artifact extracts into `root` itself. A one-leg matrix (ci.yml's perf check) is
+ * that case.
+ */
+export function perfArtifactDir(root: string, leg: Pick<MatrixLeg, 'target' | 'otp_role'>, legs: number, exists: (p: string) => boolean = existsSync): string {
+  const own = join(root, perfArtifact(leg));
+  if (exists(own)) return own;
+  if (legs === 1 && (exists(join(root, 'report.json')) || exists(join(root, 'bench')))) return root;
+  return own;
+}
 
 /** The test that measures `benchmark` (its title starts with `<benchmark>: `). */
 export function testIdFor(benchmark: string, targets: TargetsFile): string | undefined {
