@@ -1,0 +1,29 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# User-level performance thresholds (ADR 0154 § 8, BT-5321).
+# OWNER-GATED (CODEOWNERS): raising a threshold or a multiplier is weakening (CLAUDE.md
+# rule 2) and needs the owner. The method itself (2 warmup + 5 measured runs, nearest-rank
+# p75, the gated targets) is in lib/bench.ts, whose constants the governance tripwire watches.
+#
+# The gate:  p75 <= threshold[benchmark][target] x multiplier[runner_class]
+#
+# REPORT-ONLY UNTIL CALIBRATED. Every benchmark is report-only while it has no threshold for
+# the target, or the runner class has no multiplier. Calibration (BT-5321b): after 10
+# report-only nightlies, a PR proposes each threshold as the observed p75 x 1.25, rounded up
+# (lib/bench.ts proposeThreshold), plus the [multiplier] values, and the owner approves it.
+# Only linux-x86_64 and macos-arm64 ever gate (lib/bench.ts GATED_TARGETS); macos-x86_64
+# and windows-x86_64 stay report-only.
+#
+# Format (milliseconds; a benchmark name that is not in lib/bench.ts BENCHMARKS is an error):
+#
+#   [multiplier]
+#   github-hosted = 1.0          # the runner class perf.yml declares
+#
+#   [threshold."compile.cold"]
+#   linux-x86_64 = 12000
+#   macos-arm64 = 9000
+
+[multiplier]
+
+[threshold]
