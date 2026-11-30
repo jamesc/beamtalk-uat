@@ -11,21 +11,25 @@
     "test:harness": "playwright test --project=harness",
     "test:smoke": "playwright test --project=smoke",
     "install-toolchain": "tsx scripts/prepare-toolchain.ts",
-    "uat": "npm run install-toolchain && playwright test --project=smoke --project=cli --project=journeys --project=editors --grep-invert @thirdparty",
-    "uat:local": "playwright test --project=smoke --project=cli --project=journeys --project=editors --grep-invert \"@thirdparty|@install\"",
+    "uat": "npm run install-toolchain && playwright test --project=smoke --project=cli --project=journeys --project=editors --project=adversarial --grep-invert @thirdparty",
+    "uat:local": "playwright test --project=smoke --project=cli --project=journeys --project=editors --project=adversarial --grep-invert \"@thirdparty|@install\"",
     "test:journeys": "playwright test --project=journeys --grep-invert @thirdparty",
     "resolve": "tsx scripts/resolve.ts",
     "uat:j9": "npm run install-toolchain && playwright test --project=journeys --grep @j9",
     "uat:j3": "npm run install-toolchain && playwright test --project=journeys --grep @j3",
+    "uat:adv": "npm run install-toolchain && playwright test --project=adversarial --grep-invert @thirdparty",
+    "uat:adv-isolated": "npm run install-toolchain && playwright test --project=adversarial --grep @adv",
     "uat:perf": "npm run install-toolchain && tsx scripts/prepare-baseline.ts && playwright test --project=bench --grep @perf --workers=1 --global-timeout=9000000"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/test": "1.57.0",
     "@types/node": "22.19.0",
     "@vscode/test-electron": "2.5.2",
     "smol-toml": "1.5.2",
     "tsx": "4.21.0",
     "typescript": "5.9.3",
+    "vscode-jsonrpc": "10.0.0",
     "zod": "4.1.12"
   }
 }

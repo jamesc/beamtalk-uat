@@ -186,6 +186,25 @@ token permission or a secret, and never pass `secrets:` to `j9.yml`. A J9 red na
 the Bug with the package's tag and commit, and say whether it looks `toolchain` or
 `downstream` (ADR § 11).
 
+**Adversarial tests that point the toolchain at a malicious registry or index entry**
+(BT-5319) are isolated the same way, one TEST at a time rather than one file:
+`isolated = "adv"` in `targets.toml`, tagged `@thirdparty` and `@adv`
+(`ISOLATED_TEST_SUITES`, `lib/targets.ts`), run on `[[adv.leg]]` in j9.yml with
+`--project=adversarial --grep @adv`. Their fixtures are local (a local-directory index, a
+local git remote, `lib/adversarial.ts`); never send an injection payload to a real service.
+Every `deps add`/`deps update`, and anything using `localRegistry`/`bareRemote` or
+`BEAMTALK_REGISTRY`, belongs in such a test (`tests/harness/j3.test.ts` checks it).
+
+## Adversarial layer (BT-5319, ADR § 7)
+
+`tests/adversarial/` (project `adversarial`, gated) has one file per category: path
+traversal, injection, signals and atomic writes, locks, concurrency and hot reload under
+load, exhaustion and corrupt state. Every test lands `incubating`. The **fast subset is
+chosen in `targets.toml`**: `fast = true` on the entry, and the test carries `@fast`
+exactly then (`tests/harness/adversarial.test.ts`); it runs in edge-fast, the rest in every
+gate run (nightly included). An isolated test (`isolated = "adv"`) cannot be fast: the fast
+set excludes `@thirdparty`. `release --output /` runs only in CI (a disposable runner).
+
 ## User-level perf (`lib/bench.ts`, ADR § 8, BT-5321)
 
 `tests/bench/perf.test.ts` (project `bench`) holds the 14 measurements. They run **only** in
@@ -273,7 +292,8 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
 **skipped** cleanly; a missing pinned version or `latest` fails loudly.
 
 - Tests live under `tests/`: `cli/` (Layer 1, one file per command, path mirroring it),
-  `journeys/` (Layer 2: J1, J2, J4, the interim LSP/MCP tests) and `smoke/` are **gated** (the
+  `journeys/` (Layer 2: J1, J2, J4, the interim LSP/MCP tests), `adversarial/` (ADR § 7, one
+  file per category, BT-5319) and `smoke/` are **gated** (the
   Playwright projects in `GATED_PROJECTS`, `lib/targets.ts`; listed in `targets.toml`);
   `promotion/` is J1 unflagged, run only by `post-promotion.yml` (listed in `targets.toml`,
   never a gate project); `bench/` is user-level perf, run only by `perf.yml` (project `bench`,
@@ -302,9 +322,13 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
   so it cannot run with `local:<path>`; `just uat-local` leaves it out (`@install`).
 - **J2** asserts the documented `run .` contract: it starts a background workspace and
   returns; it is stopped with `workspace stop`. (ADR 0154's "Ctrl+C" step was wrong; BT-5372.)
-- The LSP and MCP clients are **hand-rolled** (`lib/rpc.ts`) on purpose: a generic
-  JSON-RPC library could paper over a framing bug in the toolchain under test. Do not
-  swap one in. BT-5322 moves these tests into J6.
+- The interim LSP and MCP tests (`j6-interim`) use **hand-rolled** clients (`lib/rpc.ts`)
+  on purpose: a generic JSON-RPC library could paper over a framing bug in the toolchain
+  under test. Do not swap one in there. **J6** (`j6-live-dev`, BT-5322) is the one place
+  that uses the *real* clients, as ADR § 4 asks: the official MCP SDK (`lib/mcp.ts`) and
+  `vscode-jsonrpc` (`lib/lsp.ts`), plus an interactive terminal (`lib/repl.ts`: a pty, or
+  ConPTY on Windows). Keep those libraries out of every other test. j6-interim stays until
+  the J6 tests graduate (owner decision).
 - A red caused by a toolchain bug stays red: file the Bug, mark that one test
   `incubating` in `targets.toml` with the issue linked (see BT-5370, BT-5371), and leave the
   assertion alone.

@@ -139,26 +139,42 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
         BT_UAT_WANT_LINE: String(BROKEN_LINE),
       });
       let runError: unknown;
+      // Bounded inside the step so a stall reports where the host got to (its `stage`), not just a hang guard.
+      const LAUNCH_BUDGET_MS = 5 * 60_000;
+      let budget: NodeJS.Timeout | undefined;
       try {
-        await runTests({
-          vscodeExecutablePath: code,
-          extensionDevelopmentPath: HOST,
-          extensionTestsPath: join(HOST, 'run.cjs'),
-          extensionTestsEnv: env,
-          launchArgs: [
-            project,
-            '--extensions-dir', extensionsDir,
-            '--user-data-dir', userDataDir,
-            '--disable-workspace-trust',
-            '--disable-gpu',
-            '--disable-updates',
-            '--skip-welcome',
-            '--skip-release-notes',
-            ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
-          ],
-        });
+        await Promise.race([
+          runTests({
+            vscodeExecutablePath: code,
+            extensionDevelopmentPath: HOST,
+            extensionTestsPath: join(HOST, 'run.cjs'),
+            extensionTestsEnv: env,
+            launchArgs: [
+              project,
+              '--extensions-dir', extensionsDir,
+              '--user-data-dir', userDataDir,
+              '--disable-workspace-trust',
+              '--disable-gpu',
+              '--disable-updates',
+              '--skip-welcome',
+              '--skip-release-notes',
+              ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+              // The test's HOME is a throwaway dir with no login keychain: without a mock one, Chromium
+              // on macOS can block on keychain access before the extension host ever runs.
+              ...(process.platform === 'darwin' ? ['--use-mock-keychain', '--password-store=basic'] : []),
+            ],
+          }),
+          new Promise<never>((_, reject) => {
+            budget = setTimeout(() => reject(new Error(`VS Code did not finish within ${LAUNCH_BUDGET_MS / 1000}s`)), LAUNCH_BUDGET_MS);
+          }),
+        ]);
       } catch (e) {
         runError = e;
+      } finally {
+        clearTimeout(budget);
+      }
+      if (runError && !existsSync(resultFile)) {
+        throw new Error(`VS Code never ran the host script (it never wrote ${resultFile}): ${String(runError)}`);
       }
       expect(existsSync(resultFile), `VS Code never wrote ${resultFile}: ${String(runError)}`).toBe(true);
       if (runError) throw new Error(`VS Code exited abnormally (${String(runError)}); the host last reported: ${await readFile(resultFile, 'utf8')}`);

@@ -243,6 +243,28 @@ test('--upgrade-from reports an unmigrated shape bump as an error', TAGS, async 
   }, BUILD_STEP);
 });
 
+// BT-5406's permanent regression test (found by the adversarial layer, BT-5319): an operator
+// starts the node, waits for `ping`, then calls `rpc` on the release's OWN class (`Counter`,
+// not the built-in `Beamtalk`). The first rpc after the first pong must reach it.
+// `@max-otp` but not yet `@fast`: ci.yml's required "Smoke vs edge" check runs the `@fast`
+// journeys with no gate result, so a test red on a filed Bug there would fail every PR. Tag it
+// `@fast` (like the other J4 tests) when BT-5406 ships.
+test('once ping answers, rpc reaches the release\'s own classes (BT-5406)', { tag: '@max-otp' }, async ({ uat }) => {
+  const { project, env } = await setup(uat);
+  const rel = await uat.step('beamtalk release', () => build(uat, project, env), BUILD_STEP);
+  await onPrivateEpmd(uat, env);
+  const node = await uat.step('start: foreground in the background, until ping answers', () => start(rel), START_STEP);
+  try {
+    await uat.step('the first rpc after pong reaches Counter (a class of the release)', async () => {
+      const r = await rel.rpc('Counter spawn');
+      expect(r.code, r.stdout + r.stderr).toBe(0);
+      expect(r.stdout).toContain("'Counter'");
+    });
+  } finally {
+    await uat.step('stop: the node exits cleanly', () => stop(rel, node));
+  }
+});
+
 // Hot relup is not tested (ADR 0125 § 2.1): the supported upgrade is a restart.
 // Red on Windows until BT-5381: the epmd the 1.0 node started runs from
 // <deploy>\erts-*\bin and keeps the directory locked, so the 1.1 release cannot replace it.

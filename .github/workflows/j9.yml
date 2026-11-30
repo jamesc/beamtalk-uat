@@ -5,8 +5,11 @@
 # ==============================================================================================
 # J9 builds and tests every registry package at its latest tag and default branch with the
 # candidate toolchain; J3 builds and runs an app on a registry package (buccaneer). That is
-# THIRD-PARTY CODE (a package's build, tests and native deps are its author's), so these
-# jobs, one per matrix leg (a J9 shard or a J3 leg, `matrix.suite`, its tag in `matrix.grep`):
+# THIRD-PARTY CODE (a package's build, tests and native deps are its author's). The
+# adversarial tests that point the toolchain at a malicious registry or index entry
+# (BT-5319, `isolated = "adv"` in targets.toml) feed it hostile input the same way. So these
+# jobs, one per matrix leg (a J9 shard, a J3 leg or an adversarial leg, `matrix.suite`, its
+# tag in `matrix.grep`, its Playwright project in `matrix.project`):
 #
 #   * run with `permissions: {}`: the job token can do nothing;
 #   * receive no secrets: a caller must not pass `secrets:` (and nothing here reads one);
@@ -23,6 +26,8 @@
 # unprivileged user or a container for the test step) is BT-5380.
 #
 # Called by gate.yml (nightly, release, weekly) and edge-hourly.yml.
+# An adversarial leg runs the `adversarial` project's `@adv` tests (local malicious fixtures
+# only: a local-directory registry, a bare-git remote; never a real external service).
 
 name: J9 canaries (isolated)
 
@@ -96,22 +101,25 @@ jobs:
       # The run budget is J9's own: four tests in order over this shard's slice of the
       # index (on linux today, ~2 min each for ~3 packages), well inside the job timeout.
       # A J3 leg runs J3's two tests (each bounded by its own 12-min budget) in the same budget.
-      # The leg's tag comes from the resolve job (trusted), via the environment, never inline.
+      # An adversarial leg runs the isolated adversarial tests (BT-5319), each on its own step guards.
+      # The leg's tag and project come from the resolve job (trusted), via the environment, never inline.
       - name: Run ${{ matrix.suite || 'j9' }} (third-party code from here on)
         shell: bash
         env:
           SUITE_GREP: ${{ matrix.grep }}
+          SUITE_PROJECT: ${{ matrix.project || 'journeys' }}
         run: |
-          case "$SUITE_GREP" in @j9|@j3) ;; *) echo "::error::unexpected isolated grep '$SUITE_GREP'"; exit 1 ;; esac
-          npx playwright test --project=journeys --grep "$SUITE_GREP" --trace off --global-timeout=4500000 \
+          case "$SUITE_GREP" in @j9|@j3|@adv) ;; *) echo "::error::unexpected isolated grep '$SUITE_GREP'"; exit 1 ;; esac
+          case "$SUITE_PROJECT" in journeys|adversarial) ;; *) echo "::error::unexpected isolated project '$SUITE_PROJECT'"; exit 1 ;; esac
+          npx playwright test --project="$SUITE_PROJECT" --grep "$SUITE_GREP" --trace off --global-timeout=4500000 \
             || echo "playwright exited $? -- the report job decides"
 
       - name: Upload JUnit and report (data for the report job)
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          # lib/j9-report.ts legArtifact: `j3-` before the target for a J3 leg.
-          name: j9-report-${{ matrix.suite == 'j3' && 'j3-' || '' }}${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}of${{ matrix.shards }}
+          # lib/j9-report.ts legArtifact: `<suite>-` before the target for a J3 or adversarial leg.
+          name: j9-report-${{ matrix.suite && matrix.suite != 'j9' && format('{0}-', matrix.suite) || '' }}${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}of${{ matrix.shards }}
           path: |
             test-results/report.json
             test-results/junit-*.xml
