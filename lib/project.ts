@@ -71,6 +71,26 @@ export function scopeWorkspaceNames(names: string[], own?: string[]): string[] {
   return names.filter((n) => n.includes('beamtalk_workspace') && (!mine || mine.includes(n)));
 }
 
+/** Workspace ids in the JSON of `beamtalk workspace list --format json`; none when it is not that. */
+export function parseWorkspaceIds(json: string): string[] {
+  try {
+    const rows = JSON.parse(json) as unknown;
+    return Array.isArray(rows) ? rows.flatMap((r) => (typeof (r as { workspace_id?: unknown })?.workspace_id === 'string' ? [(r as { workspace_id: string }).workspace_id] : [])) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The ids of the workspaces of the project at `cwd` (what this test created and is about to
+ * stop), for scoping the "nothing left behind" check to them (BT-5396). Call it while they
+ * still exist. Empty when the listing fails: the check then stays unscoped.
+ */
+export async function ownWorkspaceIds(uat: Uat, cwd: string): Promise<string[]> {
+  const r = await uat.bt(['workspace', 'list', '--format', 'json', '--project', cwd], { cwd });
+  return r.code === 0 ? parseWorkspaceIds(r.stdout) : [];
+}
+
 /**
  * Workspace epmd registrations visible in `env` (only those of `own` workspace ids, when given).
  * When no epmd can be found, or `epmd -names` fails, it cannot say "nothing registered", so it

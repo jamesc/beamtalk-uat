@@ -17,7 +17,7 @@
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, remainingWorkspaceProcs, runInPty, scaffold, test, writeSource, type RunResult } from '../../lib/index.ts';
+import { expect, ownWorkspaceIds, remainingWorkspaceProcs, runInPty, scaffold, test, writeSource, type RunResult } from '../../lib/index.ts';
 import { pathKey, pathWithout } from '../../lib/otp.ts';
 import { findOnPath } from '../../lib/proc.ts';
 
@@ -122,6 +122,9 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
   }, BUILD);
 
   let stop: RunResult | undefined;
+  // This test's workspace ids: the epmd check below is scoped to them, because workspace nodes
+  // share the default epmd with every other test (BT-5396). Empty (listing failed): unscoped.
+  let own: string[] = [];
   try {
     await uat.step('run . starts the application and returns exit 0 (documented service mode)', async () => {
       const r = await uat.bt(['run', '.'], { cwd: dir, ...SLOW });
@@ -152,6 +155,7 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
     }, { timeoutMs: 240_000 });
   } finally {
     // Best effort: a failed `run .` must stay the reported failure, so nothing is asserted here.
+    own = await ownWorkspaceIds(uat, dir).catch(() => []);
     stop = await uat.step('workspace stop', async () => uat.bt(['workspace', 'stop'], { cwd: dir, ...SLOW }), { timeoutMs: 200_000 });
   }
 
@@ -160,7 +164,7 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
   });
 
   await uat.step('stop left no BEAM process and no epmd registration', async () => {
-    const { procs, names } = await remainingWorkspaceProcs(uat);
+    const { procs, names } = await remainingWorkspaceProcs(uat, 15, own);
     expect(procs, 'processes still running').toEqual([]);
     expect(names, 'epmd registrations still present').toEqual([]);
   });

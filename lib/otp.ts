@@ -159,8 +159,8 @@ export function otpBinCandidates(
  * what it is, so a directory named 27 that holds another release is skipped.
  */
 export async function findOtpBin(major: number, opts: Parameters<typeof otpBinCandidates>[1] = {}): Promise<string | undefined> {
+  const base = opts.env ?? process.env;
   for (const bin of otpBinCandidates(major, opts)) {
-    const base = opts.env ?? process.env;
     const env = { ...base, ...prependPath(base, [bin]) };
     if ((await detectOtpMajor(env).catch(() => undefined)) === major) return bin;
   }

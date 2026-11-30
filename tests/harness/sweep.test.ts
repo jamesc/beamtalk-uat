@@ -149,3 +149,17 @@ test('scopeWorkspaceNames: a foreign workspace is ignored, the test\'s own leak 
   // An empty list is "none recorded": it must not hide a real leak.
   expect(scopeWorkspaceNames(names, [])).toEqual(['beamtalk_workspace_mine', 'beamtalk_workspace_other']);
 });
+
+// J2, J6 and J3 scope their "nothing left behind" check to the workspaces of their own project.
+test('parseWorkspaceIds reads ids from the list JSON; anything else is none (so the check stays unscoped)', async () => {
+  const { parseWorkspaceIds, scopeWorkspaceNames } = await import('../../lib/project.ts');
+  expect(parseWorkspaceIds('[{"workspace_id":"8cbe25c6928d","status":"running"},{"workspace_id":"ws1"},{"x":1}]')).toEqual(['8cbe25c6928d', 'ws1']);
+  expect(parseWorkspaceIds('No workspaces found.')).toEqual([]);
+  expect(parseWorkspaceIds('{"workspace_id":"x"}')).toEqual([]);
+  // A foreign test's live workspace is ignored; this test's own leaked one still fails the check;
+  // and when no id could be read the check sees every workspace, so a leak is never hidden.
+  const names = ['beamtalk_workspace_8cbe25c6928d', 'beamtalk_workspace_foreign'];
+  expect(scopeWorkspaceNames(['beamtalk_workspace_foreign'], ['8cbe25c6928d'])).toEqual([]);
+  expect(scopeWorkspaceNames(names, ['8cbe25c6928d'])).toEqual(['beamtalk_workspace_8cbe25c6928d']);
+  expect(scopeWorkspaceNames(names, parseWorkspaceIds('garbage'))).toEqual(names);
+});
