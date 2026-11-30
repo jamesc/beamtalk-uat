@@ -16,9 +16,11 @@ const node = (src: string, label: string) => Proc.spawn(process.execPath, ['-e',
 
 test('interruptWhen sends the signal once the moment comes, and records the children first', async () => {
   // A parent that prints "working", then a child that sleeps; neither exits on its own.
+  // The child is `detached`: on Windows, libuv otherwise puts a Node parent's children in a job
+  // object that kills them with it, which is the fixture's doing, not the process under test's.
   const p = await node(
     `const { spawn } = require('child_process');
-     spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+     spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000) /* uat-child */'], { stdio: 'ignore', detached: true });
      setTimeout(() => console.log('working'), 200);
      setInterval(() => {}, 1000);`,
     'parent',
@@ -33,8 +35,10 @@ test('interruptWhen sends the signal once the moment comes, and records the chil
     expect(exit).toBeDefined();
     expect(exit!.code === 0 && exit!.signal === null).toBe(false);
     // The signal went to the parent only: its child is still running, and survivors says so.
+    const child = o.descendants.find((d) => d.cmd.includes('uat-child'));
+    expect(child, `the child among ${JSON.stringify(o.descendants.map((d) => d.cmd.slice(0, 80)))}`).toBeDefined();
     const left = await survivors(o.descendants, 500);
-    expect(left.map((d) => d.pid)).toEqual(o.descendants.map((d) => d.pid));
+    expect(left.map((d) => d.pid)).toContain(child!.pid);
     for (const d of o.descendants) await interrupt(d.pid, 'SIGKILL');
     expect(await survivors(o.descendants, 10_000)).toEqual([]);
   } finally {
