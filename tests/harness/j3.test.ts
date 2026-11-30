@@ -152,7 +152,11 @@ test('every test of an isolated suite carries @thirdparty and its own suite tag'
  * point BEAMTALK_REGISTRY at a local path or fixture (checked below). Adding to this list
  * widens an exemption: it needs the owner (CLAUDE.md rule 2).
  */
-const REGISTRY_ALLOWLIST: Readonly<Record<string, string>> = {};
+const REGISTRY_ALLOWLIST: Readonly<Record<string, string>> = {
+  'cli/deps/add.test.ts': 'Layer 1 deps add: local bare repos and a sandbox directory registry; every call sets BEAMTALK_REGISTRY to the test sandbox',
+  'cli/deps/list.test.ts': 'Layer 1 deps list: local bare repos and a sandbox directory registry; every call sets BEAMTALK_REGISTRY to the test sandbox',
+  'cli/deps/update.test.ts': 'Layer 1 deps update: local bare repos only; every call sets BEAMTALK_REGISTRY to the test sandbox',
+};
 
 const DEPS_FETCH = /['"]deps['"],\s*['"](add|update)['"]/;
 const REGISTRY_LIB = /lib\/(registry|canary)\.ts/;
