@@ -24,6 +24,8 @@ export interface ToolResult {
 
 export function toolResult(res: RpcResponse): ToolResult {
   if (res.json.error) return { text: JSON.stringify(res.json.error), isError: true, raw: res.raw };
+  // A reply with neither (or a result that is not an object) is malformed: never an empty success.
+  if (typeof res.json.result !== 'object' || res.json.result === null) return { text: `malformed tools/call reply: ${res.raw}`, isError: true, raw: res.raw };
   const r = res.json.result as { content?: { type?: string; text?: string }[]; isError?: boolean } | undefined;
   const text = (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n');
   return { text, isError: r?.isError === true, raw: res.raw };

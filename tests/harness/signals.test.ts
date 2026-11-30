@@ -9,7 +9,7 @@ import { expect, test } from '@playwright/test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isAlive, Proc } from '../../lib/proc.ts';
+import { isAlive, listProcesses, Proc } from '../../lib/proc.ts';
 import { exitWithin, interrupt, interruptWhen, isEmulatorFor, survivors, workspaceRecords } from '../../lib/signals.ts';
 
 const node = (src: string, label: string) => Proc.spawn(process.execPath, ['-e', src], { label });
@@ -100,4 +100,15 @@ test('isEmulatorFor picks the emulator of the node, not a wrapper that names it,
   expect(isEmulatorFor(`/bin/sh -c beam.smp -sname ${short}`, short), 'a shell').toBe(false);
   expect(isEmulatorFor(`/opt/otp/erts-16.4/bin/beam.smp -- -sname ${short}0@localhost`, short), 'another workspace whose id extends this one').toBe(false);
   expect(isEmulatorFor(`/opt/otp/erts-16.4/bin/beam.smp -- -name ${short}@127.0.0.1`, short), '-name').toBe(true);
+});
+
+test('survivors does not count a recycled PID: the PID must still run the command it was snapshotted with', async () => {
+  // This process is alive. Snapshotted with another command line, it stands for a PID that an
+  // unrelated process took over after the original exited: not a survivor.
+  const recycled = { pid: process.pid, ppid: process.ppid, cmd: 'uat-signals-selftest-not-this-command' };
+  expect(await survivors([recycled], 300)).toEqual([]);
+  // Snapshotted as it really runs, it is one.
+  const self = (await listProcesses()).find((p) => p.pid === process.pid);
+  expect(self, 'this process in the process listing').toBeDefined();
+  expect(await survivors([self!], 300)).toEqual([self]);
 });
