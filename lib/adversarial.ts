@@ -111,3 +111,13 @@ export async function payloadsThatRan(uat: Uat): Promise<string[]> {
   if (!existsSync(dir)) return [];
   return (await readdir(dir)).filter((f) => f.endsWith('.pwned')).sort();
 }
+
+/**
+ * May this machine run `release --output /` (`C:\\` on Windows)? Only a disposable GitHub-hosted
+ * runner (`CI` set AND `RUNNER_ENVIRONMENT=github-hosted`): never a self-hosted runner or a
+ * developer's machine, where a toolchain that stopped refusing it could do real damage
+ * (owner decision, BT-5319).
+ */
+export function mayTargetFilesystemRoot(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !!env.CI && env.CI !== 'false' && env.RUNNER_ENVIRONMENT === 'github-hosted';
+}

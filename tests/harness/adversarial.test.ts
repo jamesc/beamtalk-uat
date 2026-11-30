@@ -13,6 +13,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { evaluateLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
 import { buildJ9Report, legArtifact } from '../../lib/j9-report.ts';
 import { buildFastMatrix, buildJ9Matrix, FAST_GREP, type MatrixLeg } from '../../lib/resolve.ts';
+import { mayTargetFilesystemRoot } from '../../lib/adversarial.ts';
 import { appendToTarGz, listTar, memberBlocks } from '../../lib/tarball.ts';
 import {
   GATED_PROJECTS,
@@ -254,4 +255,24 @@ test('the tar writer appends members (long names, symlinks) after the originals,
     off += 512 + Math.ceil(parseInt(h.subarray(124, 136).toString('ascii'), 8) / 512) * 512;
   }
   expect(() => appendToTarGz(gzipSync(Buffer.alloc(100, 1)), [])).toThrow(/tar:/);
+});
+
+// ── release --output / (owner decision, BT-5319) ──────────────────────────────
+
+test('release --output / runs only on a GitHub-hosted runner (CI and RUNNER_ENVIRONMENT=github-hosted), as its test\'s last step', () => {
+  expect(mayTargetFilesystemRoot({ CI: 'true', RUNNER_ENVIRONMENT: 'github-hosted' })).toBe(true);
+  expect(mayTargetFilesystemRoot({ CI: '1', RUNNER_ENVIRONMENT: 'github-hosted' })).toBe(true);
+  expect(mayTargetFilesystemRoot({ CI: 'true', RUNNER_ENVIRONMENT: 'self-hosted' }), 'a self-hosted runner').toBe(false);
+  expect(mayTargetFilesystemRoot({ CI: 'true' }), 'CI without the runner environment (a developer with CI=1)').toBe(false);
+  expect(mayTargetFilesystemRoot({ RUNNER_ENVIRONMENT: 'github-hosted' }), 'no CI').toBe(false);
+  expect(mayTargetFilesystemRoot({ CI: 'false', RUNNER_ENVIRONMENT: 'github-hosted' })).toBe(false);
+  expect(mayTargetFilesystemRoot({})).toBe(false);
+  // The test calls it, and the `/` refusal is the last thing it does.
+  const src = readFileSync(join(ROOT, 'tests', DIR, 'path-traversal.test.ts'), 'utf8');
+  const body = src.slice(src.indexOf("test('release --output refuses"));
+  const end = body.indexOf('\n});');
+  const guard = body.indexOf('if (mayTargetFilesystemRoot())');
+  expect(guard, 'the guard is in the test').toBeGreaterThan(0);
+  expect(body.slice(guard, end), 'nothing after the guarded / refusal').not.toMatch(/uat\.step\(|refusesOutput\(uat, project, '(?!\/)/);
+  expect(body.slice(0, guard), 'no unguarded / refusal').not.toMatch(/refusesOutput\(uat, project, '\/'/);
 });
