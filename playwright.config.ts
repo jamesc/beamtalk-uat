@@ -45,8 +45,14 @@ export default defineConfig({
       testDir: 'tests/smoke',
       testMatch: '*.test.ts',
     },
-    // User journeys (ADR 0154 § 6) against the real released bundle, installed the
-    // same way as `smoke`. Gated: every test is listed in targets.toml.
+    // Layer 1: command contracts (ADR 0154 § 5).
+    {
+      name: 'cli',
+      testDir: 'tests/cli',
+      testMatch: '*.test.ts',
+    },
+    // Layer 2: journeys. Any run of this project must carry `--grep-invert @j9`: J9 runs
+    // only in j9.yml (ADR § 7). lib/targets.ts GATED_PROJECTS is the list gate.yml runs.
     {
       name: 'journeys',
       testDir: 'tests/journeys',

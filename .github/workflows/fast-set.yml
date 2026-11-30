@@ -168,7 +168,7 @@ jobs:
       - name: Run the fast set
         shell: bash
         run: |
-          npx playwright test --project=smoke --project=journeys --trace off \
+          npx playwright test --project=smoke --project=cli --project=journeys --trace off \
             --grep "${{ matrix.grep }}" --grep-invert @j9 --shard="${{ matrix.shard }}/${{ matrix.shards }}" \
             || echo "playwright exited $? -- the gate result step decides"
 

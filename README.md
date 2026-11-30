@@ -38,18 +38,20 @@ on `PATH` is that major.
 | `lib/toolchain.ts` | Installs the toolchain under test from a resolve artifact (re-checking its sha256) or a selector; `local:<path>` uses a binary as-is. |
 | `lib/selector.ts` | The version selector grammar. |
 | `lib/resolve.ts`, `lib/github.ts` | The `resolve` logic (download once, verify, `superseded`) and its GitHub source; `buildMatrix` turns a manifest + `targets.toml` into the workflow matrix. |
+| `lib/project.ts`, `lib/rpc.ts`, `lib/pty.ts`, `lib/install.ts` | Scaffold/snapshot helpers; hand-rolled stdio JSON-RPC (LSP `Content-Length`, MCP newline) with no JSON-RPC library; a pty driver (POSIX, stdlib python3) for REPL tests; the installer channel flag and candidate artifact for J1. |
 | `lib/otp.ts` | OTP major detection/assertion, and the documented per-target OTP install used by J1 (`documentedInstall`). |
 | `lib/proc.ts` | `run`/`Proc.spawn`, readiness (`waitForOutput`/`waitForPort`), per-step transcripts, hang guards, process-tree kill, process/epmd scans. |
 | `lib/artifacts.ts` | The failure bundle. |
 | `lib/index.ts` | The test API: `test`, `expect`, and the per-test `uat` handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). |
-| `schemas/` | Zod: the dispatch payloads, the resolve manifest, the installed-toolchain record, a release's `releaseInfo` and `shapes.json`. |
+| `schemas/` | Zod: the dispatch payloads, the resolve manifest, the installed-toolchain record, a release's `releaseInfo` and `shapes.json`, `lint --format json`, `type-coverage --format json`. |
 | `targets.toml` | Targets, runner images, the per-target OTP legs, and every gated test's status (`incubating`/`blocking`), declared targets and exclusions (owner-gated). |
 | `CODEOWNERS` | The owner-gated paths (see [Governance](#governance)). |
 | `scripts/governance/` | The `governance.yml` tripwire (`check-diff.ts`, `rules.ts`), the per-leg gate result (`gate-result.ts`) and the graduation bot (`graduate.ts`). Owner-gated. |
 | `scripts/resolve.ts` | Entry point of the `resolve` job. `scripts/prepare-toolchain.ts` installs the toolchain before `playwright test`. |
 | `tests/harness/` | Tests **of the harness** (project `harness`): resolver, matrix, selector, proc, env, and a nested run that proves the failure bundle and leak checks. |
+| `tests/cli/` | Layer 1 (project `cli`): one file per command, path mirroring it (`new`, `fmt`, `fmt-check`, `lint`, `type-coverage`, `build`, `--help`): global flags, exit codes, stream routing, file-system effects, Zod-validated `--format json`. |
 | `tests/smoke/` | A plumbing smoke against the real bundle (project `smoke`). |
-| `tests/journeys/` | User journeys (ADR § 6, project `journeys`): `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade). Contracts and adversarial tests arrive in later phases (ADR § 5). |
+| `tests/journeys/` | User journeys (ADR § 6, project `journeys`): J1 install (the documented `install.sh`), J2 project lifecycle, `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade), and the interim LSP/MCP tests (`j6-interim`, absorbed into J6 by BT-5322). Adversarial tests arrive in later phases (ADR § 5). |
 | `fixtures/` | Real Beamtalk packages the journeys copy and drive (`hello_release`: J4). |
 | `lib/release.ts`, `lib/node.ts`, `lib/tls.ts`, `lib/erlterm.ts` | Build a release and drive its launcher (`bin/<n>`, `bin/<n>.cmd`); node readiness, bounded exit and the per-test private epmd; a test CA + `ssl_dist` option file via `openssl`; a reader for the Erlang terms `rpc` prints. |
 | `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) -> `result`. |
@@ -101,7 +103,7 @@ per port that the first node starts, so a shared epmd would let one test's clean
 pull the registry from under another's node. Teardown reports anything still
 registered on that port as a leak, then kills that epmd.
 
-**Every gated test (in `tests/smoke/`, `tests/journeys/`, and later layers) needs a `[[test]]` entry in
+**Every gated test (everything under `tests/` except `tests/harness/`) needs a `[[test]]` entry in
 `targets.toml`**, id `<file under tests/>::<title>`, status `incubating`. A test that
 runs but is not listed fails its leg, and the harness self-test
 `every test in the gated project is listed` fails the PR. A red `incubating` test
