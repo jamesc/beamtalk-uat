@@ -19,15 +19,17 @@
 // no-secret jobs (ADR § 7). The `deps add --path` case is isolated too: it is a `deps add`,
 // and every `deps add` runs there.
 //
-// `release --output /` (`C:\` on Windows) runs only in CI, on a disposable runner: if the
-// toolchain ever stopped refusing it, a developer's machine is not where to find out.
+// `release --output /` (`C:\` on Windows) runs only on a disposable GitHub-hosted runner (`CI`
+// and `RUNNER_ENVIRONMENT=github-hosted`, lib/adversarial.ts mayTargetFilesystemRoot), as the
+// test's last step: if the toolchain ever stopped refusing it, a developer's machine or a
+// self-hosted runner is not where to find out.
 
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
-import { bareRemote, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
+import { bareRemote, indexEntry, localRegistry, mayTargetFilesystemRoot, out, registryEnv } from '../../lib/adversarial.ts';
 import { expect, listFiles, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
 import { buildRelease, stageFixture } from '../../lib/release.ts';
 import { appendToTarGz } from '../../lib/tarball.ts';
@@ -299,12 +301,14 @@ test('release --output refuses ~, /, the project root and src/, and leaves them 
   await refusesOutput(uat, project, '.', '.');
   await refusesOutput(uat, project, 'src', 'src', join(project, 'src'));
   await refusesOutput(uat, project, '<project>/src', join(project, 'src'), join(project, 'src'));
-  if (process.env.CI) {
-    await refusesOutput(uat, project, '/', parse(project).root);
-  } else {
-    test.info().annotations.push({ type: 'not run here', description: 'release --output / runs only in CI, on a disposable runner' });
-  }
   await uat.step('the project sources are untouched', async () => {
     expect(await sources()).toEqual(src);
   });
+  // LAST, so a toolchain that stopped refusing it turns this job red rather than corrupting the
+  // results of the steps above; and only on a disposable GitHub-hosted runner (mayTargetFilesystemRoot).
+  if (mayTargetFilesystemRoot()) {
+    await refusesOutput(uat, project, '/', parse(project).root);
+  } else {
+    test.info().annotations.push({ type: 'not run here', description: 'release --output / runs only on a GitHub-hosted runner (CI and RUNNER_ENVIRONMENT=github-hosted)' });
+  }
 });
