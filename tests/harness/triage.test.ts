@@ -6,13 +6,17 @@
 
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CLASS, FAILURE_CLASSES, annotateFailureClass, classify, normaliseError } from '../../lib/classify.ts';
 import { loadTargets } from '../../lib/targets.ts';
 import {
   bodyFor,
+  dropCuredLegReds,
+  legProblemReds,
+  missingLegReds,
+  titleFor,
   executeTriage,
   extractReds,
   linkIssues,
@@ -163,7 +167,7 @@ test('the Bug carries labels, version, sha256, repro line and the public artifac
     'uat-fp-' + attemptOne()[0]!.fingerprint,
     '0.9.1-edge.7',
     'a'.repeat(64),
-    'BEAMTALK_UAT_VERSION=edge npm run uat -- --grep "beamtalk new scaffolds a project that builds"',
+    "BEAMTALK_UAT_VERSION=edge npm run uat -- 'tests/smoke/plumbing.test.ts' -g 'beamtalk new scaffolds a project that builds'",
     'https://github.com/jamesc/beamtalk/releases/download/edge/beamtalk-linux-x86_64.tar.gz',
     'actions/runs/100',
   ]) expect(bug!.description).toContain(want);
@@ -175,6 +179,66 @@ test('a security red never links the artifact or repeats the log', () => {
   expect(body).not.toContain('releases/download');
   expect(body).not.toContain('First error line');
   expect(body).toContain('Details withheld');
+});
+
+test('a security red names neither the test nor the error in its title, and leaves no log for the agent', () => {
+  const red = { ...attemptOne()[0]!, cls: 'security' as const, flaky: false };
+  expect(titleFor(red, 'file')).toBe('[uat][security] red on linux-x86_64 OTP min');
+  expect(titleFor(red, 'file')).not.toContain(red.errorRaw);
+  const out = mkdtempSync(join(tmpdir(), 'triage-'));
+  const sec = mkdtempSync(join(tmpdir(), 'triage-in-'));
+  const leg = join(sec, 'report-linux-x86_64-otp28-1-1', 'test-results');
+  mkdirSync(leg, { recursive: true });
+  const report = fixture('in', 'report-linux-x86_64-otp28-1-1');
+  report.suites![0]!.specs![0]!.tests![0]!.annotations = [{ type: 'failure-class', description: 'security' }];
+  writeFileSync(join(leg, 'report.json'), JSON.stringify(report));
+  copyFileSync(join(FIX, 'in', 'report-linux-x86_64-otp28-1-1', 'test-results', 'gate-result.json'), join(leg, 'gate-result.json'));
+  execFileSync('npx', ['tsx', 'scripts/triage/run.ts', '--dir', sec, '--run-id', '7', '--attempt', '1', '--dry-run', '--out', out], { cwd: ROOT, env: { ...process.env, LINEAR_API_KEY: '' }, encoding: 'utf8', shell: process.platform === 'win32' });
+  expect(existsSync(join(out, 'reds', `${red.fingerprint}.md`))).toBe(false);
+});
+
+test('a re-run that cured an infra red does not notify the owner; a leg with no report is infra', () => {
+  const crashed = runFailureRed(1);
+  const again = { ...crashed, attempt: 2 };
+  expect(dropCuredLegReds([crashed], () => true)).toEqual([]); // attempt 2 re-ran the leg, green
+  expect(dropCuredLegReds([crashed, again], () => true)).toEqual([crashed, again]); // red again
+  expect(dropCuredLegReds([crashed], () => false)).toEqual([crashed]); // not re-run
+  expect(planTriage(markFlaky([crashed, again], () => false), { attempt: 2 }).map((a) => a.kind)).toEqual(['notify']);
+  const jobs = [
+    { name: 'Resolve and download once', conclusion: 'success' },
+    { name: 'linux-x86_64 · OTP 28', conclusion: 'success' },
+    { name: 'macos-arm64 · OTP 28', conclusion: 'timed_out' },
+    { name: 'windows-x86_64 · OTP 28', conclusion: 'failure' },
+    { name: 'Gate result', conclusion: 'failure' },
+  ];
+  const missing = missingLegReds(jobs, ['report-windows-x86_64-otp28-1-2'], 2);
+  expect(missing).toMatchObject([{ cls: 'infra', status: 'leg', target: 'macos-arm64' }]);
+  expect(missing[0]!.error).toContain('timed_out without a report');
+});
+
+test('a blocking test that did not run is a red, not silence', () => {
+  const [r] = legProblemReds({ ...LEG, blocking_not_run: [TEST_ID] }, 1);
+  expect(r).toMatchObject({ cls: 'harness', test: TEST_ID, status: 'blocking' });
+});
+
+test('one Linear failure does not stop the other reds', async () => {
+  const linear = new FakeLinear();
+  const real = linear.createIssue.bind(linear);
+  let n = 0;
+  linear.createIssue = async (i) => {
+    if (n++ === 0) throw new Error('label "Infra" does not exist');
+    return real(i);
+  };
+  const [a] = attemptOne();
+  const b = { ...a!, fingerprint: 'f'.repeat(16) };
+  const out = await executeTriage(planTriage(flagged([a!, b]), ctx()), ctx(), linear);
+  expect(out.map((o) => o.kind)).toEqual(['error', 'created']);
+});
+
+test('linkIssues tolerates aligned ids and trailing comments, and stays inside its block', () => {
+  const text = `[[test]]\nid    = "a/x.test.ts::one" # see BT-1\nstatus = "incubating"\ntargets = ["linux-x86_64"]\notp = ["min"]\n\n# the next block\n[[test]]\nid = "a/x.test.ts::two"\nstatus = "incubating"\ntargets = ["linux-x86_64"]\notp = ["min"]\n`;
+  const out = linkIssues(text, [{ id: 'a/x.test.ts::one', issue: 'BT-7' }]);
+  expect(out).toContain('otp = ["min"]\nissues = ["BT-7"]\n\n# the next block');
 });
 
 test('red then green on a rerun of the same run is filed as flaky', async () => {

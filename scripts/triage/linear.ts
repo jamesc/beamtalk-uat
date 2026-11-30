@@ -32,11 +32,13 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
   const getViewer = async (): Promise<string> => (viewerId ??= (await gql<{ viewer: { id: string } }>(`{viewer{id}}`)).viewer.id);
 
   async function labelId(name: string): Promise<string> {
-    const found = await gql<{ issueLabels: { nodes: Array<{ id: string }> } }>(
-      `query($n:String!){issueLabels(filter:{name:{eqIgnoreCase:$n}}){nodes{id}}}`,
-      { n: name },
+    // This team's label, else a workspace one; never another team's `M` or `Bug`.
+    const found = await gql<{ issueLabels: { nodes: Array<{ id: string; team: { key: string } | null }> } }>(
+      `query($n:String!,$k:String!){issueLabels(filter:{name:{eqIgnoreCase:$n},or:[{team:{key:{eq:$k}}},{team:{null:true}}]}){nodes{id team{key}}}}`,
+      { n: name, k: TEAM_KEY },
     );
-    if (found.issueLabels.nodes[0]) return found.issueLabels.nodes[0].id;
+    const hit = found.issueLabels.nodes.find((l) => l.team) ?? found.issueLabels.nodes[0];
+    if (hit) return hit.id;
     if (!CREATABLE_LABELS.has(name)) throw new Error(`Linear label "${name}" does not exist (triage only creates: ${[...CREATABLE_LABELS].join(', ')})`);
     const made = await gql<{ issueLabelCreate: { issueLabel: { id: string } } }>(
       `mutation($t:String!,$n:String!){issueLabelCreate(input:{teamId:$t,name:$n}){issueLabel{id}}}`,
@@ -63,11 +65,11 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
       return r.issueCreate.issue;
     },
     async hasComment(issueId, token): Promise<boolean> {
-      const r = await gql<{ issue: { comments: { nodes: Array<{ body: string }> } } }>(
-        `query($id:String!){issue(id:$id){comments(first:250){nodes{body}}}}`,
-        { id: issueId },
+      const r = await gql<{ issue: { comments: { nodes: Array<{ id: string }> } } }>(
+        `query($id:String!,$t:String!){issue(id:$id){comments(first:1,filter:{body:{contains:$t}}){nodes{id}}}}`,
+        { id: issueId, t: token },
       );
-      return r.issue.comments.nodes.some((c) => c.body.includes(token));
+      return r.issue.comments.nodes.length > 0;
     },
     async addComment(issueId, body): Promise<void> {
       await gql(`mutation($i:String!,$b:String!){commentCreate(input:{issueId:$i,body:$b}){success}}`, { i: issueId, b: body });

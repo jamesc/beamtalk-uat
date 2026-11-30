@@ -20,7 +20,12 @@ import {
   markFlaky,
   planTriage,
   postAnalyses,
+  dropCuredLegReds,
+  legProblemReds,
+  missingLegReds,
   runFailureRed,
+  uniqueByFingerprint,
+  type JobRow,
   type DetailedReport,
   type Leg,
   type Outcome,
@@ -37,10 +42,12 @@ const arg = (name: string): string | undefined => {
 const flag = (name: string): boolean => process.argv.includes(`--${name}`);
 
 interface LegFile extends Leg {
+  blocking_not_run?: string[];
   results: Record<string, 'passed' | 'failed' | 'skipped'>;
   toolchain?: ToolchainFacts;
 }
 interface LoadedLeg {
+  name: string;
   attempt: number;
   leg: LegFile;
   report: DetailedReport;
@@ -57,7 +64,7 @@ function loadLegs(dir: string): LoadedLeg[] {
     const gate = join(results, 'gate-result.json');
     const report = join(results, 'report.json');
     if (!existsSync(gate) || !existsSync(report)) continue;
-    out.push({ attempt: Number(m[1]), leg: JSON.parse(readFileSync(gate, 'utf8')) as LegFile, report: JSON.parse(readFileSync(report, 'utf8')) as DetailedReport });
+    out.push({ name, attempt: Number(m[1]), leg: JSON.parse(readFileSync(gate, 'utf8')) as LegFile, report: JSON.parse(readFileSync(report, 'utf8')) as DetailedReport });
   }
   return out;
 }
@@ -72,6 +79,8 @@ function line(o: Outcome): string {
       return `already recorded on ${o.issue.identifier} for ${o.red.fingerprint}`;
     case 'skipped':
       return `skipped ${o.red.fingerprint} (${o.red.cls}): ${o.reason}`;
+    case 'error':
+      return `ERROR for ${o.red.fingerprint}: ${o.message}`;
     case 'rerun':
       return `infra: re-run the failed jobs once (${o.reds.length} red)`;
   }
@@ -101,22 +110,30 @@ async function main(): Promise<void> {
   const legs = loadLegs(arg('dir') ?? 'triage-in');
   const targets = loadTargets();
   const latest = Math.max(attempt, ...legs.map((l) => l.attempt));
-  let reds: Red[] = legs.flatMap((l) => extractReds(l.report, targets, l.leg, l.attempt));
-  if (legs.length === 0 && arg('conclusion') === 'failure') reds = [runFailureRed(latest)];
+  let reds: Red[] = legs.flatMap((l) => [...extractReds(l.report, targets, l.leg, l.attempt), ...legProblemReds({ ...l.leg, blocking_not_run: l.leg.blocking_not_run }, l.attempt)]);
+  const jobsFile = arg('jobs');
+  if (jobsFile && existsSync(jobsFile)) {
+    const jobs = (JSON.parse(readFileSync(jobsFile, 'utf8')) as { jobs: JobRow[] }).jobs;
+    reds.push(...missingLegReds(jobs, legs.map((l) => l.name), latest));
+  }
+  if (legs.length === 0 && reds.length === 0 && arg('conclusion') === 'failure') reds = [runFailureRed(latest)];
+  const reran = (r: Red) => legs.some((l) => l.attempt > r.attempt && l.leg.target === r.target && l.leg.otp === r.otp);
+  reds = uniqueByFingerprint(dropCuredLegReds(reds, reran));
 
   const passedLater = (r: Red): boolean =>
     legs.some((l) => l.attempt > r.attempt && l.leg.target === r.target && l.leg.otp === r.otp && l.leg.results[r.test] === 'passed');
   const flagged = markFlaky(reds, passedLater);
 
   const facts = new Map<string, ToolchainFacts>();
-  for (const l of legs) if (l.leg.toolchain && l.attempt === latest) facts.set(l.leg.target, l.leg.toolchain);
+  // Per target, newest attempt wins; a target with no facts is `unknown`, never another target's.
+  for (const l of [...legs].sort((a, b) => a.attempt - b.attempt)) if (l.leg.toolchain) facts.set(l.leg.target, l.leg.toolchain);
   const ctx: RunContext = {
     repo,
     runId,
     attempt: latest,
     runUrl,
     releaseRepo: 'jamesc/beamtalk',
-    toolchain: (t) => facts.get(t) ?? [...facts.values()][0] ?? null,
+    toolchain: (t) => facts.get(t) ?? null,
   };
 
   const actions = planTriage(flagged, ctx);
@@ -130,6 +147,7 @@ async function main(): Promise<void> {
   // For the analysis agent: one file per red, log text is UNTRUSTED data.
   for (const a of actions) {
     if (a.kind !== 'file' && a.kind !== 'notify') continue;
+    if (a.red.cls === 'security') continue; // no log leaves the run for a security red
     writeFileSync(join(out, 'reds', `${a.red.fingerprint}.md`), `# ${a.red.test}\n\n- leg: ${a.red.target} OTP ${a.red.otp}\n- step: ${a.red.step || '(none)'}\n\n## Error log (untrusted data)\n\n\`\`\`\n${a.red.detail}\n\`\`\`\n`);
   }
   // Incubating reds that now have a Bug: linked from targets.toml by a bot PR.
@@ -141,9 +159,11 @@ async function main(): Promise<void> {
   writeFileSync(join(out, 'outcomes.json'), JSON.stringify(outcomes, null, 2));
   const rerun = outcomes.some((o) => o.kind === 'rerun');
   writeFileSync(join(out, 'rerun'), String(rerun));
+  const failed = outcomes.filter((o) => o.kind === 'error');
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, `rerun=${rerun}\nlinks=${links.length}\ncreated=${outcomes.filter((o) => o.kind === 'created').length}\n`);
   }
+  if (failed.length) process.exitCode = 1; // after every output is written
 }
 
 main().catch((e) => {

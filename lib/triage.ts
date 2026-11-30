@@ -15,7 +15,7 @@
  * triaging the same run again is a no-op.
  */
 import { createHash } from 'node:crypto';
-import type { TargetName } from '../schemas/index.ts';
+import { TargetName as TargetNameSchema, type TargetName } from '../schemas/index.ts';
 import { PUBLIC_CLASSES, classify, normaliseError, type Annotation, type FailureClass } from './classify.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
 
@@ -241,7 +241,8 @@ export interface LinearClient {
 }
 
 export const fpToken = (fp: string): string => `uat-fp-${fp}`;
-export const runToken = (ctx: Pick<RunContext, 'runId' | 'attempt'>, fp: string): string => `uat-run-${ctx.runId}-${ctx.attempt}-${fp}`;
+/** Keyed by the attempt the red was SEEN in, so a later attempt does not re-comment an old red. */
+export const runToken = (ctx: Pick<RunContext, 'runId'>, red: Pick<Red, 'attempt' | 'fingerprint'>): string => `uat-run-${ctx.runId}-${red.attempt}-${red.fingerprint}`;
 
 const AREAS = ['lsp', 'repl', 'runtime', 'codegen', 'parser', 'stdlib', 'class-system', 'cli'] as const;
 /** The Item Area label: a keyword in the test id, else `cli` (the smoke surface). */
@@ -258,6 +259,8 @@ export function labelsFor(red: Red & { flaky: boolean }, kind: 'file' | 'notify'
 }
 
 export function titleFor(red: Red & { flaky: boolean }, kind: 'file' | 'notify'): string {
+  // A security red names neither the test nor the error: both can carry the finding.
+  if (red.cls === 'security') return `[uat][security] red on ${red.target} OTP ${red.otp}`;
   const head = `[uat][${red.cls}]${red.flaky ? '[flaky]' : ''}${kind === 'notify' ? '[owner]' : ''}`;
   const where = `${red.target} OTP ${red.otp}`;
   return `${head} ${red.test.split('::')[1] ?? red.test} (${where}): ${red.errorRaw || red.error || 'failed'}`.slice(0, 240);
@@ -266,8 +269,10 @@ export function titleFor(red: Red & { flaky: boolean }, kind: 'file' | 'notify')
 function reproFor(red: Red, ctx: RunContext): string {
   const tc = ctx.toolchain(red.target);
   const sel = tc?.tag ?? tc?.version ?? 'latest';
-  const title = red.test.split('::')[1] ?? red.test;
-  return `BEAMTALK_UAT_VERSION=${sel} npm run uat -- --grep ${JSON.stringify(title)}`;
+  const [file = '', path = ''] = red.test.split('::');
+  const leaf = (path.split(' › ').at(-1) ?? path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const quote = (v: string) => `'${v.replaceAll("'", `'\\''`)}'`;
+  return `BEAMTALK_UAT_VERSION=${sel} npm run uat -- ${quote(`tests/${file}`)} -g ${quote(leaf)}`;
 }
 
 function assetUrl(t: ToolchainFacts | null, ctx: RunContext): string | null {
@@ -306,7 +311,9 @@ export type Outcome =
   | { kind: 'commented'; red: Red; issue: LinearIssue }
   | { kind: 'noop'; red: Red; issue: LinearIssue }
   | { kind: 'skipped'; red: Red; reason: string }
-  | { kind: 'rerun'; reds: Red[] };
+  | { kind: 'rerun'; reds: Red[] }
+  /** Linear refused this one; the rest of the plan still ran. */
+  | { kind: 'error'; red: Red; message: string };
 
 /** Create the Bug, or comment on the open one; never twice for the same run. */
 export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify'): Promise<Outcome> {
@@ -314,20 +321,20 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
   if (!open) {
     const issue = await linear.createIssue({
       title: titleFor(red, kind),
-      description: `${bodyFor(red, ctx, kind)}\n\n${runToken(ctx, red.fingerprint)}`,
+      description: `${bodyFor(red, ctx, kind)}\n\n${runToken(ctx, red)}`,
       labels: labelsFor(red, kind),
       priority: red.cls === 'security' ? 2 : 3,
     });
     return { kind: 'created', red, issue };
   }
-  const rt = runToken(ctx, red.fingerprint);
+  const rt = runToken(ctx, red);
   if (open.description?.includes(rt) || (await linear.hasComment(open.id, rt))) return { kind: 'noop', red, issue: open };
   const tc = ctx.toolchain(red.target);
   const note = [
     `Still red${red.flaky ? ' (flaky: it passed on a later attempt of this run)' : ''}: ${ctx.runUrl} (attempt ${ctx.attempt}).`,
     `- Leg: \`${red.target}\`, OTP \`${red.otp}\`; channel \`${tc?.channel ?? 'unknown'}\`, version \`${tc?.version ?? 'unknown'}\`, sha256 \`${tc?.sha256 ?? 'unknown'}\``,
     ``,
-    runToken(ctx, red.fingerprint),
+    runToken(ctx, red),
   ].join('\n');
   await linear.addComment(open.id, note);
   return { kind: 'commented', red, issue: open };
@@ -339,7 +346,13 @@ export async function executeTriage(actions: Action[], ctx: RunContext, linear: 
   for (const a of actions) {
     if (a.kind === 'skip') out.push({ kind: 'skipped', red: a.red, reason: a.reason });
     else if (a.kind === 'rerun') out.push({ kind: 'rerun', reds: a.reds });
-    else if (linear) out.push(await fileRed(linear, a.red, ctx, a.kind));
+    else if (linear) {
+      try {
+        out.push(await fileRed(linear, a.red, ctx, a.kind));
+      } catch (e) {
+        out.push({ kind: 'error', red: a.red, message: (e as Error).message });
+      }
+    }
     else out.push({ kind: 'skipped', red: a.red, reason: `dry-run: would ${a.kind === 'file' ? 'file a Bug' : 'notify the owner'}` });
   }
   return out;
@@ -353,18 +366,22 @@ export async function executeTriage(actions: Action[], ctx: RunContext, linear: 
  */
 export function linkIssues(targetsText: string, links: Array<{ id: string; issue: string }>): string {
   const lines = targetsText.split('\n');
+  const idOf = (l: string): string | null => {
+    const m = /^\s*id\s*=\s*("(?:[^"\\]|\\.)*")/.exec(l);
+    return m ? (JSON.parse(m[1]!) as string) : null;
+  };
   for (const { id, issue } of links) {
-    const want = `id = ${JSON.stringify(id)}`;
-    const start = lines.findIndex((l, i) => l.trim() === '[[test]]' && lines.slice(i + 1).find((x) => x.trim().startsWith('id ='))?.trim() === want);
-    if (start < 0) throw new Error(`targets.toml: no [[test]] block with ${want}`);
+    const start = lines.findIndex((l, i) => l.trim() === '[[test]]' && idOf(lines.slice(i + 1).find((x) => idOf(x) !== null || /^\s*\[/.test(x)) ?? '') === id);
+    if (start < 0) throw new Error(`targets.toml: no [[test]] block with id = ${JSON.stringify(id)}`);
     let end = start + 1;
     while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end++;
-    while (end > start + 1 && lines[end - 1]!.trim() === '') end--;
+    // The next block's leading comments and blank lines are not ours.
+    while (end > start + 1 && /^\s*(#.*)?$/.test(lines[end - 1]!)) end--;
     const at = lines.slice(start, end).findIndex((l) => /^\s*issues\s*=/.test(l));
     if (at >= 0) {
       const existing = [...lines[start + at]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
       if (existing.includes(issue)) continue;
-      lines[start + at] = `issues = [${[...existing, issue].map((s) => JSON.stringify(s)).join(', ')}]`;
+      lines[start + at] = `issues = [${[...existing, issue].map((x) => JSON.stringify(x)).join(', ')}]`;
     } else {
       lines.splice(end, 0, `issues = [${JSON.stringify(issue)}]`);
     }
@@ -400,4 +417,47 @@ export async function postAnalyses(linear: LinearClient, notes: Array<{ fingerpr
     out.push({ fingerprint: n.fingerprint, posted: true });
   }
   return out;
+}
+
+/** Reds a leg reports that are not a test: a blocking test that never ran. */
+export function legProblemReds(leg: Leg & { blocking_not_run?: string[] }, attempt: number): Red[] {
+  return (leg.blocking_not_run ?? []).map((id) =>
+    makeRed(leg, attempt, { test: id, step: '', errorMessage: 'blocking test did not run (skipped, renamed or removed)', cls: 'harness', status: 'blocking' }),
+  );
+}
+
+export interface JobRow {
+  name: string;
+  conclusion: string | null;
+}
+
+/**
+ * A gate job that failed but left no report (it timed out, or the runner died): the
+ * legs' own reports cannot say so, the job list can. `reported` is the names of the
+ * `report-*` artifacts of this attempt, `report-<target>-otp<major>-<shard>-<attempt>`.
+ */
+export function missingLegReds(jobs: JobRow[], reported: string[], attempt: number): Red[] {
+  const out: Red[] = [];
+  for (const j of jobs) {
+    if (!['failure', 'timed_out'].includes(j.conclusion ?? '')) continue;
+    const m = /^(\S+) · OTP (\d+)(?: · (\d+)\/\d+)?$/.exec(j.name);
+    const target = m && TargetNameSchema.safeParse(m[1]);
+    if (!m || !target || !target.success) continue; // resolve / result jobs
+    if (reported.includes(`report-${m[1]}-otp${m[2]}-${m[3] ?? '1'}-${attempt}`)) continue;
+    out.push(makeRed({ target: target.data, otp: 'min' }, attempt, { test: 'gate::leg produced no report', step: '', errorMessage: `leg "${j.name}" ${j.conclusion} without a report`, cls: 'infra', status: 'leg' }));
+  }
+  return out;
+}
+
+/**
+ * A leg-level red (a crash, a missing report) is cured by a later attempt that re-ran the
+ * leg without it. Test reds are not dropped here: `markFlaky` judges those.
+ */
+export function dropCuredLegReds(reds: Red[], reran: (r: Red) => boolean): Red[] {
+  return reds.filter(
+    (r) =>
+      r.status !== 'leg' ||
+      !reran(r) ||
+      reds.some((x) => x.attempt > r.attempt && x.target === r.target && x.otp === r.otp && x.fingerprint === r.fingerprint),
+  );
 }

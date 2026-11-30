@@ -93,8 +93,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p triage-in
-          # No artifact at all is fine: a run that died early is triaged as `infra`.
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'report-*' --dir triage-in || echo "no report artifacts"
+          # No artifact at all is fine (a run that died early is triaged as `infra`); any
+          # other download failure must not silently drop the reds.
+          if ! gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'report-*' --dir triage-in 2> download.err; then
+            grep -qi 'no artifact' download.err || { cat download.err; exit 1; }
+            echo "no report artifacts"
+          fi
+          gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs > jobs.json
           echo "ATTEMPT=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json attempt --jq .attempt)" >> "$GITHUB_ENV"
           echo "CONCLUSION=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)" >> "$GITHUB_ENV"
 
@@ -104,7 +109,7 @@ jobs:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           DRY: ${{ inputs.dry_run == true && '--dry-run' || '' }}
         shell: bash
-        run: npx tsx scripts/triage/run.ts --dir triage-in --run-id "$RUN_ID" --attempt "$ATTEMPT" --conclusion "$CONCLUSION" --out triage-out $DRY
+        run: npx tsx scripts/triage/run.ts --dir triage-in --run-id "$RUN_ID" --attempt "$ATTEMPT" --conclusion "$CONCLUSION" --jobs jobs.json --out triage-out $DRY
 
       # `infra` first attempt: one re-run, then the next triage pass notifies the owner.
       - name: Re-run the failed jobs once (infra)
@@ -182,12 +187,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx tsx scripts/triage/link.ts triage-out/links.json
+          # Keep the links an unmerged earlier PR already carries: this run only adds its own.
+          prev=()
+          if git fetch -q --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "bot/triage-links" 2>/dev/null; then
+            git show FETCH_HEAD:targets.toml > prev.toml && prev=(prev.toml)
+          fi
+          npx tsx scripts/triage/link.ts triage-out/links.json "${prev[@]}"
           if git diff --quiet -- targets.toml; then echo "nothing to link"; exit 0; fi
           branch=bot/triage-links
           git config user.name "beamtalk-uat triage bot"
           git config user.email "noreply@users.noreply.github.com"
-          git checkout -B "$branch"
+          git checkout -q -B "$branch"
           git add targets.toml
           git commit -m "Link triage Bugs from targets.toml (incubating reds)"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
