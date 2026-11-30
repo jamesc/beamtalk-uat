@@ -258,7 +258,8 @@ jobs:
   perf-edge-result:
     name: Perf suite vs edge · result
     needs: perf-edge
-    if: always() && needs.perf-edge.result != 'skipped'
+    # Not on a cancelled run (a newer push superseded it): nothing was measured to judge.
+    if: ${{ !cancelled() && needs.perf-edge.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
