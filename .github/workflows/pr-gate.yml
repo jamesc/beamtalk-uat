@@ -36,7 +36,7 @@ on:
         type: string
         required: true
       layers:
-        description: 'Only `edge-fast` (contracts, J1, J2, J4) is supported.'
+        description: 'Only `edge-fast` (contracts, J2, J4; J1 is not run) is supported.'
         type: string
         default: edge-fast
       sha256:
