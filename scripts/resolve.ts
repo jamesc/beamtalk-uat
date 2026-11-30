@@ -72,19 +72,23 @@ async function main(): Promise<void> {
   if (layers !== undefined && layers !== '' && layers !== 'edge-fast') {
     throw new Error(`unsupported layers ${JSON.stringify(layers)}: a PR build runs only the edge-fast set`);
   }
-  const input = inputFromEvent({
-    eventName: process.env.EVENT_NAME || 'workflow_dispatch',
-    eventAction: process.env.EVENT_ACTION,
-    payload: process.env.PAYLOAD_JSON ? JSON.parse(process.env.PAYLOAD_JSON) : undefined,
-    selector: process.env.SELECTOR,
-  });
   const fast = fastSet();
   try {
     const localDir = process.env.LOCAL_ARTIFACT_DIR;
     if (localDir && !fast) throw new Error('LOCAL_ARTIFACT_DIR needs FAST_TARGET: a caller-built bundle runs the fast set only');
     const manifest = localDir
       ? await resolveLocalArtifact({ dir: localDir, target: fast!.target, sha256: process.env.LOCAL_SHA256, otpSource: githubSource }, outDir)
-      : await resolve(input, githubSource, outDir);
+      : await resolve(
+          // Only a release/selector run reads the trigger: a local bundle has none.
+          inputFromEvent({
+            eventName: process.env.EVENT_NAME || 'workflow_dispatch',
+            eventAction: process.env.EVENT_ACTION,
+            payload: process.env.PAYLOAD_JSON ? JSON.parse(process.env.PAYLOAD_JSON) : undefined,
+            selector: process.env.SELECTOR,
+          }),
+          githubSource,
+          outDir,
+        );
     const postPromotion = process.env.POST_PROMOTION === 'true';
     if (fast && postPromotion) throw new Error('FAST_TARGET and POST_PROMOTION are exclusive');
     const matrix = fast ? buildFastMatrix(manifest, fast) : postPromotion ? buildPostPromotionMatrix(manifest) : buildMatrix(manifest);
