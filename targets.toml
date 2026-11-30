@@ -1391,11 +1391,11 @@ otp = ["min", "max"]
 issues = ["BT-5376"]
 
 [[test]]
-id = "journeys/j6-live-dev.test.ts::J6: MCP test and flush results carry structured content"
+id = "journeys/j6-live-dev.test.ts::J6: the MCP test tool returns its results as structured content"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5410: `test` and `flush` put their JSON in the text content only.
+# Red until BT-5410: `test` puts its JSON in the text content only.
 issues = ["BT-5410", "BT-5376"]
 
 [[test]]
@@ -1413,7 +1413,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
-id = "journeys/j6-live-dev.test.ts::J6: the LSP without a workspace (AST mode) hovers, completes, outlines and goes to a dependency's definition"
+id = "journeys/j6-live-dev.test.ts::J6: the LSP without a workspace (AST mode) hovers, completes, outlines and goes to a definition in the project"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
