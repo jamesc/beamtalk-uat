@@ -23,6 +23,7 @@ import {
   type Channel,
 } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
+import { compareSemver } from './registry.ts';
 import { parseSelector, type Selector } from './selector.ts';
 import { archiveExt, Cadence as CadenceSchema, isolatedGrep, isolatedProject, loadTargets, type Cadence, type IsolatedSuite, type TargetsFile } from './targets.ts';
 
@@ -43,6 +44,8 @@ export interface ReleaseSource {
   download(tag: string, name: string, dir: string): Promise<string>;
   /** The otp-support.toml window for a ref (tag or commit). */
   otpWindow(ref: string): Promise<OtpWindow>;
+  /** Tags of the published, non-prerelease releases (the newest page). Optional: perf's baseline. */
+  stableTags?(): Promise<string[]>;
 }
 
 export class AssetNotFoundError extends Error {
@@ -121,6 +124,21 @@ const TOOLCHAIN_RE = /^beamtalk-(?!ide-)([^/]+)-(linux-x86_64|macos-arm64|macos-
 /** A VS Code extension package (BT-5323); resolve carries it with the toolchain archives. */
 export const isVsix = (name: string): boolean => /\.vsix$/i.test(name);
 
+const IDE_ARCHIVE_RE = /^beamtalk-ide-(.+)-(linux-x86_64|macos-arm64|macos-x86_64|windows-x86_64)\.tar\.gz$/;
+
+/**
+ * A LiveView IDE archive (BT-5326): `beamtalk-ide-<version>-<target>.tar.gz` on a tagged release,
+ * `beamtalk-ide-nightly-<target>.tar.gz` on nightly. `label` is the middle part, the name of the
+ * archive's top-level `beamtalk-ide-<label>/` directory. Null for anything else.
+ */
+export function parseIdeArchiveName(name: string): { label: string; target: TargetName } | null {
+  const m = IDE_ARCHIVE_RE.exec(name);
+  return m ? { label: m[1]!, target: TargetName.parse(m[2]) } : null;
+}
+
+/** Resolve carries the IDE archives with the toolchain archives (J7). */
+export const isIdeArchive = (name: string): boolean => parseIdeArchiveName(name) !== null;
+
 /** Which target a toolchain archive is for, or null (IDE archives, .vsix, ...). */
 export function toolchainTarget(name: string): TargetName | null {
   const m = TOOLCHAIN_RE.exec(name);
@@ -160,6 +178,8 @@ interface Plan {
   otp: OtpWindow;
   /** asset -> expected sha256 (null = nothing independent to check against) */
   expected: Map<string, string | null>;
+  /** The payload's candidate IDE image (digest-pinned), carried into the manifest for J7. */
+  ideImage?: string;
 }
 
 /** Hash from a `.sha256` sidecar: first whitespace-separated token. */
@@ -204,6 +224,7 @@ async function plan(input: ResolveInput, src: ReleaseSource, scratch: string): P
       sha: p.sha,
       otp: p.otp,
       expected: new Map(Object.entries(p.assets)),
+      ideImage: p.ide_image,
     };
   }
 
@@ -218,8 +239,9 @@ async function plan(input: ResolveInput, src: ReleaseSource, scratch: string): P
   const listed = await src.listAssets(tag);
   const expected = new Map<string, string | null>();
   for (const a of listed) {
-    // The toolchain archives, plus the extension package when the release carries one (BT-5323).
-    if (toolchainTarget(a.name) === null && !isVsix(a.name)) continue;
+    // The toolchain archives, plus the extension package (BT-5323) and the LiveView IDE archives
+    // (BT-5326) when the release carries them.
+    if (toolchainTarget(a.name) === null && !isVsix(a.name) && !isIdeArchive(a.name)) continue;
     const digest = a.digest?.startsWith('sha256:') ? a.digest.slice(7).toLowerCase() : null;
     if (digest && /^[0-9a-f]{64}$/.test(digest)) {
       expected.set(a.name, digest);
@@ -327,6 +349,7 @@ export async function resolve(input: ResolveInput, src: ReleaseSource, outDir: s
     assets,
     toolchains,
     unverified,
+    ide_image: pl.ideImage,
   });
   await writeFile(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
@@ -471,6 +494,45 @@ export function buildJ9Matrix(manifest: Manifest, cadence: Cadence | undefined, 
     }
   }
   return legs;
+}
+
+/**
+ * The perf legs (BT-5321) for `manifest` at `cadence`: targets.toml's `[[perf.leg]]`, one
+ * dedicated job per target in perf.yml. The same cadences as J9 (a nightly, a release
+ * candidate, the weekly run); an edge run has none, and targets.toml forbids a perf leg the
+ * `edge-hourly` cadence, so edge runs skip perf.
+ */
+export function buildPerfMatrix(manifest: Manifest, cadence: Cadence | undefined, targets: TargetsFile = loadTargets()): MatrixLeg[] {
+  if (!cadence || cadence === 'edge-hourly') return [];
+  const legs: MatrixLeg[] = [];
+  for (const leg of targets.perf.leg) {
+    if (!leg.cadences.includes(cadence) || !manifest.toolchains[leg.target]) continue;
+    const def = targets.targets[leg.target];
+    if (!def) throw new Error(`targets.toml: perf leg for undeclared target ${leg.target}`);
+    const otp = leg.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
+    legs.push({ target: leg.target, runner: def.runner, otp, otp_role: leg.otp, grep: isolatedGrep('perf'), shard: 1, shards: 1, name: `Perf · ${leg.target} · OTP ${otp}`, suite: 'perf' });
+  }
+  return legs;
+}
+
+/**
+ * The previous stable release of `version` (the paired ratio's baseline, BT-5321): the
+ * highest stable `vX.Y.Z` tag strictly older than it. For a release candidate `v0.7.0` or a
+ * nightly `0.7.0-nightly...` that is the newest 0.6.x or older; for the weekly run on
+ * `latest` (v0.6.0) it is the release before. Undefined when there is none.
+ */
+export function previousStable(version: string, stableTags: readonly string[]): string | undefined {
+  const v = version.replace(/^v/, '');
+  // A rolling selector (`edge`, `nightly`) has no version in its tag, and a rolling build is
+  // newer than every stable release: its baseline is the newest one.
+  const rolling = !/^\d+\.\d+\.\d+/.test(v);
+  let best: string | undefined;
+  for (const tag of stableTags) {
+    if (!/^v\d+\.\d+\.\d+$/.test(tag)) continue;
+    if (!rolling && compareSemver(tag.slice(1), v) >= 0) continue;
+    if (!best || compareSemver(tag.slice(1), best.slice(1)) > 0) best = tag;
+  }
+  return best;
 }
 
 /**

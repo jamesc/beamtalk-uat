@@ -1,0 +1,11 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The library J8's `orchard` depends on through git (BT-5324). The test commits it to a
+# local bare repository and tags it, so the dependency is pinned in beamtalk.lock.
+
+[package]
+name = "seeds"
+version = "0.1.0"
+
+[dependencies]

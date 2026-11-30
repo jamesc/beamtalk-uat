@@ -16,7 +16,7 @@
  * changes: the same launcher code paths run, on a port nobody else uses.
  */
 import type { Proc, RunResult } from './proc.ts';
-import { sleep } from './proc.ts';
+import { isAlive, sleep } from './proc.ts';
 
 /** Poll `probe` until it exits 0. Fails early if `proc` (the node) exits first. */
 export async function waitForClient(
@@ -52,4 +52,24 @@ export async function waitForExit(proc: Proc, timeoutMs = 30_000): Promise<numbe
 /** The child-env entry that points erl, epmd and a release launcher at a private epmd port. */
 export function epmdPortEnv(port: number): Record<string, string> {
   return { ERL_EPMD_PORT: String(port) };
+}
+
+/**
+ * Kill the OS process `pid` at once, with no chance to shut down (SIGKILL; on Windows,
+ * `process.kill` is TerminateProcess). This is "a node crashed", not "a node was stopped":
+ * the BEAM never runs `init:stop`, so its peers learn of it only from the dropped
+ * distribution connection. Waits (bounded) until the process is gone.
+ */
+export async function hardKill(pid: number, timeoutMs = 10_000): Promise<void> {
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`hardKill: not a process id: ${pid}`);
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (isAlive(pid)) {
+    if (Date.now() > deadline) throw new Error(`hardKill: pid ${pid} still alive ${timeoutMs}ms after SIGKILL`);
+    await sleep(50);
+  }
 }

@@ -29,6 +29,11 @@ export const Manifest = z.object({
   toolchains: z.partialRecord(TargetName, AssetName),
   /** Assets with no independent hash to verify against (selector path, no digest). */
   unverified: z.array(AssetName),
+  /**
+   * The candidate LiveView IDE image from the payload (`ide_image`, BT-5326), pinned by digest.
+   * Absent when the payload had none (nightly, edge, a selector run).
+   */
+  ide_image: z.string().regex(/@sha256:[0-9a-f]{64}$/).optional(),
 });
 export type Manifest = z.infer<typeof Manifest>;
 

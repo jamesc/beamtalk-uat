@@ -18,7 +18,7 @@ import { httpGet, refusesConnections, waitForHttp } from '../../lib/http.ts';
 import { buildJ9Report, legArtifact, statusFor, triageLegs, type LegInput } from '../../lib/j9-report.ts';
 import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
 import { buildJ9Matrix, type MatrixLeg } from '../../lib/resolve.ts';
-import { GATED_PROJECTS, ISOLATED_SUITES, ISOLATED_TEST_SUITES, isolatedGrep, isolatedGreps, LISTED_PROJECTS, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
+import { GATED_PROJECTS, ISOLATED_SUITES, ISOLATED_TEST_SUITES, isolatedGrep, isolatedGreps, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PROJECT, THIRDPARTY_TAG } from '../../lib/targets.ts';
 import type { Manifest } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -208,6 +208,7 @@ const REGISTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   'cli/deps/add.test.ts': 'Layer 1 deps add: local bare repos and a sandbox directory registry; every call sets BEAMTALK_REGISTRY to the test sandbox',
   'cli/deps/list.test.ts': 'Layer 1 deps list: local bare repos and a sandbox directory registry; every call sets BEAMTALK_REGISTRY to the test sandbox',
   'cli/deps/update.test.ts': 'Layer 1 deps update: local bare repos only; every call sets BEAMTALK_REGISTRY to the test sandbox',
+  'journeys/j8-upgrade.test.ts': 'J8 upgrade: one git dependency from a local bare repo (fixtures/orchard_seeds), no registry package; every call sets BEAMTALK_REGISTRY to an empty sandbox registry',
 };
 
 const DEPS_FETCH = /['"]deps['"],\s*['"](add|update)['"]/;
@@ -290,7 +291,8 @@ test('no other listed test touches the registry or claims an isolated tag, in an
   const isolated = new Set<string>(Object.values(ISOLATED_SUITES).map((s) => s.file));
   const perTest = new Set<string>(Object.values(ISOLATED_TEST_SUITES).map((s) => s.dir));
   expect(isolationViolations(join(ROOT, 'tests'), LISTED_PROJECTS, isolated, REGISTRY_ALLOWLIST, perTest)).toEqual([]);
-  expect([...isolated].every((f) => GATED_PROJECTS.some((p) => f.startsWith(`${p}/`)))).toBe(true);
+  // An isolated file is in a gated project (whose runs exclude @thirdparty) or the perf project (run only by perf.yml).
+  expect([...isolated].every((f) => [...GATED_PROJECTS, PERF_PROJECT].some((p) => f.startsWith(`${p}/`)))).toBe(true);
 });
 
 test('the isolation scan recurses: a nested registry-touching or tag-claiming file is caught', () => {

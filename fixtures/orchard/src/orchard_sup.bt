@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// OrchardSup: the root supervisor (a release needs one).
+Supervisor subclass: OrchardSup
+
+  strategy -> Symbol => #oneForOne
+
+  childSpecs => #()

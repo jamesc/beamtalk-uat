@@ -1,0 +1,49 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The in-VM measurements (BT-5321). Each one times itself on the monotonic clock, so VM
+/// start-up is not part of the sample, then prints and answers `bench_us=<microseconds>`.
+Object subclass: Bench
+
+  /// actor.throughput: 100000 casts to one actor, then one sync send, which answers once
+  /// the actor has handled every cast before it.
+  class throughput =>
+    c := BenchCounter spawn
+    start := Time monotonic: #microsecond
+    100000 timesRepeat: [c increment!]
+    c count
+    elapsed := (Time monotonic: #microsecond) - start
+    c stop
+    self report: elapsed
+
+  /// actor.latency: 10000 sync sends (each a round trip) to one actor.
+  class latency =>
+    c := BenchCounter spawn
+    c increment
+    start := Time monotonic: #microsecond
+    10000 timesRepeat: [c increment]
+    elapsed := (Time monotonic: #microsecond) - start
+    c stop
+    self report: elapsed
+
+  /// cluster.send: 1000 sync sends to an actor spawned on the peer node named by
+  /// $BENCH_PEER (a release instance on the same host, same cookie).
+  class clusterSend =>
+    peer := (Node named: (System getEnv: "BENCH_PEER") asSymbol) unwrap
+    peer connect unwrap
+    c := (BenchCounter spawnOn: peer) unwrap
+    c increment
+    start := Time monotonic: #microsecond
+    1000 timesRepeat: [c increment]
+    elapsed := (Time monotonic: #microsecond) - start
+    c stop
+    self report: elapsed
+
+  /// This node's name, for the peer that sends to it.
+  class nodeName => "bench_node=" ++ Node current name asString
+
+  /// Print and answer `bench_us=<microseconds>`.
+  class report: elapsed =>
+    line := "bench_us=" ++ elapsed printString
+    Console printLine: line
+    line
