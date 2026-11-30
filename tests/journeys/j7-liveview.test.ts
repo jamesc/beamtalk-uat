@@ -30,6 +30,7 @@ import type { Browser } from '@playwright/test';
 import {
   candidateImageRef,
   docker,
+  ideContainerName,
   IdePage,
   installIde,
   launchBrowser,
@@ -159,7 +160,7 @@ async function editInstanceMethod(uat: Uat, page: IdePage, ws: Workspace): Promi
 test('J7: the published IDE archive attaches to a workspace of the same release; eval, the System Browser and a method edited in the IDE are live in the workspace', { tag: TAGS }, async ({ uat }) => {
   test.skip(process.platform === 'win32', NO_IDE_HOST);
   test.setTimeout(10 * 60_000);
-  const loc = await locateIde(hostTarget());
+  const loc = await locateIde(hostTarget(), undefined, undefined, uat.toolchain.selector);
   test.skip(!loc.found, loc.found ? '' : `no LiveView IDE archive to test: ${loc.reason}`);
   if (!loc.found) return;
   test.info().annotations.push({ type: 'ide', description: `${loc.name} sha256 ${loc.sha256} from ${loc.tag}` });
@@ -199,7 +200,7 @@ test('J7: the published IDE archive attaches to a workspace of the same release;
 test('J7: a class-side method edited and compiled in the published IDE is live on the class side of the workspace', { tag: TAGS }, async ({ uat }) => {
   test.skip(process.platform === 'win32', NO_IDE_HOST);
   test.setTimeout(10 * 60_000);
-  const loc = await locateIde(hostTarget());
+  const loc = await locateIde(hostTarget(), undefined, undefined, uat.toolchain.selector);
   test.skip(!loc.found, loc.found ? '' : `no LiveView IDE archive to test: ${loc.reason}`);
   if (!loc.found) return;
 
@@ -247,7 +248,7 @@ test('J7: a class-side method edited and compiled in the published IDE is live o
 test('J7: bin/server <workspace-id> attaches straight after beamtalk run . reports the workspace started', { tag: TAGS }, async ({ uat }) => {
   test.skip(process.platform === 'win32', NO_IDE_HOST);
   test.setTimeout(10 * 60_000);
-  const loc = await locateIde(hostTarget());
+  const loc = await locateIde(hostTarget(), undefined, undefined, uat.toolchain.selector);
   test.skip(!loc.found, loc.found ? '' : `no LiveView IDE archive to test: ${loc.reason}`);
   if (!loc.found) return;
 
@@ -275,7 +276,7 @@ test('J7: bin/server <workspace-id> attaches straight after beamtalk run . repor
 test('J7: the candidate IDE image (Linux, --network host) attaches to the installed workspace; eval, the System Browser and a method edited in the IDE are live in the workspace', { tag: TAGS }, async ({ uat }) => {
   test.skip(process.platform !== 'linux', 'the candidate image runs on a Linux host (--network host)');
   test.setTimeout(15 * 60_000);
-  const img = await locateIdeImage();
+  const img = await locateIdeImage(undefined, undefined, uat.toolchain.selector);
   test.skip(!img.found, img.found ? '' : `no candidate IDE image to test: ${img.reason}`);
   if (!img.found) return;
   test.info().annotations.push({ type: 'ide-image', description: `${img.image} from ${img.tag}` });
@@ -288,17 +289,24 @@ test('J7: the candidate IDE image (Linux, --network host) attaches to the instal
   }, { timeoutMs: 11 * 60_000 });
 
   const ws = await startWorkspace(uat);
+  const container = ideContainerName(uat);
   let ide: Awaited<ReturnType<typeof startIdeImage>> | undefined;
   let browser: Browser | undefined;
   let done = false;
   try {
+    // Not what the image reads, but the workspace is fully up once it is (BT-5422).
+    await untilNodeRecorded(uat, ws);
     const node = await uat.step('workspace status names the workspace node', async () => {
       const r = await uat.bt(['workspace', 'status', ws.id], { cwd: ws.dir });
       expect(r.code, r.stdout + r.stderr).toBe(0);
       return workspaceNodeFromStatus(r.stdout);
     });
-    const cookie = (await readFile(workspaceCookieFile(uat, ws.id), 'utf8')).trim();
-    ide = await uat.step('the image serves the IDE on loopback with the workspace\'s node and cookie', () => startIdeImage(uat, candidateImageRef(img.image), { node, cookie }), { timeoutMs: 120_000 });
+    const cookie = await uat.step('the workspace\'s cookie file, as the deployment doc says to pass it', async () => {
+      const c = (await readFile(workspaceCookieFile(uat, ws.id), 'utf8')).trim();
+      expect(c, 'the cookie file is empty').not.toBe('');
+      return c;
+    });
+    ide = await uat.step('the image serves the IDE on loopback with the workspace\'s node and cookie', () => startIdeImage(uat, candidateImageRef(img.image), { node, cookie }, 75_000), { timeoutMs: 150_000 });
     browser = await uat.step('launch the browser', () => launchBrowser());
     const page = await openAttached(uat, browser, ide, ws);
     await editInstanceMethod(uat, page, ws);
@@ -306,15 +314,16 @@ test('J7: the candidate IDE image (Linux, --network host) attaches to the instal
   } finally {
     await browser?.close();
     await ide?.stop();
-    if (ide) {
-      const name = ide.name;
-      await uat.step('the IDE container is gone', async () => {
-        const r = await docker(uat, ['ps', '-a', '-q', '--filter', `name=^${name}$`]);
-        if (done) expect(r.stdout.trim(), `container ${name} left behind`).toBe('');
-      });
-    }
+    // What stopping the IDE left; then remove it in any case (the start step may have given up
+    // before returning a handle). Asserted last, so the workspace is always stopped first.
+    const leftover = await uat.step('the IDE container is gone', async () => {
+      const r = await docker(uat, ['ps', '-a', '-q', '--filter', `name=^${container}$`]);
+      await docker(uat, ['rm', '-f', container]);
+      return r.stdout.trim();
+    });
     const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, ws), { timeoutMs: 90_000 });
     if (done) {
+      expect(leftover, `container ${container} left behind after the IDE was stopped`).toBe('');
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
     }

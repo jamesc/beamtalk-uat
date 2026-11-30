@@ -132,6 +132,15 @@ test.describe('locating the IDE archive for a target', () => {
     if (!loc.found) expect(loc.reason).toContain('BEAMTALK_UAT_IDE_ARCHIVE');
   });
 
+  test('a local: toolchain never takes the IDE archive of a stale resolve artifact; another release\'s artifact is an error', async () => {
+    const dir = await resolved({ ...bundleSet('1.2.3'), [ide('1.2.3', 'linux-x86_64')]: Buffer.from('ide linux') });
+    const local = await locateIde('linux-x86_64', dir, undefined, 'local:/home/me/beamtalk/bin/beamtalk');
+    expect(local.found).toBe(false);
+    if (!local.found) expect(local.reason).toMatch(/local:\/home\/me\/beamtalk\/bin\/beamtalk.*v1\.2\.3.*BEAMTALK_UAT_IDE_ARCHIVE/);
+    expect((await locateIde('linux-x86_64', dir, undefined, 'v1.2.3')).found).toBe(true);
+    await expect(locateIde('linux-x86_64', dir, undefined, 'v9.9.9')).rejects.toThrow(/resolve artifact .* is v1\.2\.3, but the toolchain under test is v9\.9\.9/);
+  });
+
   test('BEAMTALK_UAT_IDE_ARCHIVE points at an archive by hand; a missing path or a bad name throws', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'btuat-ide-'));
     const f = join(dir, ide('0.6.0', 'linux-x86_64'));
@@ -143,6 +152,8 @@ test.describe('locating the IDE archive for a target', () => {
     const odd = join(dir, 'ide.tar.gz');
     await writeFile(odd, 'bytes');
     await expect(locateIde('linux-x86_64', join(dir, 'none'), odd)).rejects.toThrow(/not a LiveView IDE archive name/);
+    // Another target's build would fail to exec, which would look like an IDE bug.
+    await expect(locateIde('macos-arm64', join(dir, 'none'), f)).rejects.toThrow(/is built for linux-x86_64, not macos-arm64/);
   });
 });
 
@@ -169,6 +180,9 @@ test.describe('the candidate image', () => {
     const none = await locateIdeImage(join(await mkdtemp(join(tmpdir(), 'btuat-ide-')), 'nothing'), undefined);
     expect(none.found).toBe(false);
     if (!none.found) expect(none.reason).toContain('BEAMTALK_UAT_IDE_IMAGE');
+
+    const stale = await locateIdeImage(withImage, undefined, 'local:/home/me/beamtalk/bin/beamtalk');
+    expect(stale.found, 'a local: toolchain does not take a stale artifact\'s image').toBe(false);
 
     const byHand = await locateIdeImage(join(withImage, 'nothing'), `ghcr.io/jamesc/beamtalk-ide@sha256:${'b'.repeat(64)}`);
     expect(byHand).toEqual({ found: true, image: `ghcr.io/jamesc/beamtalk-ide@sha256:${'b'.repeat(64)}`, tag: 'local' });

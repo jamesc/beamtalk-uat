@@ -42,21 +42,44 @@ export type IdeLocation =
   | { found: true; path: string; name: string; label: string; sha256: string; tag: string }
   | { found: false; reason: string };
 
+/**
+ * The resolve artifact's manifest for the toolchain under test (`selector`: ToolchainInfo.selector),
+ * or why there is none. A `local:` toolchain has no release assets: an artifact left in `.uat` by an
+ * earlier run belongs to another build, so it is never used. Any other selector must be the
+ * artifact's own tag (the toolchain was installed from it).
+ */
+async function manifestFor(dir: string, selector: string | undefined, byHand: string): Promise<{ manifest: Manifest } | { reason: string }> {
+  const file = join(dir, 'manifest.json');
+  if (!existsSync(file)) return { reason: `no resolve artifact at ${dir} (a local: selector has no release assets); set ${byHand} to test by hand` };
+  const manifest = Manifest.parse(JSON.parse(await readFile(file, 'utf8')));
+  if (selector?.startsWith('local:')) {
+    return { reason: `the toolchain under test is ${selector}, and the resolve artifact at ${dir} is ${manifest.tag}, another build; set ${byHand} to test by hand` };
+  }
+  if (selector && selector !== manifest.tag) {
+    throw new Error(`the resolve artifact at ${dir} is ${manifest.tag}, but the toolchain under test is ${selector}: re-run npm run install-toolchain`);
+  }
+  return { manifest };
+}
+
 /** The IDE archive for `target` in the resolve artifact, hash re-checked; or why there is none. */
-export async function locateIde(target: TargetName, dir: string = artifactDir(), override = process.env.BEAMTALK_UAT_IDE_ARCHIVE): Promise<IdeLocation> {
+export async function locateIde(
+  target: TargetName,
+  dir: string = artifactDir(),
+  override = process.env.BEAMTALK_UAT_IDE_ARCHIVE,
+  toolchainSelector?: string,
+): Promise<IdeLocation> {
   if (override) {
     if (!existsSync(override)) throw new Error(`BEAMTALK_UAT_IDE_ARCHIVE points at ${override}, which does not exist`);
     const name = override.split(/[\\/]/).pop()!;
     const parsed = parseIdeArchiveName(name);
     if (!parsed) throw new Error(`BEAMTALK_UAT_IDE_ARCHIVE: ${name} is not a LiveView IDE archive name (beamtalk-ide-<version>-<target>.tar.gz)`);
+    if (parsed.target !== target) throw new Error(`BEAMTALK_UAT_IDE_ARCHIVE: ${name} is built for ${parsed.target}, not ${target}`);
     const { sha256 } = await sha256File(override);
     return { found: true, path: override, name, label: parsed.label, sha256, tag: 'local' };
   }
-  const file = join(dir, 'manifest.json');
-  if (!existsSync(file)) {
-    return { found: false, reason: `no resolve artifact at ${dir} (a local: selector has no release assets); set BEAMTALK_UAT_IDE_ARCHIVE=<path> to test an IDE archive by hand` };
-  }
-  const manifest = Manifest.parse(JSON.parse(await readFile(file, 'utf8')));
+  const m = await manifestFor(dir, toolchainSelector, 'BEAMTALK_UAT_IDE_ARCHIVE=<path>');
+  if ('reason' in m) return { found: false, reason: m.reason };
+  const { manifest } = m;
   const names = Object.keys(manifest.assets).filter((n) => parseIdeArchiveName(n)?.target === target);
   if (names.length === 0) {
     return {
@@ -111,13 +134,15 @@ export function candidateImageRef(ideImage: string): string {
 export type IdeImageLocation = { found: true; image: string; tag: string } | { found: false; reason: string };
 
 /** The candidate image of this run (the payload's `ide_image`), or why there is none. */
-export async function locateIdeImage(dir: string = artifactDir(), override = process.env.BEAMTALK_UAT_IDE_IMAGE): Promise<IdeImageLocation> {
+export async function locateIdeImage(
+  dir: string = artifactDir(),
+  override = process.env.BEAMTALK_UAT_IDE_IMAGE,
+  toolchainSelector?: string,
+): Promise<IdeImageLocation> {
   if (override) return { found: true, image: candidateImageRef(override), tag: 'local' };
-  const file = join(dir, 'manifest.json');
-  if (!existsSync(file)) {
-    return { found: false, reason: `no resolve artifact at ${dir}; set BEAMTALK_UAT_IDE_IMAGE=${IDE_IMAGE_REPO}@sha256:<digest> to test an image by hand` };
-  }
-  const manifest = Manifest.parse(JSON.parse(await readFile(file, 'utf8')));
+  const m = await manifestFor(dir, toolchainSelector, `BEAMTALK_UAT_IDE_IMAGE=${IDE_IMAGE_REPO}@sha256:<digest>`);
+  if ('reason' in m) return { found: false, reason: m.reason };
+  const { manifest } = m;
   if (!manifest.ide_image) {
     return { found: false, reason: `${manifest.channel} ${manifest.tag} carries no ide_image (only a release candidate whose rc image was pushed does)` };
   }
@@ -165,11 +190,18 @@ const BANNER = /Access BtAttachWeb\.Endpoint at (http:\/\/localhost:\d+)/;
  * one). The test's isolated HOME is where it finds the workspace. Returns once it serves.
  */
 export async function startIdeServer(uat: Uat, ide: IdeInstall, workspaceId: string, timeoutMs = 90_000): Promise<RunningIde & { proc: Proc }> {
+  const deadline = Date.now() + timeoutMs;
   const port = await uat.env.port();
   const proc = await uat.spawn(ide.server, [workspaceId], { cwd: ide.root, env: { PORT: String(port) }, label: 'ide-server' });
-  const m = await proc.waitForOutput(BANNER, timeoutMs);
-  await proc.waitForPort(port, '127.0.0.1', timeoutMs);
-  return { url: `${m[1]}/`, proc, stop: () => proc.stop() };
+  try {
+    const m = await proc.waitForOutput(BANNER, timeoutMs);
+    await proc.waitForPort(port, '127.0.0.1', Math.max(1_000, deadline - Date.now()));
+    return { url: `${m[1]}/`, proc, stop: () => proc.stop() };
+  } catch (e) {
+    // The caller never gets a handle to stop: stop it here, so a failed start leaves nothing.
+    await proc.stop();
+    throw e;
+  }
 }
 
 /** `docker <args>` through the test's transcript. */
@@ -182,6 +214,9 @@ export async function docker(uat: Uat, args: string[], timeoutMs = 60_000) {
  * distribution link stays on loopback, bound to 127.0.0.1 with no OIDC, nothing published.
  * The cookie goes in through an env file, never argv (it is a secret; argv shows in `ps`).
  */
+/** The IDE container's name for this test (attributable, and known before it starts, for cleanup). */
+export const ideContainerName = (uat: Uat): string => `${uat.env.id}-j7-ide`;
+
 export async function startIdeImage(
   uat: Uat,
   image: string,
@@ -189,7 +224,7 @@ export async function startIdeImage(
   timeoutMs = 90_000,
 ): Promise<RunningIde & { name: string }> {
   const port = await uat.env.port();
-  const name = `${uat.env.id}-j7-ide`;
+  const name = ideContainerName(uat);
   const envFile = join(uat.env.tmp, 'ide.env');
   await writeFile(
     envFile,
@@ -202,19 +237,23 @@ export async function startIdeImage(
     ].join('\n') + '\n',
     { mode: 0o600 },
   );
-  const r = await docker(uat, ['run', '-d', '--rm', '--name', name, '--network', 'host', '--env-file', envFile, image]);
-  if (r.code !== 0) throw new Error(`docker run ${image} failed (${r.code}):\n${r.stdout}${r.stderr}`);
+  // No --rm: a container that exits at boot keeps its logs for the error; stop() removes it.
+  const r = await docker(uat, ['run', '-d', '--name', name, '--network', 'host', '--env-file', envFile, image]);
   const stop = async () => {
     await docker(uat, ['rm', '-f', name], 60_000);
   };
+  if (r.code !== 0) {
+    await stop();
+    throw new Error(`docker run ${image} failed (${r.code}):\n${r.stdout}${r.stderr}`);
+  }
   const deadline = Date.now() + timeoutMs;
   let logs = '';
   for (;;) {
-    const l = await docker(uat, ['logs', name]);
+    const l = await docker(uat, ['logs', name], 15_000);
     logs = l.stdout + l.stderr;
     const m = BANNER.exec(logs);
     if (m) return { url: `http://localhost:${port}/`, name, stop };
-    const st = await docker(uat, ['inspect', '-f', '{{.State.Running}}', name]);
+    const st = await docker(uat, ['inspect', '-f', '{{.State.Running}}', name], 15_000);
     if (st.code !== 0 || st.stdout.trim() !== 'true') {
       await stop();
       throw new Error(`the IDE container exited before serving:\n${logs.slice(-3000)}`);
