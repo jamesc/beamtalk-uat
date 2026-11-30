@@ -14,7 +14,7 @@
 // stop` leaves no BEAM process and no epmd registration; and a REPL in a pty exits 0 on
 // Ctrl+D. See BT-5305.
 
-import { expect, remainingWorkspaceProcs, runInPty, scaffold, test, writeSource } from '../../lib/index.ts';
+import { expect, remainingWorkspaceProcs, runInPty, scaffold, test, writeSource, type RunResult } from '../../lib/index.ts';
 
 const BUILD = { timeoutMs: 200_000 };
 const SLOW = { timeoutMs: 180_000 };
@@ -116,6 +116,7 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
     expect(r.stdout).toContain('Hello from svc!');
   }, BUILD);
 
+  let stop: RunResult | undefined;
   try {
     await uat.step('run . starts the application and returns exit 0 (documented service mode)', async () => {
       const r = await uat.bt(['run', '.'], { cwd: dir, ...SLOW });
@@ -145,11 +146,13 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
       expect(r.code, r.output).toBe(0);
     }, { timeoutMs: 240_000 });
   } finally {
-    await uat.step('workspace stop', async () => {
-      const r = await uat.bt(['workspace', 'stop'], { cwd: dir, ...SLOW });
-      expect(r.code, r.stdout + r.stderr).toBe(0);
-    }, { timeoutMs: 200_000 });
+    // Best effort: a failed `run .` must stay the reported failure, so nothing is asserted here.
+    stop = await uat.step('workspace stop', async () => uat.bt(['workspace', 'stop'], { cwd: dir, ...SLOW }), { timeoutMs: 200_000 });
   }
+
+  await uat.step('workspace stop exited 0', async () => {
+    expect(stop?.code, `${stop?.stdout}${stop?.stderr}`).toBe(0);
+  });
 
   await uat.step('stop left no BEAM process and no epmd registration', async () => {
     const { procs, names } = await remainingWorkspaceProcs(uat);

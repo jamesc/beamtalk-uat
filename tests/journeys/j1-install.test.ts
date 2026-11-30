@@ -120,6 +120,8 @@ test('J1: install.sh installs the candidate, doctor is healthy, --uninstall remo
 });
 
 test('J1: the Windows zip plus PATH is the documented install', { tag: ['@max-otp', '@install', '@fast'] }, async ({ uat }) => {
+  // Listed for windows-x86_64 only in targets.toml; elsewhere there is no zip route to test.
+  if (process.platform !== 'win32') return;
   const cand = await loadCandidate(hostTarget());
   const prefix = join(uat.env.work, 'beamtalk');
 

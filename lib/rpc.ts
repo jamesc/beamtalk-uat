@@ -84,7 +84,10 @@ export class StdioRpc {
     });
     this.child.stderr!.on('data', (d: Buffer) => (this.stderr += d.toString()));
     this.child.once('close', () => (this.exited = true));
-    this.child.once('error', () => (this.exited = true));
+    this.child.once('error', (e) => {
+      this.stderr += `spawn error: ${e.message}\n`;
+      this.exited = true;
+    });
   }
 
   get pid(): number | undefined {

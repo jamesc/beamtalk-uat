@@ -17,4 +17,7 @@ test('a tag that is not a documented channel is an error, never a guess', () => 
   expect(() => installerFlags('latest')).toThrow(/no documented install.sh channel flag/);
   expect(() => installerFlags('main')).toThrow();
   expect(() => installerFlags('')).toThrow();
+  // a malformed tag must not reach install.sh as an argument
+  expect(() => installerFlags('v1.2.3garbage')).toThrow();
+  expect(() => installerFlags('v1.2.3 --edge')).toThrow();
 });

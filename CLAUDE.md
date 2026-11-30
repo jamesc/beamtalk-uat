@@ -78,7 +78,7 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
 - **Demotion back to `incubating` is weakening (rule 2) and needs the owner.**
 - **Recorded exception (owner, 2026-11-30, see BT-5305):** the BT-5305 Phase 2 blocking set
   (Layer 1 contracts, J1, J2, the interim LSP/MCP tests) and the BT-5311 J4 tests landed
-  `blocking`, not `incubating`. A test red because of a filed toolchain Bug is `incubating`
+  `blocking`, not `incubating` (Linear BT-5305, comment `31e7e5fa`). A test red because of a filed toolchain Bug is `incubating`
   with the issue linked (`issues = ["BT-n"]`).
 - A test that runs but is **not listed** in `targets.toml` fails its leg: add it
   (as `incubating`) in the same PR.

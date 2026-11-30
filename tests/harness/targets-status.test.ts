@@ -66,7 +66,7 @@ function report(outcomes: Record<string, 'expected' | 'unexpected' | 'skipped'>,
 
 test('every test in the gated project is listed in targets.toml, and nothing stale is', () => {
   const projects = GATED_PROJECTS.map((p) => `--project=${p}`);
-  const out = execFileSync(process.execPath, [join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--list', ...projects, '--grep-invert', '@j9', '--reporter=json'], {
+  const out = execFileSync(process.execPath, [join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--list', ...projects, '--reporter=json'], {
     cwd: ROOT,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,

@@ -72,6 +72,11 @@ test('StdioRpc fails fast, naming the method, when the server exits', async () =
   await expect(rpc.request('initialize', {}, 10_000)).rejects.toThrow(/exited before answering initialize/);
 });
 
+test('StdioRpc says why when the server binary cannot be spawned', async () => {
+  const rpc = new StdioRpc('/nonexistent/beamtalk-lsp', [], 'content-length', { cwd: tmpdir(), env: process.env });
+  await expect(rpc.request('initialize', {}, 10_000)).rejects.toThrow(/spawn error: .*ENOENT/);
+});
+
 test('runInPty delivers keystrokes to a real tty and reports the exit code', async () => {
   // The pty path is POSIX; Windows pipes stdin instead (nothing to prove here).
   if (process.platform === 'win32') return;
@@ -136,6 +141,34 @@ test('type-coverage --format json: the real shape validates and inconsistent num
   expect(TypeCoverageReport.safeParse({ ...rep, typed_expressions: 6 }).success).toBe(false);
   expect(TypeCoverageReport.safeParse({ ...rep, classes: [{ ...cls, typed: 6 }] }).success).toBe(false);
   expect(TypeCoverageReport.safeParse({ ...rep, classes: [{ ...cls, name: undefined }] }).success).toBe(false);
+});
+
+test('runInPty waits for a repeated prompt to appear again, not the first one', async () => {
+  // POSIX only: the Windows path is covered by waitsMet below.
+  if (process.platform === 'win32') return;
+  const dir = await mkdtemp(join(tmpdir(), 'btuat-pty-'));
+  try {
+    // Prints a prompt; after a line arrives it prints the NEXT prompt only 1.5 s later. Ctrl+D
+    // before that second prompt exits 6; after it, 5. A wait that matched the first prompt again
+    // would send Ctrl+D too early.
+    const child = `
+      process.stdin.setRawMode(true);
+      process.stdout.write('> ');
+      let second = false;
+      process.stdin.on('data', (d) => {
+        if (d.includes(4)) process.exit(second ? 5 : 6);
+        setTimeout(() => { second = true; process.stdout.write('result\\r\\n> '); }, 1500);
+      });`;
+    const r = await runInPty(dir, process.execPath, ['-e', child], [{ waitFor: '> ', send: 'x\r' }, { waitFor: '> ', send: '\x04' }], {
+      cwd: dir,
+      env: process.env,
+      exitTimeoutSeconds: 10,
+    });
+    expect(r.allWaitsMet, r.output).toBe(true);
+    expect(r.code, `Ctrl+D arrived before the second prompt:\n${r.output}`).toBe(5);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('waitsMet is false when an expected prompt never appeared (the Windows piped fallback)', () => {

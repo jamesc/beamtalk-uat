@@ -21,8 +21,9 @@ if pid == 0:
     os.chdir(spec["cwd"])
     os.execvpe(spec["cmd"], [spec["cmd"]] + spec["args"], os.environ)
 out = b""
+pos = 0  # a wait only matches text after the previous wait's match, like waitsMet
 def pump(seconds, until=None):
-    global out
+    global out, pos
     end = time.time() + seconds
     while time.time() < end:
         r, _, _ = select.select([fd], [], [], 0.1)
@@ -34,8 +35,11 @@ def pump(seconds, until=None):
             if not d:
                 return False
             out += d
-        if until and until in out.decode("utf8", "replace"):
-            return True
+        if until:
+            at = out.decode("utf8", "replace").find(until, pos)
+            if at >= 0:
+                pos = at + len(until)
+                return True
     return until is None
 ok = True
 for step in spec["steps"]:

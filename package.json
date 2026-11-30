@@ -12,6 +12,7 @@
     "test:smoke": "playwright test --project=smoke",
     "install-toolchain": "tsx scripts/prepare-toolchain.ts",
     "uat": "npm run install-toolchain && playwright test --project=smoke --project=cli --project=journeys --grep-invert @j9",
+    "uat:local": "playwright test --project=smoke --project=cli --project=journeys --grep-invert \"@j9|@install\"",
     "test:journeys": "playwright test --project=journeys",
     "resolve": "tsx scripts/resolve.ts"
   },

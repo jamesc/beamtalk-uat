@@ -51,7 +51,7 @@ test('lint never modifies files', { tag: ['@max-otp', '@fast'] }, async ({ uat }
 
 test('lint --format json emits Zod-valid records on stdout and exits 1 on findings', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
-  const file = await writeSource(dir, 'src/findings.bt', FINDINGS);
+  await writeSource(dir, 'src/findings.bt', FINDINGS);
   await uat.step('beamtalk lint --format json', async () => {
     const r = await uat.bt(['lint', '--format', 'json'], { cwd: dir });
     expect(r.code).toBe(1);
@@ -63,7 +63,6 @@ test('lint --format json emits Zod-valid records on stdout and exits 1 on findin
     expect(summary.total).toBe(2);
     expect(summary.totals_by_severity.lint).toBe(2);
     expect(summary.files_checked).toBeGreaterThanOrEqual(1);
-    expect(file).toBeTruthy();
   });
 });
 

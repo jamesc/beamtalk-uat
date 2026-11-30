@@ -18,7 +18,7 @@ export const RELEASES = 'https://github.com/jamesc/beamtalk/releases';
 export function installerFlags(tag: string): string[] {
   if (tag === 'edge') return ['--edge'];
   if (tag === 'nightly') return ['--nightly'];
-  if (/^v\d+\.\d+\.\d+/.test(tag)) return ['--version', tag];
+  if (/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(tag)) return ['--version', tag];
   throw new Error(`no documented install.sh channel flag for tag ${JSON.stringify(tag)}`);
 }
 
