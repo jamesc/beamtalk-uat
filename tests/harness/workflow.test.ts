@@ -72,6 +72,13 @@ test('fast-set.yml: download once, superseded cancels, shards install from the a
   // A grepped, sharded subset must never claim to be the whole project.
   expect(fs).toContain("BEAMTALK_UAT_COMPLETE: 'false'");
   expect(fs).not.toMatch(/runs-on:.*-latest/);
+  // Reds reach triage: the gate's report artifact name, and triage listens to both callers.
+  expect(fs).toContain('name: report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}');
+  const triage = wf('triage.yml');
+  for (const caller of ['edge-fast.yml', 'edge-hourly-macos.yml']) {
+    const name = /^name:\s*(.+)$/m.exec(wf(caller))![1]!.trim();
+    expect(triage, `triage.yml listens to ${name}`).toMatch(new RegExp(`workflows:\\s*\\[[^\\]]*${name.replace(/[()]/g, '\\$&')}`));
+  }
 });
 
 test('edge-fast: every edge publish, linux min-major, 2 shards, superseded runs cancelled', () => {

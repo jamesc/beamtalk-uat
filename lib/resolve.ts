@@ -430,6 +430,6 @@ export function buildFastMatrix(manifest: Manifest, set: FastSet, targets: Targe
     grep: FAST_GREP,
     shard: i + 1,
     shards: set.shards,
-    name: `fast · ${set.target} · OTP ${otp} · ${i + 1}/${set.shards}`,
+    name: `${set.target} · OTP ${otp} · ${i + 1}/${set.shards}`,
   }));
 }

@@ -179,7 +179,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: fast-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          # The gate's artifact name, so triage.yml files this run's reds the same way.
+          name: report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
             playwright-report
             test-results
