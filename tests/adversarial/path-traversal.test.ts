@@ -26,6 +26,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative } from 'node:path';
+import { parse as parseToml } from 'smol-toml';
 import { bareRemote, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
 import { expect, listFiles, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
 import { buildRelease, stageFixture } from '../../lib/release.ts';
@@ -86,12 +87,14 @@ test('an index entry whose name or tag is a path (.. or absolute) is refused, an
   );
   const project = await uat.step('a consumer project', () => scaffold(uat, 'consumer'));
   const manifest = await readFile(join(project, 'beamtalk.toml'), 'utf8');
-  for (const name of ['dotname', 'absname', 'dottag', 'abstag']) {
-    await uat.step(`deps add ${name}: refused, naming the package`, async () => {
+  // ADR 0154 § 7 (owner's reading): refused, naming the package and the offending field.
+  for (const [name, field] of [['dotname', 'name'], ['absname', 'name'], ['dottag', 'tag'], ['abstag', 'tag']] as const) {
+    await uat.step(`deps add ${name}: refused, naming the package and its ${field}`, async () => {
       const r = await uat.bt(['deps', 'add', name], { cwd: project, env: registryEnv(uat, index), timeoutMs: 60_000 });
       expect(r.code, out(r)).not.toBe(0);
       expect(r.code, out(r)).not.toBeNull(); // an exit, not a crash or a hang
       expect(r.stderr, out(r)).toContain(name);
+      expect(r.stderr, `the refusal names the offending field (${field})\n${out(r)}`).toMatch(new RegExp(`\\b${field}\\b`, 'i'));
       expect(await readFile(join(project, 'beamtalk.toml'), 'utf8'), 'beamtalk.toml after a refused add').toBe(manifest);
       expect(existsSync(join(project, 'beamtalk.lock')), 'a lockfile pinning a refused entry').toBe(false);
     });
@@ -185,16 +188,23 @@ test('deps add --path refuses what is not a package (/, ~, an ancestor, itself),
       expect(await readFile(join(project, 'beamtalk.toml'), 'utf8')).toBe(manifest);
     });
   }
-  await uat.step('deps add neighbour --path <outside package>: allowed, and recorded as given', async () => {
+  await uat.step('deps add neighbour --path <outside package>: allowed (the user\'s own choice), and recorded as given', async () => {
     const r = await uat.bt(['deps', 'add', 'neighbour', '--path', outside], { cwd: project, env });
     expect(r.code, out(r)).toBe(0);
-    expect(await readFile(join(project, 'beamtalk.toml'), 'utf8')).toMatch(/^\s*neighbour\s*=\s*\{\s*path\s*=/m);
+    const deps = (parseToml(await readFile(join(project, 'beamtalk.toml'), 'utf8')) as { dependencies?: Record<string, { path?: string }> }).dependencies ?? {};
+    expect(deps.neighbour?.path, 'beamtalk.toml records the path exactly as given').toBe(outside);
   });
   await uat.step('build: compiles, and writes nothing into the package outside or into HOME', async () => {
     const r = await uat.bt(['build'], { cwd: project, env, timeoutMs: 120_000 });
     expect(r.code, out(r)).toBe(0);
     expect(await snapshot(outside), 'files written into the outside package').toEqual(neighbour);
     expect(await snapshot(uat.env.home, HOME_STATE), 'files written into HOME').toEqual(home);
+    // A lockfile, if the build wrote one, records the path dependency as given (not resolved elsewhere).
+    if (existsSync(join(project, 'beamtalk.lock'))) {
+      const lock = parseToml(await readFile(join(project, 'beamtalk.lock'), 'utf8')) as { package?: { name?: string; path?: string }[] };
+      const entry = (lock.package ?? []).find((p) => p.name === 'neighbour');
+      if (entry?.path !== undefined) expect(entry.path, 'beamtalk.lock records the path as given').toBe(outside);
+    }
   }, BUILD);
 });
 
