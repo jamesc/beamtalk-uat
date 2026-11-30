@@ -55,9 +55,11 @@ meant to compound. Making it weaker does, and it is enforced (next section).
   Demotion needs the owner. `advisory` (never blocks, never graduates) is only for what
   the ADR says must never block (J9's new-warning and default-branch passes); moving
   any other test to it is weakening.
-- **Third-party code (J9, ADR § 7)** runs only in `.github/workflows/j9.yml`
+- **Third-party code (J9, J3, ADR § 7)** runs only in `.github/workflows/j9.yml`
   (`permissions: {}`, no secrets, no cache, only JUnit/report uploads); `report.yml`
   reads those artifacts as data and never executes them. Never run it anywhere else.
+  Such a test carries `@thirdparty` (its file listed in `ISOLATED_SUITES`,
+  `lib/targets.ts`), and every other workflow runs `--grep-invert @thirdparty`.
 - Branch protection is a repo setting only the owner changes. Do not try it.
 
 ## Filing a Bug

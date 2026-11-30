@@ -22,7 +22,8 @@
 #   j9       J9 downstream canaries (BT-5310) in ISOLATED jobs (j9.yml: permissions: {},
 #            no secrets), on linux for a nightly or a release candidate and on every
 #            target for the weekly run (targets.toml [[j9.leg]]). j9-report (report.yml)
-#            reads their artifacts as data; a blocking J9 red fails `result`.
+#            reads their artifacts as data; a blocking J9 red fails `result`. The same isolated
+#            jobs run J3 (registry packages, BT-5317) on its own leg (targets.toml [[j3.leg]]).
 #
 # Triggers
 #   repository_dispatch `beamtalk-artifact`  the ADR § 3 payload (edge/nightly/release)
@@ -201,16 +202,16 @@ jobs:
       - name: Run the tests
         shell: bash
         run: |
-          # Every gated project (lib/targets.ts GATED_PROJECTS) except J9, which runs
-          # third-party code and runs only in j9.yml (ADR § 7).
-          args=(--project=smoke --project=cli --project=journeys --grep-invert @j9 --trace off --shard="${{ matrix.shard }}/${{ matrix.shards }}")
+          # Every gated project (lib/targets.ts GATED_PROJECTS) except the @thirdparty tests
+          # (J9, J3), which run third-party code and run only in j9.yml (ADR § 7).
+          args=(--project=smoke --project=cli --project=journeys --grep-invert @thirdparty --trace off --shard="${{ matrix.shard }}/${{ matrix.shards }}")
           if [ -n "${{ matrix.grep }}" ]; then args+=(--grep "${{ matrix.grep }}"); fi
           npx playwright test "${args[@]}" || echo "playwright exited $? -- the gate result step decides"
 
       - name: Gate result (blocking reds fail the leg; incubating reds do not)
         shell: bash
         env:
-          # The gate legs' test dirs; J9 is always out of scope (it runs in j9.yml).
+          # The gate legs' test dirs; J9 and J3 are always out of scope (they run in j9.yml).
           BEAMTALK_UAT_TEST_DIRS: smoke,cli,journeys
         run: npx tsx scripts/governance/gate-result.ts
 

@@ -106,11 +106,11 @@ test('edge-hourly macOS fast set: hourly, only if edge moved, macos-arm64 max-ma
   expect(eh).toMatch(/cancel-in-progress:\s*false/);
 });
 
-test('every workflow that runs the journeys project excludes the J9 canaries (@j9, ADR 0154 § 7)', () => {
+test('every workflow that runs the journeys project excludes the third-party tests (@thirdparty: J9, J3; ADR 0154 § 7)', () => {
   for (const f of ['gate.yml', 'fast-set.yml', 'ci.yml']) {
     const lines = wf(f).split('\n').map((l, i, a) => (l.trimEnd().endsWith('\\') ? l + a[i + 1] : l));
     for (const l of lines.filter((x) => /playwright test/.test(x) || /args=\(/.test(x))) {
-      if (/--project=journeys/.test(l)) expect(l, `${f}: ${l.trim()}`).toContain('--grep-invert @j9');
+      if (/--project=journeys/.test(l)) expect(l, `${f}: ${l.trim()}`).toContain('--grep-invert @thirdparty');
     }
   }
 });

@@ -10,8 +10,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path';
 import { Manifest, TargetName } from '../../schemas/index.ts';
 import { evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
-import { loadTargets } from '../../lib/targets.ts';
-import { J9_FILE } from '../../lib/j9-report.ts';
+import { ISOLATED_SUITES, loadTargets } from '../../lib/targets.ts';
 
 const reportPath = process.argv[2] ?? 'test-results/report.json';
 const outPath = process.argv[3] ?? 'test-results/gate-result.json';
@@ -46,11 +45,11 @@ function toolchainFacts() {
 
 // BEAMTALK_UAT_TEST_DIRS=smoke,...: the test directories the leg ran (default: all listed tests).
 const dirs = process.env.BEAMTALK_UAT_TEST_DIRS?.split(',').map((d) => d.trim()).filter(Boolean);
-// J9 (third-party code) never runs in a gate leg, only in j9.yml: never "absent" here.
+// J9 and J3 (third-party code) never run in a gate leg, only in j9.yml: never "absent" here.
 const res = evaluateLeg(report, loadTargets(), { target, otp }, {
   complete: process.env.BEAMTALK_UAT_COMPLETE === 'true',
   dirs: dirs?.length ? dirs : undefined,
-  exclude: [`${J9_FILE}::`],
+  exclude: Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`),
 });
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, toolchain: toolchainFacts(), ...res }, null, 2));

@@ -11,11 +11,12 @@
     "test:harness": "playwright test --project=harness",
     "test:smoke": "playwright test --project=smoke",
     "install-toolchain": "tsx scripts/prepare-toolchain.ts",
-    "uat": "npm run install-toolchain && playwright test --project=smoke --project=cli --project=journeys --grep-invert @j9",
-    "uat:local": "playwright test --project=smoke --project=cli --project=journeys --grep-invert \"@j9|@install\"",
-    "test:journeys": "playwright test --project=journeys --grep-invert @j9",
+    "uat": "npm run install-toolchain && playwright test --project=smoke --project=cli --project=journeys --grep-invert @thirdparty",
+    "uat:local": "playwright test --project=smoke --project=cli --project=journeys --grep-invert \"@thirdparty|@install\"",
+    "test:journeys": "playwright test --project=journeys --grep-invert @thirdparty",
     "resolve": "tsx scripts/resolve.ts",
-    "uat:j9": "npm run install-toolchain && playwright test --project=journeys --grep @j9"
+    "uat:j9": "npm run install-toolchain && playwright test --project=journeys --grep @j9",
+    "uat:j3": "npm run install-toolchain && playwright test --project=journeys --grep @j3"
   },
   "devDependencies": {
     "@playwright/test": "1.57.0",

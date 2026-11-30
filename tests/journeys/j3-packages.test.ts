@@ -1,0 +1,188 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
+// J3, registry packages (ADR 0154 § 5, § 6; BT-5317): a newcomer's first service. A
+// package from the REAL registry (buccaneer, an HTTP server on catalina) serving HTTP
+// from an application scaffold, then the dependency chores around it, then the same
+// project with the network gone.
+//
+//   1. new --app                       5. GET / -> 200 `hello from beamtalk`
+//   2. deps add buccaneer; the lock    6. deps update
+//      (Zod) pins the closure          7. warm rebuild
+//   3. build --warnings-as-errors      8. stop: exits cleanly, nothing left behind
+//   4. run . (`Started hello_web v` on stderr, then HTTP polling)
+//   offline: HTTPS_PROXY at a dead port; the locked project builds from its cache, and an
+//            unlocked `deps add` fails with a message that says why.
+//
+// Step 8: `run .` starts a background workspace and RETURNS (J2, BT-5372), so the
+// documented way to stop the service is `workspace stop`, not Ctrl+C.
+//
+// The fixture (fixtures/hello_web) overlays the scaffold's src/: `HelloWeb serve` is
+// `Buccaneer start:handler:` on $PORT, started by the scaffold's [application] supervisor.
+//
+// THIS RUNS THIRD-PARTY CODE (buccaneer, catalina and hpack are their authors' code). In
+// CI it runs only in the isolated job (.github/workflows/j9.yml: `permissions: {}`, no
+// secrets, ADR § 7), selected by `@j3`. It carries `@thirdparty`, which every other
+// workflow excludes. Never add it to a job that has a token permission or a secret.
+
+import { cp, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, plain, remainingWorkspaceProcs, scaffold, snapshot, test, type RunResult, type Uat } from '../../lib/index.ts';
+import { refusesConnections, waitForHttp, type HttpResponse } from '../../lib/http.ts';
+import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
+import type { Lockfile } from '../../schemas/index.ts';
+
+const NAME = 'hello_web';
+const FIXTURE = join(import.meta.dirname, '..', '..', 'fixtures', NAME, 'src');
+// The closure buccaneer's latest tag needs: what the lockfile must pin.
+const CLOSURE = ['buccaneer', 'catalina'];
+
+// J3's initial budget (a new test, not a widened one): cold clones of three packages, a
+// cold build, a service start and a rebuild, each bounded by its own step guard below.
+test.describe.configure({ timeout: 12 * 60_000 });
+const NET = { timeoutMs: 180_000 };
+const BUILD = { timeoutMs: 300_000 };
+const SLOW = { timeoutMs: 240_000 };
+
+const out = (r: RunResult) => `exit ${r.code}\n--- stdout\n${r.stdout}\n--- stderr\n${r.stderr}`;
+
+async function lockfile(dir: string): Promise<Lockfile> {
+  return parseLockfile(await readFile(join(dir, 'beamtalk.lock'), 'utf8'));
+}
+
+/** `new --app`, `deps add buccaneer` from the real registry, the fixture overlaid on src/. */
+async function project(uat: Uat): Promise<string> {
+  const dir = await uat.step('new --app', async () => scaffold(uat, NAME, { app: true }));
+  await uat.step('deps add buccaneer (the real registry)', async () => {
+    const r = await uat.bt(['deps', 'add', 'buccaneer'], { cwd: dir, timeoutMs: NET.timeoutMs - 10_000 });
+    expect(r.code, out(r)).toBe(0);
+    expect(r.stdout + r.stderr).toMatch(/buccaneer/);
+    const toml = await readFile(join(dir, 'beamtalk.toml'), 'utf8');
+    expect(toml, 'beamtalk.toml [dependencies]').toMatch(/^\s*buccaneer\s*=/m);
+  }, NET);
+  await uat.step('overlay the hello_web fixture on src/', async () => {
+    await cp(FIXTURE, join(dir, 'src'), { recursive: true, force: true });
+  });
+  return dir;
+}
+
+function expectClosurePinned(lock: Lockfile, soft: boolean): void {
+  const names = lock.package.map((p) => p.name);
+  for (const n of CLOSURE) {
+    const msg = `beamtalk.lock pins ${n} (locked: ${names.join(', ') || 'nothing'})`;
+    if (soft) expect.soft(names, msg).toContain(n);
+    else expect(names, msg).toContain(n);
+  }
+}
+
+test('J3: a registry package serves HTTP from new --app, through deps update and a warm rebuild, and stops cleanly', { tag: ['@j3', '@thirdparty'] }, async ({ uat }) => {
+  const dir = await project(uat);
+
+  await uat.step('the lockfile (Zod) pins buccaneer and catalina', async () => {
+    const lock = await lockfile(dir);
+    const bucc = lock.package.find((p) => p.name === 'buccaneer');
+    expect(bucc?.registry, 'buccaneer resolved through the registry').toBeDefined();
+    expect(bucc?.reference).toMatch(/^tag:v/);
+    // Soft: `deps add` that leaves the transitive closure unpinned is a finding, and the
+    // journey goes on so the steps after it are still observed. The build step below
+    // checks the closure again, hard.
+    expectClosurePinned(lock, true);
+  });
+
+  await uat.step('the fixture source is fmt- and lint-clean', async () => {
+    const f = await uat.bt(['fmt-check', 'src'], { cwd: dir });
+    expect(f.code, out(f)).toBe(0);
+    const l = await uat.bt(['lint', 'src'], { cwd: dir, ...SLOW });
+    expect(l.code, out(l)).toBe(0);
+  }, SLOW);
+
+  let cold: Lockfile | undefined;
+  await uat.step('build --warnings-as-errors', async () => {
+    const r = await uat.bt(['build', '--warnings-as-errors'], { cwd: dir, timeoutMs: BUILD.timeoutMs - 10_000 });
+    expect(r.code, out(r)).toBe(0);
+    expect(r.stdout, 'build progress belongs on stderr').toBe('');
+    cold = await lockfile(dir);
+    expectClosurePinned(cold, false);
+  }, BUILD);
+
+  const port = await uat.env.port();
+  const url = `http://127.0.0.1:${port}/`;
+  let stop: RunResult | undefined;
+  try {
+    await uat.step(`run . with PORT=${port}: the Started banner on stderr`, async () => {
+      const r = await uat.bt(['run', '.'], { cwd: dir, env: { PORT: String(port) }, timeoutMs: SLOW.timeoutMs - 10_000 });
+      expect(r.code, out(r)).toBe(0);
+      expect(plain(r.stderr), 'readiness banner').toMatch(/^Started hello_web v\d+\.\d+\.\d+/m);
+    }, SLOW);
+
+    // Soft, like the closure check: a service that never answers is red, and the stop,
+    // leak, update and rebuild steps after it are still observed.
+    await uat.step('GET / answers 200 hello from beamtalk', async () => {
+      let res: HttpResponse;
+      try {
+        res = await waitForHttp(url, { timeoutMs: 60_000 });
+      } catch (e) {
+        expect.soft((e as Error).message, `the service answers on $PORT (${port})`).toBeUndefined();
+        return;
+      }
+      expect.soft(res.status, res.body).toBe(200);
+      expect.soft(res.body).toContain('hello from beamtalk');
+    }, { timeoutMs: 90_000 });
+  } finally {
+    // Best effort here: a failed step above must stay the reported failure.
+    stop = await uat.step('workspace stop', async () => uat.bt(['workspace', 'stop'], { cwd: dir, ...SLOW }), SLOW);
+  }
+
+  await uat.step('stop exits cleanly, the port closes, and nothing is left behind', async () => {
+    expect(stop?.code, stop ? out(stop) : 'workspace stop did not run').toBe(0);
+    const { procs, names } = await remainingWorkspaceProcs(uat);
+    expect(procs, 'processes still running').toEqual([]);
+    expect(names, 'epmd registrations still present').toEqual([]);
+    expect(await refusesConnections(url), `${url} still accepts connections`).toBe(true);
+  });
+
+  await uat.step('deps update keeps the closure pinned', async () => {
+    const r = await uat.bt(['deps', 'update'], { cwd: dir, timeoutMs: NET.timeoutMs - 10_000 });
+    expect(r.code, out(r)).toBe(0);
+    for (const n of CLOSURE) expect(r.stdout + r.stderr, `deps update reports ${n}`).toContain(n);
+    expectClosurePinned(await lockfile(dir), false);
+  }, NET);
+
+  await uat.step('warm rebuild: nothing to fetch, nothing to compile', async () => {
+    const r = await uat.bt(['build', '--warnings-as-errors'], { cwd: dir, timeoutMs: BUILD.timeoutMs - 10_000 });
+    expect(r.code, out(r)).toBe(0);
+    expect(r.stderr, 'a warm rebuild compiles nothing').toMatch(/nothing to compile/);
+    expect(r.stderr, 'a warm rebuild fetches nothing').not.toMatch(/clon|fetch|download/i);
+  }, BUILD);
+});
+
+test('J3: offline, a locked project builds from cache and an unlocked deps add fails clearly', { tag: ['@j3', '@thirdparty'] }, async ({ uat }) => {
+  const dir = await project(uat);
+
+  await uat.step('build online once (fills the cache, pins the lock)', async () => {
+    const r = await uat.bt(['build'], { cwd: dir, timeoutMs: BUILD.timeoutMs - 10_000 });
+    expect(r.code, out(r)).toBe(0);
+    expectClosurePinned(await lockfile(dir), false);
+  }, BUILD);
+
+  const offline = deadProxyEnv(await uat.env.port());
+
+  await uat.step('offline: the locked project builds from cache (build --force)', async () => {
+    const lock = await readFile(join(dir, 'beamtalk.lock'), 'utf8');
+    const r = await uat.bt(['build', '--force', '--warnings-as-errors'], { cwd: dir, env: offline, timeoutMs: BUILD.timeoutMs - 10_000 });
+    expect(r.code, out(r)).toBe(0);
+    expect(await readFile(join(dir, 'beamtalk.lock'), 'utf8'), 'an offline build leaves the lockfile alone').toBe(lock);
+  }, BUILD);
+
+  await uat.step('offline: an unlocked deps add fails with a clear message and changes nothing', async () => {
+    const before = await snapshot(dir, ['_build']);
+    // `yaml` is in the registry and not in buccaneer's closure, so nothing has cached it.
+    const r = await uat.bt(['deps', 'add', 'yaml'], { cwd: dir, env: offline, timeoutMs: 120_000 });
+    expect(r.code, out(r)).not.toBe(0);
+    expect(r.stdout, 'the error belongs on stderr').toBe('');
+    const err = plain(r.stderr);
+    expect(err, 'names the package').toMatch(/\byaml\b/);
+    expect(err, 'says the network is why').toMatch(/connect|network|offline|unreachable|unable to access|proxy/i);
+    expect(await snapshot(dir, ['_build']), 'a failed deps add leaves beamtalk.toml and beamtalk.lock alone').toEqual(before);
+  }, { timeoutMs: 150_000 });
+});

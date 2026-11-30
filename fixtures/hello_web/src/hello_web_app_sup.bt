@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// HelloWebAppSup — root supervisor for hello_web.
+///
+/// Referenced in beamtalk.toml [application] supervisor.
+/// `beamtalk run` starts this automatically as an OTP application.
+Supervisor subclass: HelloWebAppSup
+
+  strategy -> Symbol => #oneForOne
+
+  childSpecs => #(HelloWebServer supervisionSpec)

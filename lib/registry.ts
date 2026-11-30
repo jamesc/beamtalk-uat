@@ -12,7 +12,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parse } from 'smol-toml';
-import { IndexPackage, type IndexVersion } from '../schemas/index.ts';
+import { IndexPackage, Lockfile, type IndexVersion } from '../schemas/index.ts';
 
 export const DEFAULT_REGISTRY = 'https://github.com/jamesc/beamtalk-registry.git';
 
@@ -165,4 +165,27 @@ export function lsRemoteHead(out: string): string {
   const m = /^([0-9a-f]{40})\tHEAD$/m.exec(out);
   if (!m) throw new Error(`git ls-remote printed no HEAD: ${JSON.stringify(out.slice(0, 200))}`);
   return m[1]!;
+}
+
+// ── J3: a consumer project's lockfile, and the network cut off ──────────────
+
+/** Parse a `beamtalk.lock` (TOML) with the {@link Lockfile} schema. */
+export function parseLockfile(text: string): Lockfile {
+  return Lockfile.parse(parse(text));
+}
+
+/**
+ * The environment of a machine with no route out: every proxy variable a git or HTTP
+ * client reads points at `deadPort` (where nothing listens), and nothing is exempt from
+ * it. J3's offline step runs with this, so a fetch the toolchain makes fails fast and
+ * visibly instead of quietly succeeding.
+ */
+export function deadProxyEnv(deadPort: number): Record<string, string> {
+  const proxy = `http://127.0.0.1:${deadPort}`;
+  const env: Record<string, string> = { NO_PROXY: '', no_proxy: '' };
+  for (const k of ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY']) {
+    env[k] = proxy;
+    env[k.toLowerCase()] = proxy;
+  }
+  return env;
 }
