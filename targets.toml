@@ -1398,6 +1398,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/path-traversal.test.ts::--upgrade-from a release tarball with ../, absolute or symlinked members is refused, and nothing lands outside"
 status = "incubating"
+fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1411,6 +1412,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/injection.test.ts::launcher rpc and eval pass shell and cmd.exe metacharacters through verbatim and run nothing"
 status = "incubating"
+fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["bin/<name> on POSIX, bin/<name>.cmd on Windows: the toolchain's launcher, the harness passes the argument through unchanged (lib/release.ts launcherCommand)"]
