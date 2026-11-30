@@ -483,8 +483,9 @@ test('the four J9 tests run in order in one worker, and a red does not skip the 
   // They share per-(package, ref) checkouts and records (lib/canary.ts). The real config has
   // fullyParallel: true and 2 CI workers; `mode: 'default'` must still serialise the file,
   // and (unlike `mode: 'serial'`) a red test must not skip the ones after it. The file-level
-  // `timeout` must win over the project's shorter one (J9's budget lives there): the nested
-  // project allows 200ms, the file 5s, and each test takes 300ms.
+  // `timeout` must win over a shorter global default (the journeys project inherits the
+  // global 5 minutes; J9's budget lives in the file): the nested config allows 200ms, the
+  // file 5s, and each test takes 300ms.
   const dir = testInfo.outputPath('nested');
   await mkdir(join(dir, 't'), { recursive: true });
   const src = readFileSync(join(ROOT, 'tests', 'journeys', 'j9-canaries.test.ts'), 'utf8');
@@ -537,4 +538,19 @@ test('triage gets one gate-leg-shaped report per J9 target, with the gate result
   expect(`${t[0]!.dir}-1`).toMatch(/^report-.+-(\d+)$/);
   expect(WF('triage.yml')).toMatch(/workflows: \[Gate, edge-hourly\]/);
   expect(WF('report.yml')).toContain('name: ${{ steps.report.outputs.triage_linux_x86_64 }}-${{ github.run_attempt }}');
+});
+
+test('a red --warnings-as-errors pass is still reported when the consumer pass that classifies it cannot run', async () => {
+  const calls: string[] = [];
+  const base = fakeExec({ 'warns-tag': { werror: 'build' } }, calls);
+  const ctx = await ctxFor({
+    ...base,
+    bt: async (args, cwd, ms) => {
+      if (cwd.endsWith('-consumer')) throw new Error('spawn beamtalk ENOENT');
+      return base.bt(args, cwd, ms);
+    },
+  });
+  const { rec, finding } = await evaluateCanary(ctx, pkg('warns'), 'tag', 'werror');
+  expect(rec.error).toMatch(/ENOENT/);
+  expect(finding).toMatch(/^warns@v1\.0\.0 \(a+\): .*--warnings-as-errors.*src\/mint_h2frame\.bt:72.*\(not classified: .*ENOENT/);
 });

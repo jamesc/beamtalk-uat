@@ -258,8 +258,15 @@ export async function canaryRecord(ctx: CanaryContext, pkg: IndexPackage, ref: R
  */
 export function findingFor(rec: CanaryRecord, pass: PassKind): string | undefined {
   if (rec.skipped) return undefined;
-  // Reported once, by the consumer test of that ref.
-  if (rec.error) return pass === 'consumer' ? `${rec.package}@${rec.refName}: could not be tested: ${rec.error}` : undefined;
+  if (rec.error) {
+    // A --warnings-as-errors red already recorded must not be lost because the consumer
+    // pass that classifies it could not run: report it, unclassified.
+    if (pass === 'werror' && rec.werror && !rec.werror.ok && !rec.consumer) {
+      return `${describeFinding(rec, 'werror')} (not classified: the consumer pass could not run: ${rec.error})`;
+    }
+    // Otherwise reported once, by the consumer test of that ref.
+    return pass === 'consumer' ? `${rec.package}@${rec.refName}: could not be tested: ${rec.error}` : undefined;
+  }
   const c = classify(rec);
   if (pass === 'consumer') return c.consumerRed ? describeFinding(rec, 'consumer') : undefined;
   if (!rec.werror || rec.werror.ok) return undefined;
