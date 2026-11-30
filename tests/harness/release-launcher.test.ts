@@ -27,7 +27,9 @@ test('a Windows launcher line escapes every cmd.exe metacharacter and is passed 
   expect(c.cmd).toBe('cmd.exe');
   expect(c.windowsVerbatimArguments).toBe(true);
   expect(c.args.slice(0, 3)).toEqual(['/d', '/s', '/c']);
-  const line = c.args[3]!.slice(1, -1); // inside the outer quotes cmd /s strips
+  const quotedPath = `"${inv.path}" `;
+  expect(c.args[3]!.startsWith(`"${quotedPath}`)).toBe(true); // the path is really quoted: it may hold a space
+  const line = c.args[3]!.slice(1 + quotedPath.length, -1); // the args, inside the outer quotes cmd /s strips
   // After stripping each ^-escape, no bare metacharacter may remain.
   expect(line.replace(/\^./g, '')).not.toMatch(/[()%!"<>&|^]/);
   // And the escapes are what cmd.exe un-escapes back to the original text.

@@ -77,7 +77,10 @@ export function escapeCmdArgument(arg: string): string {
  */
 export function launcherCommand(inv: LauncherInvocation, args: string[]): LauncherCommand {
   if (inv.cmd !== 'cmd.exe') return { cmd: inv.cmd, args: [...inv.prefix, ...args] };
-  const line = [inv.path, ...args].map(escapeCmdArgument).join(' ');
+  // The program path is quoted for real (a `^"` does not group, so a path with a space would
+  // split). Inside real quotes `& | < > ^` are literal; `%` would still expand, and a path has none.
+  if (/[%"]/.test(inv.path)) throw new Error(`cannot run a launcher whose path contains % or ": ${inv.path}`);
+  const line = [`"${inv.path}"`, ...args.map(escapeCmdArgument)].join(' ');
   return { cmd: 'cmd.exe', args: ['/d', '/s', '/c', `"${line}"`], windowsVerbatimArguments: true };
 }
 
