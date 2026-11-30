@@ -702,3 +702,302 @@ id = "promotion/j1-unflagged.test.ts::J1 unflagged: the plain installer installs
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+
+# ── Layer 1 contracts: deps/*, generate/*, registry site, publish, test (BT-5316, 3/3) ──
+# Every new test lands incubating (BT-5314); graduate.yml promotes it after 10 green nightlies.
+
+[[test]]
+id = "cli/deps/add.test.ts::deps add --git --tag clones the repository, writes the dependency and pins it in beamtalk.lock"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/add.test.ts::deps add --git with --branch or --rev pins the branch head or that exact commit"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/add.test.ts::deps add --path writes a path dependency to beamtalk.toml and nothing else"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/add.test.ts::deps add NAME resolves a registry dependency through the local registry, latest or --version"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/add.test.ts::deps add accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/add.test.ts::deps add refuses a duplicate, a missing path and a bad tag with exit 1, leaving beamtalk.toml unchanged"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/add.test.ts::deps add refuses a name that differs from the package's own name and writes nothing (BT-5399)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5399 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5399"]
+
+[[test]]
+id = "cli/deps/add.test.ts::deps add rejects flag combinations that make no sense with exit 2, and a missing manifest with exit 1"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/list.test.ts::deps list accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/list.test.ts::deps list outside a project exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/list.test.ts::deps list shows a path, a git and a registry dependency with their sources and pins, and changes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/list.test.ts::deps list with no dependencies says so on stdout and exits 0"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/update.test.ts::deps update NAME re-pins only that dependency in the lock"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/update.test.ts::deps update accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/update.test.ts::deps update advances a branch dependency to its new head, rewrites only the lock, and then reports up to date"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/update.test.ts::deps update of an unknown dependency exits 1; outside a project exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/deps/update.test.ts::deps update with nothing to update says so on stdout and exits 0"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/generate/native.test.ts::generate native on a class without native:, or a class with no source file, exits 1 and writes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/generate/native.test.ts::generate native refuses to overwrite an existing file unless --force"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/generate/native.test.ts::generate native with no class name is a usage error (exit 2); -v, -vv and --help work"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/generate/native.test.ts::generate native writes a gen_server skeleton with a clause per delegate method, and reports it on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/generate/stubs.test.ts::generate stubs --native-dir reads a project's own compiled .beam files"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/generate/stubs.test.ts::generate stubs -o writes to that directory instead"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/generate/stubs.test.ts::generate stubs -v keeps stdout empty, logging to stderr (BT-5371)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5371"]
+
+[[test]]
+id = "cli/generate/stubs.test.ts::generate stubs accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/generate/stubs.test.ts::generate stubs for OTP modules writes one .bt per module under stubs/ and reports on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/generate/stubs.test.ts::generate stubs with no modules, an unknown module or a missing --native-dir exits 1 and writes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/publish.test.ts::publish --dry-run prints the tag and the index entry and changes nothing anywhere"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/publish.test.ts::publish accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/publish.test.ts::publish of an already published version exits 1 saying to bump it, and changes nothing more"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/publish.test.ts::publish tags the version, pushes the tag to origin and writes the registry index entry"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/publish.test.ts::publish with uncommitted changes exits 1 naming them, and creates no tag and no entry"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/publish.test.ts::publish without an origin remote, or outside a project, exits 1 with the reason on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/registry/site.test.ts::registry site accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/registry/site.test.ts::registry site needs --index and --output: a missing one is a usage error (exit 2)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/registry/site.test.ts::registry site on a directory that is not an index exits 1 with the reason on stderr and writes nothing (BT-5400)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5400 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5400"]
+
+[[test]]
+id = "cli/registry/site.test.ts::registry site on an empty index renders a site for 0 packages; rendering twice gives the same files"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/registry/site.test.ts::registry site renders an index page and a page per package, reporting on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/test.test.ts::test --no-warnings with --warnings-as-errors is a usage error (exit 2)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/test.test.ts::test --warnings-as-errors fails the build on a warning; --no-warnings hides it"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/test.test.ts::test -j 1 runs sequentially and gives the same result"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/test.test.ts::test -q hides the per-class lines of passing tests but keeps the summary"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/test.test.ts::test -v keeps tracing off stdout, which carries only the report (BT-5371)"
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5371"]
+
+[[test]]
+id = "cli/test.test.ts::test accepts -v and -vv, and --help prints usage on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/test.test.ts::test builds first: a compile error exits 1 with the diagnostic on stderr and runs nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/test.test.ts::test runs the BUnit classes: per-class report and summary on stdout, exit 0, sources untouched"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/test.test.ts::test takes a single test file or a directory; an empty directory finds no tests; a missing path exits 1"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/test.test.ts::test with a failing test exits 1: the class counts on stdout, the failure, its message and the summary on stderr"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
