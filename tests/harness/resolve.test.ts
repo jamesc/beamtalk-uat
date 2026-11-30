@@ -196,7 +196,7 @@ test.describe('matrix', () => {
 
   test('windows is sharded so its leg fits the global timeout (BT-5424)', async () => {
     const legs = buildMatrix(await manifestFor('nightly', TARGET_NAMES), loadTargets()).filter((l) => l.target === 'windows-x86_64');
-    expect(legs.map((l) => `${l.shard}/${l.shards}`)).toEqual(Array.from({ length: 8 }, (_, i) => `${i + 1}/8`));
+    expect(legs.map((l) => `${l.shard}/${l.shards}`)).toEqual(Array.from({ length: 12 }, (_, i) => `${i + 1}/12`));
   });
 
   test('an OTP window bump in the payload needs no uat edit', async () => {
