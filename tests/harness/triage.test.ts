@@ -335,6 +335,63 @@ test('incubating Bugs are linked from targets.toml, keeping comments, once', () 
 import { parseTargets } from '../../lib/targets.ts';
 const loadTargetsText = (t: string) => parseTargets(t).test;
 
+test('analysis notes reach a GitHub-filed Bug (harness / owner) as well as a Linear one', async () => {
+  const linear = new FakeLinear();
+  const gh = new FakeLinear();
+  const harness = { ...attemptOne()[0]!, cls: 'harness' as const, flaky: false };
+  await executeTriage(planTriage([harness], ctx()), ctx(), linear, () => gh);
+  expect(linear.issues).toHaveLength(0);
+  expect(gh.issues).toHaveLength(1);
+  const notes = [{ fingerprint: harness.fingerprint, text: 'looks like a typo in the test' }];
+  expect(await postAnalyses([linear, gh], notes, 5)).toEqual([{ fingerprint: harness.fingerprint, posted: true }]);
+  expect(gh.issues[0]!.comments).toHaveLength(1);
+  expect(await postAnalyses([linear, gh], notes, 5)).toEqual([{ fingerprint: harness.fingerprint, posted: false }]);
+});
+
+test('a package issue filed after the BT Bug corrects its stale "NOT filed" note', async () => {
+  const red = { ...attemptOne()[0]!, cls: 'downstream' as const, repo: 'acme/pkg', flaky: false };
+  const linear = new FakeLinear();
+  await executeTriage(planTriage([red], ctx()), ctx(), linear, () => null); // no token yet
+  expect(linear.issues[0]!.description).toContain('NOT filed');
+  const pkg = new FakeLinear();
+  await executeTriage(planTriage([red], ctx({ runId: 101 })), ctx({ runId: 101 }), linear, () => pkg);
+  expect(linear.issues).toHaveLength(1);
+  expect(linear.issues[0]!.comments.join('\n')).toContain('Related: package issue');
+  // once, and never a false "NOT filed" claim on a later run
+  await executeTriage(planTriage([red], ctx({ runId: 102 })), ctx({ runId: 102 }), linear, () => pkg);
+  await executeTriage(planTriage([red], ctx({ runId: 103 })), ctx({ runId: 103 }), linear, () => null);
+  const all = linear.issues[0]!.comments.join('\n');
+  expect(all.match(/Related: package issue/g)).toHaveLength(1);
+  expect(all).not.toContain('Related: package issue NOT filed');
+});
+
+test('the link job pushes with a lease and retries, so concurrent runs lose no links', () => {
+  expect(code).toContain('--force-with-lease=');
+  expect(code).not.toMatch(/git push --force "/);
+  expect(code).toContain('for try in 1 2 3 4 5');
+  // every try starts from the base commit, never from a failed try's own commit
+  expect(code).toContain('base=$(git rev-parse HEAD)');
+  expect(code).toContain('git checkout -q --detach "$base"');
+});
+
+test('an outage of one tracker does not cost the other notes', async () => {
+  const linear = new FakeLinear();
+  const down: LinearClient = {
+    findOpenByToken: async () => { throw new Error('HTTP 502'); },
+    createIssue: linear.createIssue.bind(linear),
+    hasComment: linear.hasComment.bind(linear),
+    addComment: linear.addComment.bind(linear),
+  };
+  const red = { ...attemptOne()[0]!, flaky: false };
+  await executeTriage(planTriage([red], ctx()), ctx(), linear);
+  const notes = [{ fingerprint: red.fingerprint, text: 'x' }];
+  expect(await postAnalyses([down, linear], notes, 9)).toEqual([{ fingerprint: red.fingerprint, posted: true }]);
+});
+
+test('GitHub-filed incubating Bugs are not put in links.json', () => {
+  expect(readFileSync(join(ROOT, 'scripts', 'triage', 'run.ts'), 'utf8')).toContain('/^BT-\\d+$/.test(o.issue.identifier)');
+});
+
 test('analysis notes are posted once per run on the open Bug only', async () => {
   const linear = new FakeLinear();
   await executeTriage(planTriage(flagged(attemptOne()), ctx()), ctx(), linear);
