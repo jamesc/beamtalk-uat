@@ -42,14 +42,18 @@ on `PATH` is that major.
 | `lib/proc.ts` | `run`/`Proc.spawn`, readiness (`waitForOutput`/`waitForPort`), per-step transcripts, hang guards, process-tree kill, process/epmd scans. |
 | `lib/artifacts.ts` | The failure bundle. |
 | `lib/index.ts` | The test API: `test`, `expect`, and the per-test `uat` handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). |
-| `schemas/` | Zod: the dispatch payloads, the resolve manifest, the installed-toolchain record. |
+| `schemas/` | Zod: the dispatch payloads, the resolve manifest, the installed-toolchain record, a release's `releaseInfo` and `shapes.json`. |
 | `targets.toml` | Targets, runner images, the per-target OTP legs, and every gated test's status (`incubating`/`blocking`), declared targets and exclusions (owner-gated). |
 | `CODEOWNERS` | The owner-gated paths (see [Governance](#governance)). |
 | `scripts/governance/` | The `governance.yml` tripwire (`check-diff.ts`, `rules.ts`), the per-leg gate result (`gate-result.ts`) and the graduation bot (`graduate.ts`). Owner-gated. |
 | `scripts/resolve.ts` | Entry point of the `resolve` job. `scripts/prepare-toolchain.ts` installs the toolchain before `playwright test`. |
 | `tests/harness/` | Tests **of the harness** (project `harness`): resolver, matrix, selector, proc, env, and a nested run that proves the failure bundle and leak checks. |
-| `tests/smoke/` | A plumbing smoke against the real bundle (project `smoke`). Journeys, contracts and adversarial tests arrive in later phases (ADR § 5). |
+| `tests/smoke/` | A plumbing smoke against the real bundle (project `smoke`). |
+| `tests/journeys/` | User journeys (ADR § 6, project `journeys`): `j4-releases.test.ts` (release verbs, TLS + loopback client, `--upgrade-from`, restart upgrade). Contracts and adversarial tests arrive in later phases (ADR § 5). |
+| `fixtures/` | Real Beamtalk packages the journeys copy and drive (`hello_release`: J4). |
+| `lib/release.ts`, `lib/node.ts`, `lib/tls.ts`, `lib/erlterm.ts` | Build a release and drive its launcher (`bin/<n>`, `bin/<n>.cmd`); node readiness, bounded exit and the per-test private epmd; a test CA + `ssl_dist` option file via `openssl`; a reader for the Erlang terms `rpc` prints. |
 | `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) -> `result`. |
+| `.github/workflows/fast-set.yml` | Reusable: the `@fast` tests on one target and OTP role over N shards, with the gate's resolve/superseded/verdict rules. Called by `edge-fast.yml` and `edge-hourly-macos.yml`. |
 
 ## How a run works
 
@@ -87,9 +91,17 @@ test('the bundle reports a version', { tag: '@max-otp' }, async ({ uat }) => {
 ```
 
 Stop every long-lived process you `uat.spawn` before the test ends. Tag a test
-`@max-otp` to include it in linux's max-major leg.
+`@max-otp` to include it in linux's max-major leg, and `@fast` to include it in the
+fast set (contracts, J1, J2, J4: edge-fast and the hourly macOS run).
 
-**Every gated test (in `tests/smoke/`, and later layers) needs a `[[test]]` entry in
+A test that starts Erlang nodes (a release, a cluster) takes its own epmd port:
+`const port = await uat.privateEpmd()`, then pass `epmdPortEnv(port)` (`lib/node.ts`)
+to every launcher and `erl` it runs. Tests run in parallel, and epmd is one daemon
+per port that the first node starts, so a shared epmd would let one test's cleanup
+pull the registry from under another's node. Teardown reports anything still
+registered on that port as a leak, then kills that epmd.
+
+**Every gated test (in `tests/smoke/`, `tests/journeys/`, and later layers) needs a `[[test]]` entry in
 `targets.toml`**, id `<file under tests/>::<title>`, status `incubating`. A test that
 runs but is not listed fails its leg, and the harness self-test
 `every test in the gated project is listed` fails the PR. A red `incubating` test
@@ -169,6 +181,13 @@ changes.
 release after Phase 0) and `workflow_dispatch` with a selector. `ci.yml` runs the
 harness self-tests (Linux and Windows) and a smoke against `edge` on every PR.
 `governance.yml` runs on every PR and review; `graduate.yml` runs daily.
+
+The fast set (ADR § 10, through `fast-set.yml`): `edge-fast.yml` runs on every
+`beamtalk-artifact` dispatch for the **edge** channel (linux-x86_64, OTP min-major,
+2 shards; a newer edge cancels the run in flight). `edge-hourly-macos.yml` runs hourly
+(macos-arm64, OTP max-major, 2 shards) and only when edge moved: it remembers the
+sha256 of the macOS archive it last ran (an Actions cache marker) and skips the same
+build. Both also take `workflow_dispatch` (against `edge`).
 
 ---
 

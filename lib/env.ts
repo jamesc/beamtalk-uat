@@ -47,6 +47,39 @@ export async function allocatePort(): Promise<number> {
   throw new Error('could not allocate a unique free port');
 }
 
+/**
+ * Private epmd ports come from here, not from {@link allocatePort}. An ephemeral port
+ * (what port 0 hands out) is also what every node's distribution listener takes, so
+ * one picked minutes before epmd binds it could be gone by then, and another worker
+ * process could be handed it too. This range is below the ephemeral range of Linux
+ * (32768+), macOS and Windows (49152+), and a pick is checked free on every
+ * interface (epmd listens on all of them unless pinned), so two workers collide only
+ * if both pick the same one of 10,000 ports in the instant before either binds it.
+ */
+export const EPMD_PORT_RANGE = { min: 20_000, max: 29_999 } as const;
+
+const canListen = (port: number, host: string) =>
+  new Promise<boolean>((resolve) => {
+    const srv = createServer();
+    srv.once('error', () => resolve(false));
+    srv.listen({ port, host, exclusive: true }, () => srv.close(() => resolve(true)));
+  });
+
+const randomEpmdPort = () => EPMD_PORT_RANGE.min + Math.floor(Math.random() * (EPMD_PORT_RANGE.max - EPMD_PORT_RANGE.min + 1));
+
+/** A free private epmd port. `pick` proposes candidates (random in the range; injectable for tests). */
+export async function allocateEpmdPort(pick: () => number = randomEpmdPort): Promise<number> {
+  for (let i = 0; i < 200; i++) {
+    const port = pick();
+    if (usedPorts.has(port)) continue;
+    if ((await canListen(port, '0.0.0.0')) && (await canListen(port, '127.0.0.1'))) {
+      usedPorts.add(port);
+      return port;
+    }
+  }
+  throw new Error(`could not find a free epmd port in ${EPMD_PORT_RANGE.min}-${EPMD_PORT_RANGE.max}`);
+}
+
 export class UatEnv {
   /** Short unique id; prefixes node names so epmd leaks are attributable. */
   readonly id: string;

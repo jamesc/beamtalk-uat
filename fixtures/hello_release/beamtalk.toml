@@ -1,0 +1,15 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# J4's release fixture (ADR 0154 § 6): an application package with a root
+# supervisor (a release needs one) and one actor whose state shape the
+# `--upgrade-from` preflight compares. The test copies it and edits the copy.
+
+[package]
+name = "hello_release"
+version = "1.0.0"
+
+[application]
+supervisor = "HelloReleaseAppSup"
+
+[dependencies]

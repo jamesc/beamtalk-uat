@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// HelloReleaseAppSup — root supervisor for hello_release.
+Supervisor subclass: HelloReleaseAppSup
+
+  strategy -> Symbol => #oneForOne
+
+  childSpecs => #()

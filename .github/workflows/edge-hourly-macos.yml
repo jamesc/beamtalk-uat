@@ -1,0 +1,40 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# edge-hourly, macOS fast set (ADR 0154 § 10, owner decision 3; BT-5311): at most once
+# an hour, and only if edge moved, the fast set (contracts + J1 + J2 + J4 including
+# TLS: the `@fast` tests) on macos-arm64 at the OTP window's max-major, on 2 shards.
+#
+# "Edge moved" is per build: fast-set.yml remembers the sha256 of the macOS archive it
+# last ran (a cache marker) and skips the same bytes. Kept in its own file so it does
+# not collide with edge-hourly.yml (J9 canaries, BT-5310); the two are one schedule in
+# spirit and can be folded together later.
+
+name: Edge hourly (macOS fast set)
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+# Never cancel a run in flight: it would not record its build, and the next hour would
+# start the same build again. A newer pending run waits, then skips a build already run.
+concurrency:
+  group: edge-hourly-macos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  fast:
+    permissions:
+      contents: read
+      actions: write # cancel a superseded run
+    uses: ./.github/workflows/fast-set.yml
+    with:
+      target: macos-arm64
+      otp_role: max
+      shards: 2
+      selector: edge
+      once_per_build: true
