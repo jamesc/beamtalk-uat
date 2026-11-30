@@ -21,19 +21,24 @@ test('documented OTP install per target (J1 helper; ADR 0154 § 1)', () => {
 test('pathWithout drops the directories that hold the named executable (J2 escript, no beamtalk on PATH)', async () => {
   const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
+  const { delimiter, join } = await import('node:path');
   const { pathWithout } = await import('../../lib/otp.ts');
+  const exe = (n: string) => (process.platform === 'win32' ? `${n}.exe` : n);
   const root = mkdtempSync(join(tmpdir(), 'btuat-path-'));
   const withBt = join(root, 'a');
   const without = join(root, 'b');
+  const missing = join(root, 'nonexistent-dir');
   mkdirSync(withBt);
   mkdirSync(without);
-  writeFileSync(join(withBt, 'beamtalk'), '#!/bin/sh\n');
-  writeFileSync(join(withBt, 'erl'), '#!/bin/sh\n');
-  expect(pathWithout('beamtalk', [withBt, without, '/nonexistent-dir'].join(':'), 'linux')).toBe([without, '/nonexistent-dir'].join(':'));
-  expect(pathWithout('nosuchtool', [withBt, without].join(':'), 'linux')).toBe([withBt, without].join(':'));
-  writeFileSync(join(without, 'beamtalk.exe'), '');
-  expect(pathWithout('beamtalk', [withBt, without].join(';'), 'win32')).toBe('');
+  writeFileSync(join(withBt, exe('beamtalk')), '');
+  writeFileSync(join(withBt, exe('erl')), '');
+  // The host's own separator and platform: temp paths on Windows contain `:`.
+  const path = (...d: string[]) => d.join(delimiter);
+  expect(pathWithout('beamtalk', path(withBt, without, missing))).toBe(path(without, missing));
+  expect(pathWithout('nosuchtool', path(withBt, without))).toBe(path(withBt, without));
+  // A directory named like the tool is not the tool.
+  mkdirSync(join(without, 'beamtalk'));
+  expect(pathWithout('beamtalk', path(without))).toBe(path(without));
 });
 
 test('prependPath keeps the PATH key the environment already has', async () => {
