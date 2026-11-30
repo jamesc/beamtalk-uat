@@ -35,12 +35,12 @@ const TOTAL = SENDERS * BATCHES * SIZE;
 
 /**
  * Stop every session, each even when another's stop throws (a workspace node that outlived
- * `workspace stop`), then throw the first failure: no session's server is left unstopped.
+ * `workspace stop`), then throw naming every failure: no session's server is left unstopped.
  */
 async function stopAll(sessions: McpSession[]): Promise<void> {
   const settled = await Promise.allSettled(sessions.map((s) => s.stop()));
-  const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-  if (failed) throw failed.reason;
+  const failures = settled.flatMap((r, k) => (r.status === 'rejected' ? [`session ${k}: ${String(r.reason)}`] : []));
+  if (failures.length > 0) throw new Error(`stopping the MCP sessions failed:\n${failures.join('\n')}`);
 }
 
 /** `[a, b, c, d]` (an evaluate result) as numbers. */
