@@ -201,7 +201,7 @@ test('a re-run that cured an infra red does not notify the owner; a leg with no 
   const crashed = runFailureRed(1);
   const again = { ...crashed, attempt: 2 };
   expect(dropCuredLegReds([crashed], () => true)).toEqual([]); // attempt 2 re-ran the leg, green
-  expect(dropCuredLegReds([crashed, again], () => true)).toEqual([crashed, again]); // red again
+  expect(dropCuredLegReds([crashed, again], (r) => r.attempt < 2)).toEqual([crashed, again]); // red again
   expect(dropCuredLegReds([crashed], () => false)).toEqual([crashed]); // not re-run
   expect(planTriage(markFlaky([crashed, again], () => false), { attempt: 2 }).map((a) => a.kind)).toEqual(['notify']);
   const jobs = [
