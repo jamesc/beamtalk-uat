@@ -110,7 +110,7 @@ export async function setPackageVersion(projectDir: string, vsn: string): Promis
   const path = join(projectDir, 'beamtalk.toml');
   const text = await readFile(path, 'utf8');
   // Only the `[package]` table: from its header to the next table header (or the end).
-  const table = /^\[package\][ \t]*(?:#.*)?\r?\n(?:(?!\[).*(?:\r?\n|$))*/m.exec(text);
+  const table = /^\[package\][ \t]*(?:#.*)?\r?\n(?:(?!\[[^\]\n]+\][ \t]*(?:#.*)?\r?$).*(?:\r?\n|$))*/m.exec(text);
   const version = /^(version\s*=\s*)"[^"]*"/m;
   if (!table || !version.test(table[0])) throw new Error(`no [package] version line in ${path}`);
   const rewritten = table[0].replace(version, `$1"${vsn}"`);

@@ -6,7 +6,7 @@
 // must edit `[package]`, not the first `version` key in the file.
 
 import { expect, test } from '@playwright/test';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../lib/proc.ts';
@@ -45,9 +45,9 @@ test('the argv reaches the launcher unchanged (the real shell on this platform)'
   try {
     const dump = join(dir, 'argdump.js');
     await writeFile(dump, 'process.stdout.write(JSON.stringify(process.argv.slice(2)));\n');
+    await mkdir(join(dir, 'bin'), { recursive: true });
     const win = process.platform === 'win32';
     const inv = launcherFor(dir, 'svc', process.platform);
-    await import('node:fs/promises').then((fs) => fs.mkdir(join(dir, 'bin'), { recursive: true }));
     const node = process.execPath;
     if (win) await writeFile(inv.path, `@"${node}" "${dump}" %*\r\n`);
     else {
@@ -75,6 +75,17 @@ test('setPackageVersion edits [package], not an earlier version key', async () =
     // A version key only outside [package] is an error, not a silent edit elsewhere.
     await writeFile(join(dir, 'beamtalk.toml'), '[tool]\nversion = "9.9.9"\n[package]\nname = "x"\n');
     await expect(setPackageVersion(dir, '1.1.0')).rejects.toThrow(/no \[package\] version/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('setPackageVersion is not cut short by a multi-line array in [package]', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'btuat-pkg3-'));
+  try {
+    await writeFile(join(dir, 'beamtalk.toml'), '[package]\nname = "x"\nkeywords = [\n  ["a"],\n]\nversion = "1.0.0"\n');
+    await setPackageVersion(dir, '2.0.0');
+    expect(await readFile(join(dir, 'beamtalk.toml'), 'utf8')).toContain('\nversion = "2.0.0"\n');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
