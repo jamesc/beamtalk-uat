@@ -10,6 +10,8 @@ import {
   Proc,
   Transcript,
   descendantsOf,
+  epmdExecutable,
+  epmdNames,
   findEpmdUnder,
   findOnPath,
   isAlive,
@@ -21,7 +23,7 @@ import {
   sleep,
   withHangGuard,
 } from '../../lib/proc.ts';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, symlink, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -179,5 +181,38 @@ test('epmd is found on PATH, or under an OTP root (Windows keeps it in erts-<vsn
     expect(findEpmdUnder(join(root, 'nope'))).toBeUndefined();
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+// ── epmd that is present but fails (BT-5384) ────────────────────────────────
+
+test('epmdNames reports an epmd whose `-names` fails as could-not-check, not as no registrations', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'btuat-epmd-'));
+  try {
+    // `node -names` is a bad option: a real executable named epmd that exits non-zero.
+    const exe = join(dir, process.platform === 'win32' ? 'epmd.exe' : 'epmd');
+    if (process.platform === 'win32') await copyFile(node, exe);
+    else await symlink(node, exe);
+    const found = await epmdNames({ PATH: dir });
+    expect(found.missing, found.raw).toBe(true);
+    expect(found.names).toEqual([]);
+    expect(found.raw).toMatch(/bad option|-names/i);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('epmdNames treats "no epmd daemon running" as clean: nothing can be registered', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'btuat-epmd-'));
+  try {
+    // A fake epmd, written as JS and launched by a node-named shim is not portable; use the
+    // real epmd on a port nothing listens on, when this machine has Erlang.
+    const real = await epmdExecutable();
+    test.skip(!real, 'no epmd on this machine');
+    const found = await epmdNames({ ...process.env, ERL_EPMD_PORT: String(await allocatePort()) });
+    expect(found.missing, found.raw).toBeFalsy();
+    expect(found.names).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

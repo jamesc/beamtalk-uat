@@ -419,9 +419,12 @@ export async function epmdExecutable(env: NodeJS.ProcessEnv = process.env): Prom
 }
 
 /**
- * Registered epmd node names right now. `[]` when no epmd answers on the port, and
- * also `[]` with `missing: true` when no `epmd` executable was found at all (callers
- * that started nodes must treat that as "could not check", not "nothing there").
+ * Registered epmd node names right now. `[]` when no epmd daemon answers on the port
+ * (epmd itself says `Cannot connect to local epmd`: nothing can be registered).
+ *
+ * `[]` with `missing: true` means "could not check", and callers must not read it as
+ * "nothing there": no `epmd` executable was found, or `epmd -names` failed (non-zero exit,
+ * timeout) for any reason other than that no-daemon message. `raw` says why.
  */
 export async function epmdNames(env: NodeJS.ProcessEnv): Promise<{ names: string[]; raw: string; missing?: boolean }> {
   const epmd = await epmdExecutable(env);
@@ -431,7 +434,10 @@ export async function epmdNames(env: NodeJS.ProcessEnv): Promise<{ names: string
     return { names: parseEpmdNames(stdout), raw: stdout };
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string; message: string };
-    return { names: [], raw: `${err.stdout ?? ''}${err.stderr ?? ''}${err.message}` };
+    const raw = `${err.stdout ?? ''}${err.stderr ?? ''}${err.message}`;
+    // epmd exits 1 with this message when no daemon runs: a definite "nothing registered".
+    if (/Cannot connect to local epmd/.test(raw)) return { names: [], raw };
+    return { names: [], raw, missing: true };
   }
 }
 
