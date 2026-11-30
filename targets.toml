@@ -1437,3 +1437,51 @@ targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: only --rev is checked; tags and branches reach git (BT-5405).
 issues = ["BT-5405"]
+
+[[test]]
+id = "adversarial/signals.test.ts::SIGTERM during build: it exits promptly, leaves no process or lock behind, and the next build equals a clean one"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["Windows: a process kill (taskkill /F), ADR 0154 § 7"]
+
+[[test]]
+id = "adversarial/signals.test.ts::SIGKILL during release at its swap: the output is old, new or journalled, and the next release recovers it"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/signals.test.ts::SIGTERM during an MCP flush: the source file is the old one or the new one, never part of each"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/locks.test.ts::a SIGKILLed build lock holder: the next build proceeds within 5 s"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/locks.test.ts::concurrent builds of one project: the second waits, both succeed, and the output is a clean build's"
+status = "incubating"
+fast = true
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/locks.test.ts::two releases on one --output serialise, and the output is one complete release"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/locks.test.ts::the CLI, the LSP and MCP on one registry cache at once: each finishes, and the cache is still a usable index"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["0.6.0-edge+4ca00b3's LSP does not read the registry; it runs beside the CLI and MCP refreshes"]

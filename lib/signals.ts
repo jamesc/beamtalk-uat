@@ -1,0 +1,127 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Interrupting the toolchain on purpose (BT-5319, ADR 0154 § 7: signals and atomic writes,
+ * locks): send a signal to a process at a chosen moment, and see what it left behind.
+ *
+ * On POSIX a signal goes to the ONE process named (as `kill <pid>` from another shell does),
+ * not its group: what the toolchain does with its own children is under test. Windows has no
+ * signals, so every interrupt there is `taskkill /F` of that process: a process kill, which is
+ * what both "SIGTERM" and "SIGKILL" mean for a Windows user (ADR § 7: "process kill on Windows").
+ */
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { descendantsOf, isAlive, listProcesses, sleep, type Proc, type ProcInfo } from './proc.ts';
+
+const execP = promisify(execFile);
+
+export type Interrupt = 'SIGTERM' | 'SIGKILL' | 'SIGINT';
+
+/** Send `sig` to `pid` alone (a process kill on Windows). False if the process was already gone. */
+export async function interrupt(pid: number, sig: Interrupt, platform: NodeJS.Platform = process.platform): Promise<boolean> {
+  if (!isAlive(pid)) return false;
+  if (platform === 'win32') {
+    const r = await execP('taskkill', ['/PID', String(pid), '/F']).then(
+      () => true,
+      () => false,
+    );
+    return r;
+  }
+  try {
+    process.kill(pid, sig);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What {@link interruptWhen} did: interrupted the process, or the process finished first. */
+export type InterruptOutcome = { interrupted: true; afterMs: number; descendants: ProcInfo[] } | { interrupted: false; exitCode: number | null };
+
+/**
+ * Poll `when` (every `pollMs`, default 1 ms) while `proc` runs; the moment it holds, record the
+ * process's descendants and send `sig` to the process itself. Returns `interrupted: false` when
+ * the process exited first (the moment never came), so a caller can tell "no window" from a
+ * result. `when` gets the elapsed time, so a delay is `({ ms }) => ms > 300`.
+ */
+export async function interruptWhen(
+  proc: Proc,
+  sig: Interrupt,
+  when: (s: { ms: number; output: string }) => boolean,
+  opts: { timeoutMs?: number; pollMs?: number } = {},
+): Promise<InterruptOutcome> {
+  const started = Date.now();
+  const deadline = started + (opts.timeoutMs ?? 120_000);
+  for (;;) {
+    if (proc.exited) return { interrupted: false, exitCode: proc.exitCode };
+    if (when({ ms: Date.now() - started, output: proc.stdout + proc.stderr })) {
+      const pid = proc.pid!;
+      let descendants: ProcInfo[] = [];
+      try {
+        descendants = descendantsOf(pid, await listProcesses());
+      } catch {
+        // the process table could not be read: the orphan check below then has nothing to check
+      }
+      if (proc.exited) return { interrupted: false, exitCode: proc.exitCode };
+      const sent = await interrupt(pid, sig);
+      if (!sent) return { interrupted: false, exitCode: proc.exitCode };
+      return { interrupted: true, afterMs: Date.now() - started, descendants };
+    }
+    if (Date.now() > deadline) throw new Error(`interruptWhen: the moment to send ${sig} to ${proc.label} never came within ${opts.timeoutMs ?? 120_000}ms`);
+    await sleep(opts.pollMs ?? 1);
+  }
+}
+
+/** Wait (bounded) for a process to exit; its exit code and signal, or `undefined` if it did not. */
+export async function exitWithin(proc: Proc, ms: number): Promise<{ code: number | null; signal: NodeJS.Signals | null } | undefined> {
+  await Promise.race([proc.done, sleep(ms)]);
+  if (!proc.exited) return undefined;
+  return { code: proc.exitCode, signal: (proc.child.signalCode as NodeJS.Signals | null) ?? null };
+}
+
+/** The processes among `procs` still alive after up to `ms` (orphans an interrupted process left). */
+export async function survivors(procs: ProcInfo[], ms: number): Promise<ProcInfo[]> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const alive = procs.filter((p) => isAlive(p.pid));
+    if (alive.length === 0 || Date.now() > deadline) return alive;
+    await sleep(100);
+  }
+}
+
+/** A workspace the toolchain recorded under `<home>/.beamtalk/workspaces/<id>/metadata.json`. */
+export interface WorkspaceRecord {
+  id: string;
+  nodeName: string;
+  projectPath: string;
+}
+
+/** The workspaces recorded under `home` (the test's own HOME), as the toolchain wrote them. */
+export function workspaceRecords(home: string): WorkspaceRecord[] {
+  const dir = join(home, '.beamtalk', 'workspaces');
+  if (!existsSync(dir)) return [];
+  const out: WorkspaceRecord[] = [];
+  for (const id of readdirSync(dir)) {
+    const meta = join(dir, id, 'metadata.json');
+    if (!existsSync(meta)) continue;
+    try {
+      const m = JSON.parse(readFileSync(meta, 'utf8')) as { node_name?: string; project_path?: string; workspace_id?: string };
+      if (m.node_name && m.project_path) out.push({ id: m.workspace_id ?? id, nodeName: m.node_name, projectPath: m.project_path });
+    } catch {
+      // a metadata file being rewritten: not a workspace we can name yet
+    }
+  }
+  return out;
+}
+
+/** The OS process of the workspace node serving `project` (its `-sname` names the workspace). */
+export async function workspaceNodeProcess(home: string, project: string): Promise<ProcInfo | undefined> {
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const rec = workspaceRecords(home).find((w) => norm(w.projectPath) === norm(project));
+  if (!rec) return undefined;
+  const short = rec.nodeName.split('@')[0]!;
+  return (await listProcesses()).find((p) => /beam(\.smp)?|erl/i.test(p.cmd) && p.cmd.includes(short));
+}

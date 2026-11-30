@@ -1,0 +1,78 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A `beamtalk-mcp --start` session over the hand-rolled stdio client (lib/rpc.ts): the
+ * handshake, a tool call that returns the result's text (never the JSON-RPC envelope), and
+ * a stop that also stops the workspace `--start` booted (it outlives the server).
+ */
+import { dirname, join } from 'node:path';
+import type { Uat } from './index.ts';
+import { StdioRpc, type RpcResponse } from './rpc.ts';
+
+const exe = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
+
+/** An MCP tool result: its text content and whether the server flagged it as an error. */
+export interface ToolResult {
+  text: string;
+  isError: boolean;
+  raw: string;
+}
+
+export function toolResult(res: RpcResponse): ToolResult {
+  if (res.json.error) return { text: JSON.stringify(res.json.error), isError: true, raw: res.raw };
+  const r = res.json.result as { content?: { type?: string; text?: string }[]; isError?: boolean } | undefined;
+  const text = (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n');
+  return { text, isError: r?.isError === true, raw: res.raw };
+}
+
+export class McpSession {
+  private constructor(
+    readonly uat: Uat,
+    readonly project: string,
+    readonly rpc: StdioRpc,
+  ) {}
+
+  /** Spawn `beamtalk-mcp --start` in `project` and complete the handshake. Stop it with {@link stop}. */
+  static async start(uat: Uat, project: string, opts: { env?: Record<string, string | undefined>; timeoutMs?: number } = {}): Promise<McpSession> {
+    const rpc = new StdioRpc(join(dirname(uat.toolchain.bin), exe('beamtalk-mcp')), ['--start'], 'newline', {
+      cwd: project,
+      env: uat.env.childEnv(opts.env),
+      transcript: uat.transcript,
+    });
+    const s = new McpSession(uat, project, rpc);
+    try {
+      const init = await rpc.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'beamtalk-uat', version: '0' } }, opts.timeoutMs ?? 120_000);
+      if (init.json.error) throw new Error(`MCP initialize failed: ${init.raw}`);
+      rpc.notify('notifications/initialized', {});
+    } catch (e) {
+      await rpc.stop();
+      throw e;
+    }
+    return s;
+  }
+
+  async call(name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<ToolResult> {
+    return toolResult(await this.rpc.request('tools/call', { name, arguments: args }, timeoutMs));
+  }
+
+  /** Send a tool call without waiting for it (to interrupt it while in flight). */
+  callLater(name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<ToolResult> {
+    return this.rpc.request('tools/call', { name, arguments: args }, timeoutMs).then(toolResult);
+  }
+
+  get pid(): number | undefined {
+    return this.rpc.pid;
+  }
+
+  /** Stop the server (not the workspace). */
+  async close(): Promise<void> {
+    await this.rpc.stop();
+  }
+
+  /** Stop the server, then the workspace `--start` booted, as a user would (`workspace stop`). */
+  async stop(): Promise<void> {
+    await this.rpc.stop();
+    await this.uat.bt(['workspace', 'stop'], { cwd: this.project, timeoutMs: 60_000 });
+  }
+}

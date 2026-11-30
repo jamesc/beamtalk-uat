@@ -25,7 +25,7 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Uat } from './index.ts';
-import { scaffold } from './project.ts';
+import { scaffold, snapshot } from './project.ts';
 import { deadProxyEnv } from './registry.ts';
 import type { RunResult } from './proc.ts';
 
@@ -70,11 +70,23 @@ export function indexEntry(name: string, version: { version?: string; git: strin
   return `name = ${JSON.stringify(name)}\n\n[[versions]]\nversion = ${JSON.stringify(version.version ?? '0.1.0')}\ngit = ${JSON.stringify(version.git)}\ntag = ${JSON.stringify(version.tag)}\n`;
 }
 
-/** A local-directory registry index (`BEAMTALK_REGISTRY` reads a local directory in place). */
-export async function localRegistry(uat: Uat, files: IndexFile[], dir = join(uat.env.root, 'registry')): Promise<string> {
+/**
+ * A local registry index. By default a local directory (`BEAMTALK_REGISTRY` reads it in place,
+ * no cache). With `git: true`, the index is committed and served as a local bare repository:
+ * the result is its `file://` URL, which the toolchain clones into its registry cache
+ * (`BEAMTALK_REGISTRY_CACHE_DIR`) and refreshes, as it does the real index.
+ */
+export async function localRegistry(uat: Uat, files: IndexFile[], opts: { dir?: string; git?: boolean } = {}): Promise<string> {
+  const dir = opts.dir ?? join(uat.env.root, 'registry');
   await mkdir(join(dir, 'packages'), { recursive: true });
   for (const f of files) await writeFile(join(dir, 'packages', f.file), f.toml);
-  return dir;
+  if (!opts.git) return dir;
+  await git(uat, dir, ['init', '-q']);
+  await git(uat, dir, ['add', '-A']);
+  await git(uat, dir, ['commit', '-q', '-m', 'index']);
+  const bare = `${dir}.git`;
+  await git(uat, uat.env.root, ['clone', '-q', '--bare', dir, bare]);
+  return pathToFileURL(bare).href;
 }
 
 /**
@@ -110,4 +122,31 @@ export async function payloadsThatRan(uat: Uat): Promise<string[]> {
   const dir = join(uat.env.root, 'marks');
   if (!existsSync(dir)) return [];
   return (await readdir(dir)).filter((f) => f.endsWith('.pwned')).sort();
+}
+
+/**
+ * `n` generated classes in `<dir>/src/gen<i>.bt`, so a build takes long enough to interrupt
+ * mid-compile. `variant` changes every method body: building variant 1, then writing
+ * variant 2, gives an incremental build that recompiles every file.
+ */
+export async function generateClasses(dir: string, n: number, variant: number): Promise<void> {
+  await mkdir(join(dir, 'src'), { recursive: true });
+  await Promise.all(
+    Array.from({ length: n }, (_, i) =>
+      writeFile(
+        join(dir, 'src', `gen${i}.bt`),
+        `// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n/// Generated (BT-5319).\nObject subclass: Gen${i}\n\n  /// A value.\n  value => ${i * 1000 + variant}\n\n  /// Twice x, shifted.\n  double: x => x * 2 + ${variant}\n`,
+      ),
+    ),
+  );
+}
+
+/**
+ * path -> sha256 of a project's compiled output in `_build/dev/ebin`: the `.beam`, `.core` and
+ * `.app` files. The toolchain's own `.beamtalk-*` caches there are left out: they record where
+ * the project is, so two copies of one project never agree on them.
+ */
+export async function compiledOutput(project: string): Promise<Record<string, string>> {
+  const all = await snapshot(join(project, '_build', 'dev', 'ebin'));
+  return Object.fromEntries(Object.entries(all).filter(([f]) => !f.startsWith('.beamtalk-')));
 }
