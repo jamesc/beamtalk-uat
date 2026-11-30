@@ -21,41 +21,14 @@
 
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { detectOtpMajor, documentedInstall, findOtpBin, prependPath } from '../../lib/otp.ts';
 import { expect, listFiles, plain, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
-import { installerFlags, loadCandidate, verifiedArchive } from '../../lib/install.ts';
+import { bashExe, bashPath, exe, fetchAsset, installerFlags, IS_WIN, loadCandidate, pathWith, verifiedArchive } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
 import { hostTarget } from '../../lib/targets.ts';
 import { findOnPath } from '../../lib/proc.ts';
-
-const IS_WIN = process.platform === 'win32';
-const exe = (n: string) => (IS_WIN ? `${n}.exe` : n);
-
-/** Git Bash on Windows (WSL's System32\\bash.exe would be the wrong one), plain `bash` elsewhere. */
-function bashExe(): string {
-  const git = 'C:\\Program Files\\Git\\bin\\bash.exe';
-  return IS_WIN && existsSync(git) ? git : 'bash';
-}
-
-/** A path as bash sees it: Git Bash wants /c/Users/... for C:\\Users\\... */
-function bashPath(p: string): string {
-  return IS_WIN ? p.replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`).replace(/\\/g, '/') : p;
-}
-
-/** `{PATH: dir;...}` using the key this platform's environment already has (`Path` on Windows). */
-function pathWith(uat: Uat, dir: string): Record<string, string> {
-  const env = uat.env.childEnv();
-  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
-  return { [key]: [dir, env[key] ?? ''].join(delimiter) };
-}
-
-async function fetchAsset(url: string, dest: string): Promise<void> {
-  const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok) throw new Error(`GET ${url}: ${res.status}`);
-  await writeFile(dest, Buffer.from(await res.arrayBuffer()));
-}
 
 /** install.sh as the release publishes it, checked against its published .sha256. */
 async function getInstaller(uat: Uat, local: string | undefined, url: string): Promise<string> {

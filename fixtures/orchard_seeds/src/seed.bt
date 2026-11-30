@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A seed: what a tree grows with.
+Object subclass: Seed
+
+  class sprout: n :: Integer -> Integer => n * 2

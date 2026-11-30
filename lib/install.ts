@@ -6,11 +6,44 @@
  * flag for the tag under test, and the resolve artifact (manifest + the verified archive).
  */
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { Manifest, type TargetName } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
+import type { Uat } from './index.ts';
 import { uatDir } from './toolchain.ts';
+
+// ── Running install.sh the way a user does, on every target (J1, J8) ──────────
+
+export const IS_WIN = process.platform === 'win32';
+
+/** An executable's file name on this platform (`beamtalk.exe` on Windows). */
+export const exe = (n: string): string => (IS_WIN ? `${n}.exe` : n);
+
+/** Git Bash on Windows (WSL's System32\\bash.exe would be the wrong one), plain `bash` elsewhere. */
+export function bashExe(): string {
+  const git = 'C:\\Program Files\\Git\\bin\\bash.exe';
+  return IS_WIN && existsSync(git) ? git : 'bash';
+}
+
+/** A path as bash sees it: Git Bash wants /c/Users/... for C:\\Users\\... */
+export function bashPath(p: string): string {
+  return IS_WIN ? p.replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`).replace(/\\/g, '/') : p;
+}
+
+/** `{PATH: dir;...}` using the key this platform's environment already has (`Path` on Windows). */
+export function pathWith(uat: Uat, dir: string): Record<string, string> {
+  const env = uat.env.childEnv();
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  return { [key]: [dir, env[key] ?? ''].join(delimiter) };
+}
+
+/** Download `url` (following redirects) to `dest`; a non-2xx is an error. */
+export async function fetchAsset(url: string, dest: string): Promise<void> {
+  const res = await fetch(url, { redirect: 'follow' });
+  if (!res.ok) throw new Error(`GET ${url}: ${res.status}`);
+  await writeFile(dest, Buffer.from(await res.arrayBuffer()));
+}
 
 export const RELEASES = 'https://github.com/jamesc/beamtalk/releases';
 
