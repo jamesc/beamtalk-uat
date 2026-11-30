@@ -5,6 +5,7 @@
 # test tagged `@fast`, on ONE target and OTP role, over N shards. Reusable: called by
 #   edge-fast.yml          every edge publish: linux-x86_64, min-major, 2 shards
 #   edge-hourly-macos.yml  hourly, only if edge moved: macos-arm64, max-major, 2 shards
+# J9 canaries (`@j9`, third-party code, ADR 0154 § 7) never run here: only in j9.yml.
 # The caller owns concurrency (cancel superseded runs) and grants `actions: write`.
 #
 # Same rules as gate.yml: resolve downloads every asset ONCE and verifies it; a
@@ -168,7 +169,7 @@ jobs:
         shell: bash
         run: |
           npx playwright test --project=smoke --project=journeys --trace off \
-            --grep "${{ matrix.grep }}" --shard="${{ matrix.shard }}/${{ matrix.shards }}" \
+            --grep "${{ matrix.grep }}" --grep-invert @j9 --shard="${{ matrix.shard }}/${{ matrix.shards }}" \
             || echo "playwright exited $? -- the gate result step decides"
 
       - name: Gate result (blocking reds fail the leg; incubating reds do not)

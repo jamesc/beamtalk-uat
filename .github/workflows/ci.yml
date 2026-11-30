@@ -120,7 +120,7 @@ jobs:
         if: steps.prep.outputs.skipped != 'true'
         env:
           CI: 'true'
-        run: npx playwright test --project=journeys --grep @fast --trace off
+        run: npx playwright test --project=journeys --grep @fast --grep-invert @j9 --trace off
       - name: Upload report on failure
         if: failure()
         uses: actions/upload-artifact@v5
