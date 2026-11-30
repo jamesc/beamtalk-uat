@@ -21,6 +21,8 @@ export interface TestResult {
   outcome: Outcome;
   /** A failed test's class (lib/classify.ts): its last `failure-class` annotation, else `toolchain`. */
   cls?: FailureClass;
+  /** The test has no result at all: it never started (a globalTimeout, an interrupted run). */
+  notStarted?: boolean;
 }
 
 export interface LegIdentity {
@@ -41,6 +43,13 @@ export interface GateResult extends LegIdentity {
   blocking_not_run: string[];
   /** Global errors in the report (a crashed worker, a setup failure). */
   errors: string[];
+  /**
+   * The run hit Playwright's globalTimeout (BT-5424): the report says "Timed out waiting Ns for
+   * the test suite to run". Tests after that point never started, so coverage is missing.
+   */
+  global_timeout: boolean;
+  /** Tests that gate on this leg and never started (no result at all), the timeout's victims. */
+  not_started: string[];
   /** id -> outcome for every test that gates on this leg (the graduation bot reads this). */
   results: Record<string, Outcome>;
   /**
@@ -66,6 +75,9 @@ export interface PlaywrightReport {
   errors?: Array<{ message?: string }>;
 }
 
+/** Playwright's globalTimeout message (ANSI colours and all): `Timed out waiting 1500s for the test suite to run`. */
+const GLOBAL_TIMEOUT_ERROR = /Timed out waiting \d+s for the test suite to run/;
+
 /** Flatten a report to (id, outcome). `flaky` (green on a rerun) is red: retries are off. */
 export function collectResults(report: PlaywrightReport): TestResult[] {
   const out: TestResult[] = [];
@@ -77,7 +89,8 @@ export function collectResults(report: PlaywrightReport): TestResult[] {
         const status = t.status;
         const outcome: Outcome =
           status === 'expected' ? 'passed' : status === 'skipped' ? 'skipped' : 'failed';
-        out.push(outcome === 'failed' ? { id, outcome, cls: classify(t.annotations) } : { id, outcome });
+        const notStarted = outcome === 'skipped' && (t.results?.length ?? 0) === 0;
+        out.push(outcome === 'failed' ? { id, outcome, cls: classify(t.annotations) } : { id, outcome, ...(notStarted ? { notStarted } : {}) });
       }
     }
     for (const c of s.suites ?? []) walk(c, file, [...path, ...(c.title ? [c.title] : [])]);
@@ -112,6 +125,8 @@ export function evaluateLeg(
     unlisted: [],
     blocking_not_run: [],
     errors: (report.errors ?? []).map((e) => e.message ?? 'unknown error'),
+    global_timeout: (report.errors ?? []).some((e) => GLOBAL_TIMEOUT_ERROR.test(e.message ?? '')),
+    not_started: [],
     results: {},
     failure_classes: {},
   };
@@ -122,6 +137,7 @@ export function evaluateLeg(
       continue;
     }
     if (!gatesOn(entry, leg.target, leg.otp)) continue;
+    if (r.notStarted) res.not_started.push(r.id);
     // A leg runs a test once; if sharding/projects repeat an id, a failure wins.
     const prev = res.results[r.id];
     res.results[r.id] = prev === 'failed' || r.outcome === 'failed' ? 'failed' : r.outcome;
@@ -138,7 +154,7 @@ export function evaluateLeg(
     const outcome = res.results[entry.id];
     if (outcome === 'skipped' || (outcome === undefined && opts.complete && inScope(entry.id))) res.blocking_not_run.push(entry.id);
   }
-  if (res.blocking_failures.length || res.blocking_not_run.length || res.unlisted.length || res.errors.length) res.verdict = 'fail';
+  if (res.blocking_failures.length || res.blocking_not_run.length || res.unlisted.length || res.errors.length || res.global_timeout) res.verdict = 'fail';
   return res;
 }
 
@@ -158,6 +174,7 @@ export function renderLeg(res: GateResult): { summary: string; commands: string[
     incubating_failures: res.incubating_failures.map(md),
     advisory_failures: res.advisory_failures.map(md),
     blocking_not_run: res.blocking_not_run.map(md),
+    not_started: res.not_started.map(md),
     unlisted: res.unlisted.map(md),
     errors: res.errors.map((m) => md(m.split('\n')[0] ?? '')),
   };
@@ -168,6 +185,7 @@ export function renderLeg(res: GateResult): { summary: string; commands: string[
     ...res.advisory_failures.map((id) => `- ⚠️ advisory (never blocks; file a Bug): \`${id}\``),
     ...res.blocking_not_run.map((id) => `- ❌ blocking test did not run: \`${id}\``),
     ...res.unlisted.map((id) => `- ❌ not listed in targets.toml: \`${id}\``),
+    ...(res.global_timeout ? [`- ❌ global timeout: ${res.not_started.length} test(s) did not run`] : []),
     ...res.errors.map((m) => `- ❌ report error: ${m.split('\n')[0]}`),
   ].join('\n');
   const commands = [
@@ -175,6 +193,9 @@ export function renderLeg(res: GateResult): { summary: string; commands: string[
     ...res.advisory_failures.map((id) => `::warning title=advisory red::${cmd(id)}`),
     ...res.blocking_failures.map((id) => `::error title=blocking red::${cmd(id)}`),
     ...res.blocking_not_run.map((id) => `::error title=blocking test did not run::${cmd(id)}`),
+    ...(res.global_timeout
+      ? [`::error title=global timeout::the leg hit its global timeout; ${res.not_started.length} test(s) that gate on it did not run`]
+      : []),
     ...res.unlisted.map((id) => `::error title=unlisted test::${cmd(id)} is not in targets.toml`),
   ];
   return { summary, commands };
@@ -234,6 +255,8 @@ export const LegResultFile = z.object({
   blocking_not_run: z.array(z.string()),
   unlisted: z.array(z.string()),
   errors: z.array(z.string()),
+  global_timeout: z.boolean().default(false),
+  not_started: z.array(z.string()).default([]),
   failure_classes: z.record(z.string(), z.enum(FAILURE_CLASSES)).default({}),
 });
 export type LegResultFile = z.infer<typeof LegResultFile>;
@@ -292,6 +315,14 @@ export function runVerdict(i: RunInputs): RunVerdict {
     }
     for (const id of r.blocking_not_run) failures.push(`${legName(leg)}: blocking test did not run: ${id}`);
     for (const id of r.unlisted) failures.push(`${legName(leg)}: not listed in targets.toml: ${id}`);
+    if (r.global_timeout) {
+      // Never silent, never `infra`: a re-run would hit the same wall. The leg needs more shards.
+      const n = r.not_started.length;
+      failures.push(
+        `${legName(leg)}: hit its global timeout; ${n} test${n === 1 ? '' : 's'} did not run` +
+          (n ? ` (${r.not_started.slice(0, 3).join('; ')}${n > 3 ? '; ...' : ''})` : ''),
+      );
+    }
     for (const e of r.errors) inconclusive.push(`${legName(leg)}: report error: ${e.split('\n')[0]}`);
   }
 

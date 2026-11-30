@@ -145,7 +145,7 @@ function nightly(n: number, mut: (i: number) => { alphaLinux?: 'passed' | 'faile
     const m = mut(i);
     const id = 'smoke/a.test.ts::alpha';
     const leg = (target: 'linux-x86_64' | 'macos-arm64', otp: 'min' | 'max', o: 'passed' | 'failed') => ({
-      target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], advisory_failures: [], unlisted: [], blocking_not_run: [], errors: [], results: { [id]: o },
+      target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], advisory_failures: [], unlisted: [], blocking_not_run: [], errors: [], global_timeout: false, not_started: [], results: { [id]: o },
     });
     return { runId: 1000 - i, legs: [leg('linux-x86_64', 'min', m.alphaLinux ?? 'passed'), leg('macos-arm64', 'max', m.alphaMac ?? 'passed')] };
   });
