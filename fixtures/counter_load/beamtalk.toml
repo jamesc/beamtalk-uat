@@ -1,0 +1,14 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The adversarial layer's hot-reload-under-load fixture (BT-5319, ADR 0154 § 7; J6's own
+# live-development fixture is fixtures/counter_live): an actor whose method
+# is replaced (`#v1` -> `#v2`, then `Workspace sync`) while several senders drive it, a tally
+# of what each sender saw, and the driver that forks the senders. The test copies it and edits
+# the copy.
+
+[package]
+name = "counter_load"
+version = "0.1.0"
+
+[dependencies]

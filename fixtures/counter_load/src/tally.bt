@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Collects what each sender saw (BT-5319).
+Actor subclass: Tally
+  state: v1 = 0
+  state: v2 = 0
+  state: other = 0
+  state: senders = 0
+
+  /// One sender's totals.
+  addV1: a v2: b other: o =>
+    self.v1 := self.v1 + a
+    self.v2 := self.v2 + b
+    self.other := self.other + o
+    self.senders := self.senders + 1
+
+  /// [v1, v2, other, senders finished]
+  report => #(self.v1, self.v2, self.other, self.senders)

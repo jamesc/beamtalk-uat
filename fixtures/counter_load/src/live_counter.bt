@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The actor whose method is hot-reloaded under load (BT-5319). A test rewrites `#v1` below
+/// to `#v2` and syncs the workspace while senders drive it: every reply must be one of the two.
+Actor subclass: LiveCounter
+  state: count = 0
+
+  /// Count one message and answer which version of this method served it.
+  bump =>
+    self.count := self.count + 1
+    #v1
+
+  /// The messages counted so far.
+  count => self.count

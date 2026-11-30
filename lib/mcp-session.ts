@@ -24,6 +24,8 @@ export interface ToolResult {
 
 export function toolResult(res: RpcResponse): ToolResult {
   if (res.json.error) return { text: JSON.stringify(res.json.error), isError: true, raw: res.raw };
+  // A reply with neither (or a result that is not an object) is malformed: never an empty success.
+  if (typeof res.json.result !== 'object' || res.json.result === null || Array.isArray(res.json.result)) return { text: `malformed tools/call reply: ${res.raw}`, isError: true, raw: res.raw };
   const r = res.json.result as { content?: { type?: string; text?: string }[]; isError?: boolean } | undefined;
   const text = (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n');
   return { text, isError: r?.isError === true, raw: res.raw };
@@ -36,8 +38,18 @@ export class McpSession {
     readonly rpc: StdioRpc,
   ) {}
 
-  /** Spawn `beamtalk-mcp --start` in `project` and complete the handshake. Stop it with {@link stop}. */
-  static async start(uat: Uat, project: string, opts: { env?: Record<string, string | undefined>; timeoutMs?: number } = {}): Promise<McpSession> {
+  /**
+   * Spawn `beamtalk-mcp --start` in `project` and complete the handshake. Stop it with {@link stop}.
+   * If the start fails, the server is stopped and so is the workspace it may already have
+   * booted (`workspace stop`), before the error is rethrown: a caller never has to. A session
+   * that joins a workspace other sessions share passes `stopWorkspaceOnFailure: false`, so its
+   * own failure never stops theirs; the caller cleans up once, after every start has settled.
+   */
+  static async start(
+    uat: Uat,
+    project: string,
+    opts: { env?: Record<string, string | undefined>; timeoutMs?: number; stopWorkspaceOnFailure?: boolean } = {},
+  ): Promise<McpSession> {
     const rpc = new StdioRpc(join(dirname(uat.toolchain.bin), exe('beamtalk-mcp')), ['--start'], 'newline', {
       cwd: project,
       env: uat.env.childEnv(opts.env),
@@ -50,6 +62,8 @@ export class McpSession {
       rpc.notify('notifications/initialized', {});
     } catch (e) {
       await rpc.stop();
+      // `--start` may have booted the workspace before the handshake failed; it outlives the server.
+      if (opts.stopWorkspaceOnFailure !== false) await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 }).catch(() => undefined);
       throw e;
     }
     return s;

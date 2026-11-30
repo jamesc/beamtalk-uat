@@ -270,11 +270,7 @@ test('beamtalk-mcp --start runs its own bundle\'s beamtalk, not one earlier on P
   const pathKey = Object.keys(base).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
   const env = { [pathKey]: [decoy, base[pathKey]].join(delimiter) };
   await uat.step('the bundle\'s beamtalk-mcp --start (by absolute path) answers evaluate', async () => {
-    const mcp = await McpSession.start(uat, project, { env }).catch(async (e: unknown) => {
-      // A failed start may still have booted the workspace node: stop it (as locks.test does).
-      await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 });
-      throw e;
-    });
+    const mcp = await McpSession.start(uat, project, { env }); // a failed start stops its workspace itself
     try {
       const r = await mcp.call('evaluate', { code: '1 + 1' }, 120_000);
       expect(r.isError, r.raw).toBe(false);

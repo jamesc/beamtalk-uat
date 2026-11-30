@@ -15,19 +15,17 @@
 // toolchain clones and refreshes it into its cache, as it does the real one): an isolated
 // member (`isolated = "adv"`, @thirdparty @adv), run only in j9.yml's no-secret jobs.
 
-import { cp, readdir, readFile, rm } from 'node:fs/promises';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse as parseToml } from 'smol-toml';
-import { bareRemote, compiledOutput, compilingFor, generateClasses, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
+import { bareRemote, BUILD, CLASSES, cleanBuildOf, compiledOutput, compilingFor, generateClasses, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, StdioRpc, test, type Proc, type Uat } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp-session.ts';
 import { exitWithin, interruptWhen, runningWorkspaces, survivors } from '../../lib/signals.ts';
 import { setPackageVersion, stageFixture } from '../../lib/release.ts';
 
-const BUILD = { timeoutMs: 180_000 };
-const CLASSES = 150;
 const ISOLATED = { tag: ['@thirdparty', '@adv'] };
 const WAITING = /waiting for another beamtalk process/;
 
@@ -39,16 +37,6 @@ async function bigProject(uat: Uat, name = 'big'): Promise<string> {
   expect(r.code, out(r)).toBe(0);
   await generateClasses(dir, CLASSES, 2);
   return dir;
-}
-
-/** A clean build of `project`'s sources in a sibling copy: what any finished build must equal. */
-async function cleanBuildOf(uat: Uat, project: string): Promise<Record<string, string>> {
-  const clean = join(uat.env.work, 'clean');
-  await cp(join(project, 'src'), join(clean, 'src'), { recursive: true });
-  await cp(join(project, 'beamtalk.toml'), join(clean, 'beamtalk.toml'));
-  const r = await uat.bt(['build'], { cwd: clean, timeoutMs: 150_000 });
-  expect(r.code, out(r)).toBe(0);
-  return compiledOutput(clean);
 }
 
 /** Resolve when `proc` has printed `re`; the ms that took. Rejects if it exits first. */

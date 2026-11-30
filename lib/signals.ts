@@ -102,11 +102,19 @@ export async function exitWithin(proc: Proc, ms: number): Promise<{ code: number
   return { code: proc.exitCode, signal: (proc.child.signalCode as NodeJS.Signals | null) ?? null };
 }
 
-/** The processes among `procs` still alive after up to `ms` (orphans an interrupted process left). */
+/**
+ * The processes among `procs` still alive after up to `ms` (orphans an interrupted process left).
+ * A PID counts only while it still runs the command it was snapshotted with: one an unrelated
+ * process took over after the original exited (PID reuse) is not a survivor.
+ */
 export async function survivors(procs: ProcInfo[], ms: number): Promise<ProcInfo[]> {
   const deadline = Date.now() + ms;
   for (;;) {
-    const alive = procs.filter((p) => isAlive(p.pid));
+    let alive = procs.filter((p) => isAlive(p.pid));
+    if (alive.length > 0) {
+      const now = await listProcesses();
+      alive = alive.filter((p) => now.some((q) => q.pid === p.pid && q.cmd === p.cmd));
+    }
     if (alive.length === 0 || Date.now() > deadline) return alive;
     await sleep(100);
   }
