@@ -37,7 +37,7 @@
 import { existsSync } from 'node:fs';
 import { cp, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, plain, remainingWorkspaceProcs, scaffold, snapshot, test, type RunResult, type Uat } from '../../lib/index.ts';
+import { expect, ownWorkspaceIds, plain, remainingWorkspaceProcs, scaffold, snapshot, test, type RunResult, type Uat } from '../../lib/index.ts';
 import { refusesConnections, waitForHttp, type HttpResponse } from '../../lib/http.ts';
 import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
 import type { Lockfile } from '../../schemas/index.ts';
@@ -144,6 +144,7 @@ test('J3: a registry package serves HTTP from new --app, through deps update and
   const port = await uat.env.port();
   const url = `http://127.0.0.1:${port}/`;
   let stop: RunResult | string | undefined;
+  let own: string[] = [];
   try {
     await uat.step(`run . with PORT=${port}: the Started banner on stderr`, async () => {
       const r = await uat.bt(['run', '.'], { cwd: dir, env: { PORT: String(port) }, timeoutMs: SLOW.timeoutMs - 10_000 });
@@ -167,6 +168,8 @@ test('J3: a registry package serves HTTP from new --app, through deps update and
   } finally {
     // Best effort here: a failed step above must stay the reported failure, so a stop that
     // throws (its hang guard) is recorded and reported by the next step, never rethrown.
+    // Scoped to this test's workspaces: they share the default epmd with every other test (BT-5396).
+    own = await ownWorkspaceIds(uat, dir).catch(() => []);
     try {
       stop = await uat.step('workspace stop', async () => uat.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: SLOW.timeoutMs - 10_000 }), SLOW);
     } catch (e) {
@@ -178,7 +181,7 @@ test('J3: a registry package serves HTTP from new --app, through deps update and
     if (typeof stop === 'string') expect(stop, 'workspace stop').toBeUndefined();
     const r = stop as RunResult | undefined;
     expect(r?.code, r ? out(r) : 'workspace stop did not run').toBe(0);
-    const { procs, names } = await remainingWorkspaceProcs(uat);
+    const { procs, names } = await remainingWorkspaceProcs(uat, 15, own);
     expect(procs, 'processes still running').toEqual([]);
     expect(names, 'epmd registrations still present').toEqual([]);
     expect(await refusesConnections(url), `${url} still accepts connections`).toBe(true);
