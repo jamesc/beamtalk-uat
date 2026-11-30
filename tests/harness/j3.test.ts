@@ -185,14 +185,32 @@ function isolationViolations(testsDir: string, projects: readonly string[], isol
 
 /** Why `src` does not point BEAMTALK_REGISTRY at a local path or fixture, or '' if it does. */
 function registryProblem(src: string): string {
-  const values = [...src.matchAll(/BEAMTALK_REGISTRY['"]?\s*[:=]\s*(.+)/g)].map((m) => m[1]!.trim());
+  const code = src.replace(/^\s*(\/\/|\*|\/\*|#).*$/gm, ''); // a comment is not a setting
+  const values = [...code.matchAll(/BEAMTALK_REGISTRY['"]?\s*[:=]\s*(.+)/g)].map((m) => m[1]!.trim());
   if (values.length === 0) return 'never sets BEAMTALK_REGISTRY';
   for (const v of values) {
-    const rest = v.replace(/file:\/\//gi, ''); // a file:// URL is local
-    if (/beamtalk-registry/i.test(rest)) return `BEAMTALK_REGISTRY is ${v} (the real index)`;
-    if (/\b[a-z][a-z0-9+.-]*:\/\/|\bgit@/i.test(rest)) return `BEAMTALK_REGISTRY is ${v} (a network URL)`;
+    // Unset, empty or inherited means the real index (the default, or the runner's setting).
+    if (/^[`'"]{0,2}[,;)}\s]*$|^(undefined|null)\b|process\.env|\bdelete\b/.test(v)) return `BEAMTALK_REGISTRY is ${v} (unset, empty or inherited: falls back to the real index)`;
+    // A network URL, including the real index (github.com/jamesc/beamtalk-registry); file:// is local.
+    if (/\b[a-z][a-z0-9+.-]*:\/\/|\bgit@/i.test(v.replace(/file:\/\//gi, ''))) return `BEAMTALK_REGISTRY is ${v} (a network URL, or the real index)`;
   }
   return '';
+}
+
+/** Problems with an allowlist: not an explicit file, no reason, missing file, or not a local registry. */
+function allowlistProblems(testsDir: string, projects: readonly string[], allow: Readonly<Record<string, string>>): string[] {
+  const files = new Set(listedTestFiles(testsDir, projects));
+  const out: string[] = [];
+  for (const [rel, reason] of Object.entries(allow)) {
+    if (!/^[\w./-]+\.test\.ts$/.test(rel) || rel.includes('..')) out.push(`${rel}: not an explicit file path`);
+    else if (!files.has(rel)) out.push(`${rel}: not a listed test file`);
+    else {
+      const p = registryProblem(readFileSync(join(testsDir, rel), 'utf8'));
+      if (p) out.push(`${rel}: ${p}`);
+    }
+    if (reason.trim() === '' || reason.includes('\n')) out.push(`${rel}: needs a one-line reason`);
+  }
+  return out;
 }
 
 test('no other listed test touches the registry or claims an isolated tag, in any subdirectory', () => {
@@ -232,26 +250,46 @@ test('the isolation scan recurses: a nested registry-touching or tag-claiming fi
 });
 
 test('the registry allowlist is explicit paths with reasons, and each file points BEAMTALK_REGISTRY at a local fixture', () => {
-  for (const [rel, reason] of Object.entries(REGISTRY_ALLOWLIST)) {
-    expect(rel, 'an explicit file path, no pattern').toMatch(/^[\w./-]+\.test\.ts$/);
-    expect(rel).not.toContain('..');
-    expect(reason.trim().length, `${rel}: reason`).toBeGreaterThan(0);
-    expect(reason, `${rel}: one line`).not.toContain('\n');
-    expect(listedTestFiles(join(ROOT, 'tests'), LISTED_PROJECTS), `${rel} exists`).toContain(rel);
-    expect(registryProblem(readFileSync(join(ROOT, 'tests', rel), 'utf8')), rel).toBe('');
+  expect(allowlistProblems(join(ROOT, 'tests'), LISTED_PROJECTS, REGISTRY_ALLOWLIST)).toEqual([]);
+});
+
+test('allowlistProblems refuses patterns, missing files, no reason, and a registry that is not local', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'uat-allowlist-'));
+  try {
+    const put = (rel: string, body: string) => {
+      mkdirSync(join(dir, rel, '..'), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    };
+    put('cli/deps/ok.test.ts', "env: { BEAMTALK_REGISTRY: join(tmp, 'registry') }\n");
+    put('cli/deps/net.test.ts', "env: { BEAMTALK_REGISTRY: 'https://github.com/jamesc/beamtalk-registry' }\n");
+    put('cli/deps/none.test.ts', "uat.bt(['deps', 'add', 'x']);\n");
+    put('cli/deps/inherit.test.ts', 'env: { BEAMTALK_REGISTRY: process.env.BEAMTALK_REGISTRY }\n');
+    put('cli/deps/comment.test.ts', '// BEAMTALK_REGISTRY: ./x\n');
+    const check = (allow: Record<string, string>) => allowlistProblems(dir, ['cli'], allow);
+    expect(check({ 'cli/deps/ok.test.ts': 'sandboxed local registry' })).toEqual([]);
+    expect(check({ 'cli/deps/*.test.ts': 'r' })).toEqual(['cli/deps/*.test.ts: not an explicit file path']);
+    expect(check({ 'cli/deps/gone.test.ts': 'r' })).toEqual(['cli/deps/gone.test.ts: not a listed test file']);
+    expect(check({ 'cli/deps/ok.test.ts': ' ' })).toEqual(['cli/deps/ok.test.ts: needs a one-line reason']);
+    expect(check({ 'cli/deps/net.test.ts': 'r' })[0]).toMatch(/network URL, or the real index/);
+    expect(check({ 'cli/deps/none.test.ts': 'r' })[0]).toMatch(/never sets/);
+    expect(check({ 'cli/deps/inherit.test.ts': 'r' })[0]).toMatch(/inherited/);
+    expect(check({ 'cli/deps/comment.test.ts': 'r' })[0]).toMatch(/never sets/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('registryProblem accepts local registries and refuses a network URL, the real index, or no setting', () => {
-  expect(registryProblem("env: { BEAMTALK_REGISTRY: registryDir }")).toBe('');
-  expect(registryProblem("BEAMTALK_REGISTRY: `file://${dir}/index`,")).toBe('');
-  expect(registryProblem("BEAMTALK_REGISTRY: join(tmp, 'registry')")).toBe('');
-  expect(registryProblem("BEAMTALK_REGISTRY=/tmp/fixture")).toBe('');
+test('registryProblem accepts local registries and refuses a network URL, the real index, an unset value, or no setting', () => {
+  expect(registryProblem('env: { BEAMTALK_REGISTRY: registryDir }')).toBe('');
+  expect(registryProblem('BEAMTALK_REGISTRY: `file://${dir}/index`,')).toBe('');
+  expect(registryProblem("BEAMTALK_REGISTRY: join(tmp, 'beamtalk-registry')")).toBe('');
+  expect(registryProblem("BEAMTALK_REGISTRY: 'file:///tmp/beamtalk-registry'")).toBe('');
+  expect(registryProblem('BEAMTALK_REGISTRY=/tmp/fixture')).toBe('');
   expect(registryProblem('uat.bt(["deps", "add", "x"])')).toMatch(/never sets/);
-  expect(registryProblem("BEAMTALK_REGISTRY: 'https://github.com/jamesc/beamtalk-registry'")).toMatch(/real index/);
+  expect(registryProblem("BEAMTALK_REGISTRY: 'https://github.com/jamesc/beamtalk-registry'")).toMatch(/network URL, or the real index/);
   expect(registryProblem("BEAMTALK_REGISTRY: 'https://example.com/index'")).toMatch(/network URL/);
   expect(registryProblem("BEAMTALK_REGISTRY: 'git@github.com:x/y.git'")).toMatch(/network URL/);
-  expect(registryProblem("BEAMTALK_REGISTRY: 'file:///tmp/beamtalk-registry'")).toMatch(/real index/);
+  for (const v of ['undefined', "''", 'process.env.BEAMTALK_REGISTRY', 'null']) expect(registryProblem(`BEAMTALK_REGISTRY: ${v}`), v).toMatch(/inherited/);
   // one local setting does not excuse a second, remote one
   expect(registryProblem("BEAMTALK_REGISTRY: dir,\nBEAMTALK_REGISTRY: 'http://x.test/'")).toMatch(/network URL/);
 });
