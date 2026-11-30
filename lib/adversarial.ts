@@ -21,7 +21,7 @@
  * `@thirdparty` `@adv`), run only in j9.yml's no-secret jobs (tests/harness/j3.test.ts).
  */
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Uat } from './index.ts';
@@ -149,6 +149,24 @@ export async function generateClasses(dir: string, n: number, variant: number): 
 export async function compiledOutput(project: string): Promise<Record<string, string>> {
   const all = await snapshot(join(project, '_build', 'dev', 'ebin'));
   return Object.fromEntries(Object.entries(all).filter(([f]) => !f.startsWith('.beamtalk-')));
+}
+
+/** The step timeout for a build of a CLASSES-class project. */
+export const BUILD = { timeoutMs: 180_000 };
+/** Enough generated classes that a build is still compiling well after it says so, on every runner. */
+export const CLASSES = 150;
+
+/**
+ * A clean build of `project`'s sources in a sibling copy (`<work>/clean`): what any finished,
+ * interrupted or recovered build of the same sources must equal. A failed build throws.
+ */
+export async function cleanBuildOf(uat: Uat, project: string): Promise<Record<string, string>> {
+  const clean = join(uat.env.work, 'clean');
+  await cp(join(project, 'src'), join(clean, 'src'), { recursive: true });
+  await cp(join(project, 'beamtalk.toml'), join(clean, 'beamtalk.toml'));
+  const r = await uat.bt(['build'], { cwd: clean, timeoutMs: 150_000 });
+  if (r.code !== 0) throw new Error(`the clean build of ${project}'s sources failed\n${out(r)}`);
+  return compiledOutput(clean);
 }
 
 /**

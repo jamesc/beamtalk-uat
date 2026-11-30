@@ -15,9 +15,9 @@
 // shell does: what the toolchain does with its own children is part of what is under test.
 
 import { existsSync } from 'node:fs';
-import { cp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { compiledOutput, compilingFor, generateClasses, out } from '../../lib/adversarial.ts';
+import { BUILD, CLASSES, cleanBuildOf, compiledOutput, compilingFor, generateClasses, out } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, test, type Uat } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp-session.ts';
@@ -25,9 +25,6 @@ import { exitWithin, interrupt, interruptWhen, runningWorkspaces, survivors, wor
 import { epmdPortEnv, waitForClient, waitForExit } from '../../lib/node.ts';
 import { Release, setPackageVersion, stageFixture } from '../../lib/release.ts';
 
-const BUILD = { timeoutMs: 180_000 };
-/** Enough classes that a build is still compiling well after it says so, on every runner. */
-const CLASSES = 150;
 
 /** The interrupt must have landed: a process that finished first tested nothing (a harness red). */
 function landed(outcome: InterruptOutcome, what: string): asserts outcome is Extract<InterruptOutcome, { interrupted: true }> {
@@ -35,16 +32,6 @@ function landed(outcome: InterruptOutcome, what: string): asserts outcome is Ext
     annotateFailureClass(test.info(), 'harness');
     throw new Error(`${what}: the process finished (exit ${outcome.exitCode}) before it could be interrupted; the fixture is too small for this runner`);
   }
-}
-
-/** A clean build of the same sources in a sibling copy: what the recovered build must equal. */
-async function cleanBuildOf(uat: Uat, project: string): Promise<Record<string, string>> {
-  const clean = join(uat.env.work, 'clean');
-  await cp(join(project, 'src'), join(clean, 'src'), { recursive: true });
-  await cp(join(project, 'beamtalk.toml'), join(clean, 'beamtalk.toml'));
-  const r = await uat.bt(['build'], { cwd: clean, timeoutMs: 150_000 });
-  expect(r.code, out(r)).toBe(0);
-  return compiledOutput(clean);
 }
 
 test('SIGTERM during build: it exits promptly, leaves no process or lock behind, and the next build equals a clean one', { tag: '@fast' }, async ({ uat }) => {
