@@ -26,5 +26,8 @@ uat version="latest":
     BEAMTALK_UAT_VERSION={{version}} npm run uat
 
 # Run against an already-installed `beamtalk` binary (local dev), leaving out J1.
+# BEAMTALK_UAT_VERSION is set for `install-toolchain` ONLY (the shell scopes a `VAR=x cmd`
+# prefix to that one command): it persists the selection to .uat/toolchain.json, which the
+# tests then read, so `uat:local` needs no selector of its own.
 uat-local bin:
     BEAMTALK_UAT_VERSION=local:{{bin}} npm run install-toolchain && npm run uat:local

@@ -58,13 +58,8 @@ export function plain(s: string): string {
 }
 
 /**
- * After `beamtalk workspace stop`: wait (up to `seconds`) for every process of this test's
- * sandbox and every workspace epmd registration to be gone. Returns what is still there
- * (empty when clean), so a leak is a named red step, not a flaky teardown.
- */
-/**
- * Workspace epmd registrations visible in `env`. When no epmd can be found at all it cannot
- * say "nothing registered", so it returns one `cannot check epmd` entry that fails any
+ * Workspace epmd registrations visible in `env`. When no epmd can be found, or `epmd -names`
+ * fails, it cannot say "nothing registered", so it returns one `cannot check epmd` entry that fails any
  * "left nothing behind" assertion (as the teardown sweep treats a missing epmd), instead of
  * a false clean.
  */
@@ -74,6 +69,11 @@ export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv): Promise<string
   return found.names.filter((n) => n.includes('beamtalk_workspace'));
 }
 
+/**
+ * After `beamtalk workspace stop`: wait (up to `seconds`) for every process of this test's
+ * sandbox and every workspace epmd registration to be gone. Returns what is still there
+ * (empty when clean), so a leak is a named red step, not a flaky teardown.
+ */
 export async function remainingWorkspaceProcs(uat: Uat, seconds = 15): Promise<{ procs: string[]; names: string[] }> {
   let procs: string[] = [];
   let names: string[] = [];

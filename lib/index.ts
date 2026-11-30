@@ -140,7 +140,9 @@ export class Uat {
     for (const p of this.procs) if (p.pid && isAlive(p.pid) && !p.exited) leaks.push(`process ${p.pid} survived kill`);
     // epmd registrations carrying this test's unique node-name prefix.
     const childEnv = this.env.childEnv();
-    for (const n of (await this.epmd.names(childEnv)).names) {
+    const shared = await this.epmd.names(childEnv);
+    if (shared.missing) leaks.push(`cannot check epmd: ${shared.raw}`);
+    for (const n of shared.names) {
       if (n.startsWith(`${this.env.id}_`)) {
         leaks.push(`epmd registration left behind: ${n}`);
         await this.epmd.stop(n, childEnv);

@@ -20,7 +20,10 @@ class FakeEpmd implements EpmdClient {
   private key(env: NodeJS.ProcessEnv): string {
     return env.ERL_EPMD_PORT ?? 'default';
   }
+  /** ports ("default" for the shared one) on which `epmd -names` itself fails */
+  readonly failing = new Set<string>();
   async names(env: NodeJS.ProcessEnv) {
+    if (this.failing.has(this.key(env))) return { names: [], raw: 'epmd -names exited 2', missing: true };
     const names = this.registry.get(this.key(env)) ?? [];
     return { names, raw: names.map((n) => `name ${n} at port 1`).join('\n') };
   }
@@ -88,7 +91,10 @@ test('a test that used a private epmd but cannot find epmd at all is not clean',
   const uat = await makeUat(epmd);
   try {
     const port = await uat.privateEpmd();
-    expect(await uat.sweep()).toEqual([`cannot check private epmd port ${port}: no epmd executable found`]);
+    expect(await uat.sweep()).toEqual([
+      `cannot check private epmd port ${port}: no epmd executable found`,
+      'cannot check epmd: no epmd executable found',
+    ]);
   } finally {
     await uat.env.dispose();
   }
@@ -113,5 +119,21 @@ test('private epmd ports avoid the ephemeral range, are never handed out twice, 
     expect(await allocateEpmdPort(() => candidates.shift()!)).toBe(EPMD_PORT_RANGE.max);
   } finally {
     await new Promise<void>((r) => busy.close(() => r()));
+  }
+});
+
+test('an epmd that cannot be queried is a harness error, never a clean sweep', async () => {
+  const epmd = new FakeEpmd();
+  const uat = await makeUat(epmd);
+  try {
+    const port = await uat.privateEpmd();
+    epmd.failing.add(String(port));
+    epmd.failing.add('default');
+    expect(await uat.sweep()).toEqual([
+      `cannot check private epmd port ${port}: epmd -names exited 2`,
+      'cannot check epmd: epmd -names exited 2',
+    ]);
+  } finally {
+    await uat.env.dispose();
   }
 });
