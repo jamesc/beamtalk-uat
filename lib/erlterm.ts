@@ -126,9 +126,11 @@ class Reader {
     if (this.eat('>>')) return '';
     if (this.peek() === '"') {
       // ~p may split a long binary across lines: <<"abc"\n   "def">>.
+      // A non-Latin-1 binary prints as <<"..."/utf8>>.
       let s = '';
       while (this.peek() === '"') {
         s += this.quoted('"');
+        this.eat('/utf8');
         this.ws();
       }
       this.expect('>>');

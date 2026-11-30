@@ -485,7 +485,8 @@ export function missingLegReds(jobs: JobRow[], reported: string[], attempt: numb
   const out: Red[] = [];
   for (const j of jobs) {
     if (!['failure', 'timed_out'].includes(j.conclusion ?? '')) continue;
-    const m = /^(\S+) · OTP (\d+)(?: · (\d+)\/\d+)?$/.exec(j.name);
+    // A leg of a reusable workflow (fast-set.yml) is listed as `<caller job> / <leg name>`.
+    const m = /^(?:.+ \/ )?(\S+) · OTP (\d+)(?: · (\d+)\/\d+)?$/.exec(j.name);
     const target = m && TargetNameSchema.safeParse(m[1]);
     if (!m || !target || !target.success) continue; // resolve / result jobs
     if (reported.includes(`report-${m[1]}-otp${m[2]}-${m[3] ?? '1'}-${attempt}`)) continue;

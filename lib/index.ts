@@ -14,7 +14,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ToolchainInfo } from '../schemas/index.ts';
 import { buildFailureBundle } from './artifacts.ts';
-import { UatEnv } from './env.ts';
+import { UatEnv, allocateEpmdPort } from './env.ts';
 import {
   Proc,
   Transcript,
@@ -53,11 +53,12 @@ export class Uat {
   /**
    * A private epmd port for this test (see `lib/node.ts`): pass `{ ERL_EPMD_PORT }` from
    * `epmdPortEnv(port)` to every erl/launcher the test runs. The first node started
-   * on it starts that epmd. Teardown reports any registration still on it as a leak,
+   * on it starts that epmd. Call it just before the first node starts, not earlier
+   * (see `allocateEpmdPort`). Teardown reports any registration still on it as a leak,
    * then kills it, so one test's epmd never outlives it or serves another test.
    */
   async privateEpmd(): Promise<number> {
-    const port = await this.env.port();
+    const port = await allocateEpmdPort();
     this.epmdPorts.push(port);
     return port;
   }

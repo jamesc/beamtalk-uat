@@ -216,6 +216,19 @@ test('a re-run that cured an infra red does not notify the owner; a leg with no 
   expect(missing[0]!.error).toContain('timed_out without a report');
 });
 
+test('a fast-set leg (a reusable workflow job, `<caller> / <leg>`) that left no report is a red too', () => {
+  const jobs = [
+    { name: 'fast / Resolve and download once', conclusion: 'success' },
+    { name: 'fast / linux-x86_64 · OTP 28 · 1/2', conclusion: 'success' },
+    { name: 'fast / linux-x86_64 · OTP 28 · 2/2', conclusion: 'timed_out' },
+    { name: 'fast / Fast set result', conclusion: 'failure' },
+  ];
+  const missing = missingLegReds(jobs, ['report-linux-x86_64-otp28-1-1'], 1);
+  expect(missing).toMatchObject([{ cls: 'infra', status: 'leg', target: 'linux-x86_64' }]);
+  expect(missing[0]!.error).toContain('timed_out without a report');
+  expect(missingLegReds(jobs, ['report-linux-x86_64-otp28-1-1', 'report-linux-x86_64-otp28-2-1'], 1)).toEqual([]);
+});
+
 test('a blocking test that did not run is a red, not silence', () => {
   const [r] = legProblemReds({ ...LEG, blocking_not_run: [TEST_ID] }, 1);
   expect(r).toMatchObject({ cls: 'harness', test: TEST_ID, status: 'blocking' });

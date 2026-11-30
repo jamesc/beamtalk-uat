@@ -55,6 +55,7 @@ test('the Erlang term reader covers what ~p prints', () => {
   expect(parseErlTerm('<<"long "\n   "binary">>')).toBe('long binary');
   expect(parseErlTerm('<<104,105>>')).toBe('hi');
   expect(parseErlTerm('<<"caf\\x{e9}">>')).toBe('café');
+  expect(parseErlTerm('<<"/home/zoë/λ"/utf8>>')).toBe('/home/zoë/λ'); // how ~p prints non-Latin-1 text
   expect(parseErlTerm('#{}')).toEqual({});
   expect(parseErlTerm('#Ref<0.1.2.3>')).toBe('#Ref<0.1.2.3>');
   expect(parseErlTerm('ok.')).toBe('ok');

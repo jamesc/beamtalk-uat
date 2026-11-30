@@ -8,6 +8,8 @@
 
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
+import { createServer } from 'node:net';
+import { EPMD_PORT_RANGE, allocateEpmdPort } from '../../lib/env.ts';
 import { Transcript, Uat, UatEnv, type EpmdClient } from '../../lib/index.ts';
 
 class FakeEpmd implements EpmdClient {
@@ -89,5 +91,27 @@ test('a test that used a private epmd but cannot find epmd at all is not clean',
     expect(await uat.sweep()).toEqual([`cannot check private epmd port ${port}: no epmd executable found`]);
   } finally {
     await uat.env.dispose();
+  }
+});
+
+test('private epmd ports avoid the ephemeral range, are never handed out twice, and skip a busy port', async () => {
+  const seen = new Set<number>();
+  for (let i = 0; i < 20; i++) {
+    const p = await allocateEpmdPort();
+    expect(p).toBeGreaterThanOrEqual(EPMD_PORT_RANGE.min);
+    expect(p).toBeLessThanOrEqual(EPMD_PORT_RANGE.max);
+    expect(seen.has(p), `port ${p} handed out twice`).toBe(false);
+    seen.add(p);
+  }
+  // Below every OS's ephemeral range (Linux 32768+, macOS/Windows 49152+).
+  expect(EPMD_PORT_RANGE.max).toBeLessThan(32_768);
+  // A port something else is listening on (on every interface) is skipped for the next candidate.
+  const busy = createServer();
+  const port = await new Promise<number>((resolve) => busy.listen(0, '0.0.0.0', () => resolve((busy.address() as { port: number }).port)));
+  try {
+    const candidates = [port, port, EPMD_PORT_RANGE.max];
+    expect(await allocateEpmdPort(() => candidates.shift()!)).toBe(EPMD_PORT_RANGE.max);
+  } finally {
+    await new Promise<void>((r) => busy.close(() => r()));
   }
 });

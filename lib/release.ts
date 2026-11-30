@@ -150,7 +150,7 @@ export async function buildRelease(
   args: string[] = [],
   opts: { timeoutMs?: number } = {},
 ): Promise<{ result: RunResult; built: BuiltRelease | undefined }> {
-  const result = await host.bt(['release', ...args], { cwd: projectDir, timeoutMs: opts.timeoutMs ?? 240_000 });
+  const result = await host.bt(['release', ...args], { cwd: projectDir, timeoutMs: opts.timeoutMs ?? 150_000 });
   if (result.code !== 0) return { result, built: undefined };
   return { result, built: parseBuiltRelease(result.stdout + '\n' + result.stderr) };
 }
