@@ -191,7 +191,9 @@ test('no other listed test touches the registry or claims an isolated tag', () =
         // does that belongs in ISOLATED_SUITES (or is an isolated member), run only by j9.yml.
         expect(src, rel).not.toMatch(/['"]deps['"],\s*['"](add|update)['"]|lib\/(registry|canary)\.ts/);
         expect(src, rel).not.toMatch(/['"]@(thirdparty|j9|j3)['"]/);
-        if (perTest.has(project)) expect(src, rel).not.toMatch(/BEAMTALK_REGISTRY|localRegistry\(|bareRemote\(/);
+        // ...nor any way to point the toolchain at a local registry: the env var, or the helpers
+        // that build one (lib/adversarial.ts). Everything else stays inside an isolated test.
+        if (perTest.has(project)) expect(src, rel).not.toMatch(/BEAMTALK_REGISTRY|localRegistry\(|bareRemote\(|registryEnv\(|indexEntry\(/);
       }
     }
   }
