@@ -62,11 +62,12 @@ export const workspaceNodeName = (id: string): string => `beamtalk_workspace_${i
 
 /**
  * Of the epmd `names`, the workspace registrations; with `own` (workspace ids a test created),
- * only those. Workspace nodes register with the shared default epmd (BT-5396), so another
+ * only those (an empty list counts as none given). Workspace nodes register with the shared default epmd (BT-5396), so another
  * test's workspace must not fail this test's "nothing left behind" check.
  */
 export function scopeWorkspaceNames(names: string[], own?: string[]): string[] {
-  const mine = own?.map(workspaceNodeName);
+  // An empty `own` is "none recorded", not "restrict to nothing": it stays unscoped, so it can never hide a leak.
+  const mine = own && own.length > 0 ? own.map(workspaceNodeName) : undefined;
   return names.filter((n) => n.includes('beamtalk_workspace') && (!mine || mine.includes(n)));
 }
 

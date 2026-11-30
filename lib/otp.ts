@@ -160,7 +160,8 @@ export function otpBinCandidates(
  */
 export async function findOtpBin(major: number, opts: Parameters<typeof otpBinCandidates>[1] = {}): Promise<string | undefined> {
   for (const bin of otpBinCandidates(major, opts)) {
-    const env = { ...process.env, ...prependPath(process.env, [bin]) };
+    const base = opts.env ?? process.env;
+    const env = { ...base, ...prependPath(base, [bin]) };
     if ((await detectOtpMajor(env).catch(() => undefined)) === major) return bin;
   }
   return undefined;

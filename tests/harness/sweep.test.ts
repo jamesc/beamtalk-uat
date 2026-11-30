@@ -146,4 +146,6 @@ test('scopeWorkspaceNames: a foreign workspace is ignored, the test\'s own leak 
   expect(scopeWorkspaceNames(names, ['mine'])).toEqual(['beamtalk_workspace_mine']);
   expect(scopeWorkspaceNames(['beamtalk_workspace_other'], ['mine'])).toEqual([]);
   expect(scopeWorkspaceNames(names)).toEqual(['beamtalk_workspace_mine', 'beamtalk_workspace_other']);
+  // An empty list is "none recorded": it must not hide a real leak.
+  expect(scopeWorkspaceNames(names, [])).toEqual(['beamtalk_workspace_mine', 'beamtalk_workspace_other']);
 });
