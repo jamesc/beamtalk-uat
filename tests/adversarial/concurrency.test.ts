@@ -37,7 +37,7 @@ function numbers(text: string): number[] {
   return (m[1] ?? m[2]!).split(',').map((s) => Number(s.trim()));
 }
 
-test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every reply from the old or the new method', async ({ uat }) => {
+test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every reply from the old or the new method', { tag: '@fast' }, async ({ uat }) => {
   const project = await stageFixture('counter_live', join(uat.env.work, 'counter_live'));
   const source = join(project, 'src', 'live_counter.bt');
   const mcp = await uat.step('beamtalk-mcp --start on the fixture', () => McpSession.start(uat, project), { timeoutMs: 150_000 });

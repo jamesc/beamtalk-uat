@@ -217,7 +217,7 @@ test('deps add --path refuses a directory whose package has another name (BT-540
   }, BUILD);
 });
 
-test('--upgrade-from a release tarball with ../, absolute or symlinked members is refused, and nothing lands outside', async ({ uat }) => {
+test('--upgrade-from a release tarball with ../, absolute or symlinked members is refused, and nothing lands outside', { tag: '@fast' }, async ({ uat }) => {
   const id = uat.env.id;
   const project = await stageFixture('hello_release', join(uat.env.work, 'hello_release'));
   const built = await uat.step('beamtalk release (the real tarball)', async () => {

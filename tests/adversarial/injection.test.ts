@@ -61,7 +61,7 @@ function hostileArgs(script: string, marker: string): Record<string, string> {
   };
 }
 
-test('launcher rpc and eval pass shell and cmd.exe metacharacters through verbatim and run nothing', async ({ uat }) => {
+test('launcher rpc and eval pass shell and cmd.exe metacharacters through verbatim and run nothing', { tag: '@fast' }, async ({ uat }) => {
   const project = await stageFixture(NAME, join(uat.env.work, NAME));
   await writeFile(join(project, 'src', 'echo.bt'), ECHO);
   const rel = await uat.step('beamtalk release (the fixture plus Echo)', async () => {
