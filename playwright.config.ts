@@ -65,6 +65,15 @@ export default defineConfig({
       testDir: 'tests/editors',
       testMatch: '*.test.ts',
     },
+    // The adversarial layer (BT-5319, ADR 0154 § 7): hostile input to the toolchain, one file
+    // per category. Gated like the journeys; its fast subset (`fast = true` in targets.toml,
+    // tag `@fast`) runs in edge-fast. The tests that point the toolchain at a malicious
+    // registry (`isolated = "adv"`, tagged @thirdparty) run only in j9.yml's isolated jobs.
+    {
+      name: 'adversarial',
+      testDir: 'tests/adversarial',
+      testMatch: '*.test.ts',
+    },
     // J1 unflagged after a promotion (BT-5314): runs ONLY in post-promotion.yml, against the
     // promoted tag. Never a gate project: during a candidate's gate `releases/latest` is the
     // previous release. Listed in targets.toml (lib/targets.ts LISTED_PROJECTS) for triage.

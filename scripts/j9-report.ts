@@ -29,7 +29,8 @@ const Matrix = z.object({
       shard: z.number().int().min(1),
       shards: z.number().int().min(1),
       name: z.string(),
-      suite: z.enum(['j9', 'j3']).optional(),
+      suite: z.enum(['j9', 'j3', 'adv']).optional(),
+      project: z.string().optional(),
     }),
   ),
 });
