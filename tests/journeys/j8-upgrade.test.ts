@@ -69,7 +69,9 @@ function installed(uat: Uat): Installed {
   const harness = dirname(uat.toolchain.bin);
   const same = (a: string, b: string) => (IS_WIN ? a.toLowerCase() === b.toLowerCase() : a === b);
   const rest = (base[key] ?? '').split(delimiter).filter((d) => d && !same(d, harness));
-  const env: Record<string, string> = { [key]: [binDir, ...rest].join(delimiter), ...IDENT };
+  // The only dependency is a local bare repository; BEAMTALK_REGISTRY points every call at an
+  // empty sandbox registry so neither toolchain can reach the real index (ADR § 7).
+  const env: Record<string, string> = { [key]: [binDir, ...rest].join(delimiter), BEAMTALK_REGISTRY: join(uat.env.work, 'registry'), ...IDENT };
   const bt = (args: string[], cwd: string, timeoutMs = 180_000) => uat.run(bin, args, { cwd, env, timeoutMs });
   return { prefix, bin, env, bt };
 }
@@ -195,6 +197,7 @@ test('J8: upgrade from the previous release: same project builds, tests and rele
     const bare = join(uat.env.work, 'seeds.git');
     await cp(join(FIXTURES, 'orchard_seeds'), seeds, { recursive: true });
     await cp(join(FIXTURES, 'orchard'), project, { recursive: true });
+    await mkdir(join(uat.env.work, 'registry', 'packages'), { recursive: true }); // the empty sandbox registry
     await git(uat, uat.env.work, 'init', '--bare', '-q', bare);
     await git(uat, seeds, 'init', '-q');
     await git(uat, seeds, 'add', '-A');
