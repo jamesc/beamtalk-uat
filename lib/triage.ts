@@ -554,13 +554,26 @@ export async function fixCommits(ev: FixEvidence, repo: string, commits: CommitL
   }
   if (merged.length) return { commits: merged, note: prs.join(', ') };
   const named = /\b(?:squash(?:ed)?(?:\s+(?:as|to))?|merged\s+as|landed\s+as|fixed\s+(?:in|by)(?:\s+commit)?)[\s:`(]*([0-9a-f]{7,40})\b/gi;
-  // BT-5630: "not fixed by <sha>" / "isn't fixed in <sha>" denies the fix: never read it as one.
-  const negated = (c: string, at: number): boolean => /\b(?:not|isn't|wasn't|aren't|never|no longer)\s+(?:\w+\s+){0,2}$/i.test(c.slice(Math.max(0, at - 40), at));
+  // BT-5630: a comment can deny a fix ("not fixed by <sha>", "hasn't been fixed in <url>").
+  // A mention is denied when its clause (back to the last . ! ? ; or newline) has a negator
+  // right before "fixed"/"resolved". Comments are newest first: a newer denial disowns the
+  // same commit in an older comment, never another commit.
+  const urls = new RegExp(url.source, 'gi');
+  const denial = /(?:\bnot|\bcannot|\bnever|\bno\s+longer|\b\w+n['\u2019]t)\s+(?:(?:yet|actually|really|quite|ever|been|be|being|get|got|gotten)\s+){0,3}(?:fixed|resolved)\b/i;
+  const same = (a: string, b: string): boolean => a.toLowerCase().startsWith(b.toLowerCase()) || b.toLowerCase().startsWith(a.toLowerCase());
+  const denied: string[] = [];
   for (const c of ev.comments) {
     if (c.includes('uat-run-')) continue;
-    const u = url.exec(c);
-    if (u && !negated(c, u.index)) return { commits: [u[1]!], note: 'a comment' };
-    for (const m of c.matchAll(named)) if (!negated(c, m.index)) return { commits: [m[1]!], note: 'a comment' };
+    const mentions = [...c.matchAll(urls), ...c.matchAll(named)].sort((x, y) => x.index - y.index);
+    for (const m of mentions) {
+      // The clause: back from the start of the mention's own token (a "." inside a URL is not
+      // a clause end) to the last . ! ? ; or newline before it.
+      const before = c.slice(0, m.index).replace(/\S*$/, '');
+      const clauseStart = Math.max(...['.', '!', '?', ';', '\n'].map((d) => before.lastIndexOf(d))) + 1;
+      const sha = m[1]!;
+      if (denial.test(c.slice(clauseStart, m.index + m[0].length))) denied.push(sha);
+      else if (!denied.some((d) => same(d, sha))) return { commits: [sha], note: 'a comment' };
+    }
   }
   return { commits: [], note: 'no merged PR attached, no commit named in a comment' };
 }

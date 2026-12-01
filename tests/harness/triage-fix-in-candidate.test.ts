@@ -548,3 +548,24 @@ test('gate.yml hands the candidate sha to J9 (report.yml status-ref) and perf (p
   expect(perfYml).toMatch(/BEAMTALK_UAT_SHA: \$\{\{ inputs\.sha \}\}/);
   expect(read('scripts', 'perf-report.ts')).toContain('sha: process.env.BEAMTALK_UAT_SHA || undefined');
 });
+
+test('negation, the cases a reviewer found: a denied URL, a newer denial of an older fix, more phrasings; a confirming "not seen since fixed" is still a fix (BT-5630)', async () => {
+  const pick = async (comments: string[], links: string[] = []) => (await triage.fixCommits({ links, comments }, 'jamesc/beamtalk', new FakeGitHub())).commits;
+  // a negated commit URL, with or without its scheme or markdown
+  expect(await pick(['Not fixed by https://github.com/jamesc/beamtalk/commit/abc1234def'])).toEqual([]);
+  expect(await pick(['Not fixed by [this](https://github.com/jamesc/beamtalk/commit/abc1234def)'])).toEqual([]);
+  // a later URL in the same comment is still read when the first is denied
+  expect(await pick(['not fixed by https://github.com/jamesc/beamtalk/commit/aaaaaaa; real fix https://github.com/jamesc/beamtalk/commit/bbbbbbb'])).toEqual(['bbbbbbb']);
+  // newest first: a newer denial disowns the older "Fixed by" of the same commit
+  expect(await pick(['Reopening: not fixed by abc1234, still broken', 'Fixed by abc1234.'])).toEqual([]);
+  expect(await pick(['Reopening: not fixed by abc1234567890, still broken', 'Fixed by abc1234.'])).toEqual([]);
+  // ...but not another commit an older comment names
+  expect(await pick(['not fixed by abc1234', 'Fixed by def5678.'])).toEqual(['def5678']);
+  // more ways to deny
+  for (const text of ["hasn't been fixed by abc1234", 'isn’t fixed in abc1234', "didn't get fixed by abc1234", 'cannot be fixed by abc1234', "won't be fixed by abc1234", 'not yet fixed in abc1234'])
+    expect(await pick([text]), text).toEqual([]);
+  // a "not" that does not deny the fix
+  expect(await pick(['Not seen since fixed in abc1234.'])).toEqual(['abc1234']);
+  expect(await pick(['Not reproducible since fixed by abc1234'])).toEqual(['abc1234']);
+  expect(await pick(['Knot: fixed by abc1234'])).toEqual(['abc1234']);
+});

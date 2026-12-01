@@ -43,7 +43,7 @@ meant to compound. Making it weaker does, and it is enforced (next section).
 - The enforced gate is the required checks: `Governance`, a tripwire on `tests/**` and
   `lib/**` that needs the owner's APPROVED review (a user, not an App) on the head SHA
   when a PR deletes an `expect(`/`.parse(` line or a `test(`/`step(` block, adds
-  `.skip`/`.fixme`/`.only`, or changes the `lib/bench.ts` constants; and the Claude
+  `.skip`/`.fixme`/`.only`, or changes the `lib/bench.ts` or `lib/triage.ts` constants; and the Claude
   review. `CODEOWNERS` (`schemas/**`, `bench/thresholds.toml`, `targets.toml`,
   `playwright.config.ts`, `.github/**`, `CODEOWNERS`, `scripts/governance/**`) is
   advisory: it auto-requests the owner, it does not block a merge. Treat those paths
