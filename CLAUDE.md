@@ -275,9 +275,14 @@ and perf.yml's jobs have `permissions: {}` and no secrets, like j9.yml's. Never 
 ## Filing a Bug
 
 **`triage.yml` files the reds of Gate runs for you** (ADR 0154 § 11, `lib/triage.ts`).
-After each Gate run it files one Bug per fingerprint
-`(layer, test, step, target, otp, normalised first error line)` and comments on the
-open Bug on a repeat, so do not file those by hand. Reds from your own local runs, and
+After each Gate run it files one Bug per defect, so do not file those by hand. Before filing
+a red it comments instead (BT-5449, `decide`) on: an **open issue the test's `targets.toml`
+entry links** (`issues`; a Duplicate is followed to its original; toolchain reds outside a
+Post-promotion run only); the open Bug with the same fingerprint
+`(layer, test, step, target, otp, normalised first error line)`; or the open Bug for the same
+test and class (`uat-test-` marker: another leg or error line). When every linked issue is
+closed it files again, naming the issue it regressed from. `--dry-run` prints the decision
+for each red. Reds from your own local runs, and
 anything the gate cannot see, are still yours to file as below.
 
 - **Failure class.** Every red has one: `toolchain` (the default), `performance`,
