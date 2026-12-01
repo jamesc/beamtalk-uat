@@ -24,6 +24,11 @@ const STRIP = [
   /^ACTIONS_/,
   /^NODE_OPTIONS$/,
   /^npm_/i,
+  // Playwright's worker sets FORCE_COLOR=1, and a colour library lets it win over our
+  // NO_COLOR=1: the toolchain would then print ANSI codes no user piping stderr sees
+  // (BT-5634, BT-5635, BT-5638). A test that wants colour passes it explicitly.
+  /^FORCE_COLOR$/i,
+  /^CLICOLOR_FORCE$/i,
 ];
 
 const usedPorts = new Set<number>();
@@ -139,6 +144,14 @@ export class UatEnv {
   /** The value {@link setChildDefault} set for `key`, if any. */
   childDefault(key: string): string | undefined {
     return this.defaults[key];
+  }
+
+  /**
+   * Put `dirs` first on every later child's PATH, as a user's shell profile does after an
+   * install (J1's documented OTP install, BT-5636). Earlier calls stay behind later ones.
+   */
+  addToPath(...dirs: string[]): void {
+    this.extraPath.unshift(...dirs);
   }
 
   /** The environment handed to every child process. */

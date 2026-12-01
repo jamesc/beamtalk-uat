@@ -173,3 +173,82 @@ test('J1 checks the erl on PATH is the documented install, classed docs, linked 
   expect(entry).toMatch(/^status = "incubating"$/m);
   expect(entry).toMatch(/^issues = \["BT-5513"\]$/m);
 });
+
+// ── BT-5636: the documented install's PATH, as docs/beamtalk-installation.md gives it ──────
+
+test('documented install mirrors the docs: asdf selects the version (asdf set -u) after installing (BT-5636)', () => {
+  expect(documentedInstall('linux-x86_64', 28).map((s) => [s.cmd, ...s.args].join(' '))).toEqual([
+    'asdf plugin add erlang',
+    'asdf install erlang latest:28',
+    'asdf set -u erlang latest:28',
+  ]);
+});
+
+test('documentedPath: asdf shims on Linux, the keg-only formula prefix on macOS, nothing on Windows (BT-5636)', async () => {
+  const { documentedPath } = await import('../../lib/otp.ts');
+  expect(documentedPath('linux-x86_64', 28, '/h')).toEqual([{ dir: join('/h', '.asdf', 'shims') }]);
+  expect(documentedPath('linux-x86_64', 28, '/h', { ASDF_DATA_DIR: '/data' })).toEqual([{ dir: join('/data', 'shims') }]);
+  for (const t of ['macos-arm64', 'macos-x86_64'] as const) {
+    expect(documentedPath(t, 28, '/h')).toEqual([expect.objectContaining({ cmd: 'brew', args: ['--prefix', 'erlang@28'], suffix: 'bin' })]);
+  }
+  expect(documentedPath('windows-x86_64', 28, 'C:\\h')).toEqual([]);
+});
+
+test('resolveDocumentedPath: fixed dirs as given, a command entry is its output plus the suffix; a failure carries its result (BT-5636)', async () => {
+  const { resolveDocumentedPath } = await import('../../lib/otp.ts');
+  const calls: string[] = [];
+  const ok = async (cmd: string, args: string[]) => {
+    calls.push([cmd, ...args].join(' '));
+    return { code: 0, stdout: '/opt/homebrew/opt/erlang@28\n', stderr: '', timedOut: false };
+  };
+  const brew = { cmd: 'brew', args: ['--prefix', 'erlang@28'], suffix: 'bin', note: '$(brew --prefix erlang@28)/bin' };
+  expect(await resolveDocumentedPath([{ dir: '/h/.asdf/shims' }, brew], ok)).toEqual(['/h/.asdf/shims', join('/opt/homebrew/opt/erlang@28', 'bin')]);
+  expect(calls).toEqual(['brew --prefix erlang@28']);
+  const failing = async () => ({ code: 1, stdout: '', stderr: 'Error: No available formula with the name "erlang@28"', timedOut: false });
+  const err = await resolveDocumentedPath([brew], failing).catch((e: Error & { result?: { code: number } }) => e);
+  expect(err).toBeInstanceOf(Error);
+  expect((err as Error).message).toMatch(/brew --prefix erlang@28/);
+  expect((err as { result?: { code: number } }).result?.code).toBe(1);
+  // Exit 0 with no output is no directory either.
+  await expect(resolveDocumentedPath([brew], async () => ({ code: 0, stdout: '\n', stderr: '', timedOut: false }))).rejects.toThrow();
+});
+
+test('J1 applies the documented PATH before its erl checks, which are unchanged (BT-5636)', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
+  const documented = /test\('J1: the documented OTP install provides a supported erl'[\s\S]*?\n\}\);/.exec(src)?.[0] ?? '';
+  const apply = documented.indexOf('uat.env.addToPath(...(await resolveDocumentedPath(pathEntries,');
+  const reports = documented.indexOf('expect(await detectOtpMajor(uat.env.childEnv(), { cwd: uat.env.work })).toBe(major);');
+  const onPath = documented.indexOf("expect(ok, `erl on PATH is ${erl ?? 'missing'}; the documented install puts it under ${roots.join(' or ')}`).toBe(true);");
+  expect(apply).toBeGreaterThan(0);
+  expect(reports).toBeGreaterThan(apply);
+  expect(onPath).toBeGreaterThan(reports);
+  expect(documented).toContain('const pathEntries = documentedPath(target, major, uat.env.home, uat.env.childEnv());');
+});
+
+test('detectOtpMajor runs erl from the given cwd, so a version manager reads that dir\'s .tool-versions (BT-5636)', async () => {
+  // A fake `erl` that reports a release from the nearest marker above its cwd, as asdf's shim
+  // resolves .tool-versions. POSIX shell only: the shim semantics are what is under test.
+  const { detectOtpMajor } = await import('../../lib/otp.ts');
+  const { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { delimiter } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'btuat-cwd-'));
+  try {
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    const erl = join(bin, 'erl');
+    writeFileSync(erl, '#!/bin/sh\nif [ -f pinned ]; then cat pinned; else printf 28; fi\n');
+    chmodSync(erl, 0o755);
+    const repo = join(root, 'repo');
+    const home = join(root, 'home');
+    mkdirSync(repo);
+    mkdirSync(home);
+    writeFileSync(join(repo, 'pinned'), '27');
+    const env = { ...process.env, PATH: [bin, process.env.PATH ?? ''].join(delimiter) };
+    if (process.platform === 'win32') return; // a sh script cannot stand in for erl.exe there
+    expect(await detectOtpMajor(env, { cwd: repo })).toBe(27);
+    expect(await detectOtpMajor(env, { cwd: home })).toBe(28);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

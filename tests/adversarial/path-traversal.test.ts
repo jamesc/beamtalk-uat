@@ -172,7 +172,7 @@ test('deps add --path refuses what is not a package (/, ~, an ancestor, itself),
   });
   const neighbour = await snapshot(outside);
   await writeFile(join(uat.env.home, 'precious.txt'), 'the user\'s own file\n');
-  const home = await snapshot(uat.env.home, HOME_STATE);
+  const home = await homeSnapshot(uat.env.home);
   const manifest = await readFile(join(project, 'beamtalk.toml'), 'utf8');
   // An empty local index: nothing here may reach a real registry.
   const env = registryEnv(uat, await localRegistry(uat, []));
@@ -200,7 +200,7 @@ test('deps add --path refuses what is not a package (/, ~, an ancestor, itself),
     const r = await uat.bt(['build'], { cwd: project, env, timeoutMs: 120_000 });
     expect(r.code, out(r)).toBe(0);
     expect(await snapshot(outside), 'files written into the outside package').toEqual(neighbour);
-    expect(await snapshot(uat.env.home, HOME_STATE), 'files written into HOME').toEqual(home);
+    expect(await homeSnapshot(uat.env.home), 'files written into HOME').toEqual(home);
     // A lockfile, if the build wrote one, records the path dependency as given (not resolved elsewhere).
     if (existsSync(join(project, 'beamtalk.lock'))) {
       const lock = parseToml(await readFile(join(project, 'beamtalk.lock'), 'utf8')) as { package?: { name?: string; path?: string }[] };
@@ -271,6 +271,19 @@ test('--upgrade-from a release tarball with ../, absolute or symlinked members i
 
 /** What a toolchain may write under HOME on its own (caches, config): not the user's files. */
 const HOME_STATE = ['.cache', '.config', '.local', 'AppData', '.beamtalk'];
+
+/**
+ * On macOS the documented OTP type-spec cache (ADR 0075 (d)) lives under ~/Library/Caches, the
+ * platform cache dir (the counterpart of .cache and AppData above). Only that one subpath is
+ * allowed; any other write into HOME still fails (owner, BT-5642 #5, BT-5524).
+ */
+const MACOS_OTP_SPEC_CACHE = 'Library/Caches/beamtalk/otp-specs/';
+
+async function homeSnapshot(home: string): Promise<Record<string, string>> {
+  const snap = await snapshot(home, HOME_STATE);
+  if (process.platform !== 'darwin') return snap;
+  return Object.fromEntries(Object.entries(snap).filter(([f]) => !f.startsWith(MACOS_OTP_SPEC_CACHE)));
+}
 
 /** `release --output <dir>` (and with --force-output): refused, and the directory is untouched. */
 async function refusesOutput(uat: Uat, project: string, label: string, dir: string, watch?: string, skip: string[] = []): Promise<void> {

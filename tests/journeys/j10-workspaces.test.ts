@@ -160,7 +160,8 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
       const r = await uat.bt(['workspace', 'status', name], { cwd: dir });
       expect(r.stdout).not.toMatch(/Status:\s+running/);
       const l = await uat.bt(['workspace', 'list'], { cwd: dir });
-      expect(l.stdout).toContain('(0 running, 1 stopped)');
+      // A killed workspace is `stale`, not `stopped` (BT-5401; owner, BT-5642 #6).
+      expect(l.stdout).toContain('(0 running, 0 stopped, 1 stale)');
     }, STEP);
 
     await uat.step('a killed workspace is reported differently from a cleanly stopped one', async () => {

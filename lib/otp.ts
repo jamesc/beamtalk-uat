@@ -20,11 +20,13 @@ import type { TargetName } from '../schemas/index.ts';
 const exec = promisify(execFile);
 
 /** The OTP major of the `erl` on PATH (or of `env.PATH`), e.g. 28. */
-export async function detectOtpMajor(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function detectOtpMajor(env: NodeJS.ProcessEnv = process.env, opts: { cwd?: string } = {}): Promise<number> {
+  // `cwd` matters behind a version manager's shims: asdf and mise pick the version from the
+  // nearest .tool-versions above the working directory (BT-5636).
   const { stdout } = await exec(
     'erl',
     ['-noshell', '-eval', 'io:format("~s",[erlang:system_info(otp_release)]),halt().'],
-    { env, timeout: 60_000 },
+    { env, timeout: 60_000, ...(opts.cwd ? { cwd: opts.cwd } : {}) },
   );
   const major = Number.parseInt(stdout.trim(), 10);
   if (!Number.isInteger(major)) throw new Error(`could not parse OTP release from ${JSON.stringify(stdout)}`);
@@ -70,11 +72,59 @@ export function documentedInstall(target: TargetName, major: number): InstallSte
     case 'linux-x86_64':
       // `apt install erlang` is older than the supported window on ubuntu-24.04
       // (ADR 0154 § 1), so J1 uses the asdf method and files the apt docs Bug.
+      // docs/beamtalk-installation.md (asdf >= 0.16): "Installing is not enough: select the
+      // version and put the asdf shims on PATH". The shims are {@link documentedPath}.
       return [
         { cmd: 'asdf', args: ['plugin', 'add', 'erlang'], note: 'asdf plugin add erlang' },
         { cmd: 'asdf', args: ['install', 'erlang', `latest:${major}`], note: `asdf install erlang latest:${major}` },
+        { cmd: 'asdf', args: ['set', '-u', 'erlang', `latest:${major}`], note: `asdf set -u erlang latest:${major}` },
       ];
   }
+}
+
+/** A directory the documented install puts first on PATH: fixed, or a command's output + a suffix. */
+export type PathEntry = { dir: string } | { cmd: string; args: string[]; suffix: string; note: string };
+
+/**
+ * What docs/beamtalk-installation.md puts first on PATH after {@link documentedInstall}, in
+ * order (the user's shell-profile `export PATH=...` line), as data:
+ *  - Linux (asdf): `export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"`;
+ *  - macOS: the versioned formula is keg-only: `export PATH="$(brew --prefix erlang@N)/bin:$PATH"`;
+ *  - Windows: the erlang.org installer; the docs add nothing to PATH.
+ */
+export function documentedPath(target: TargetName, major: number, home: string, env: NodeJS.ProcessEnv = {}): PathEntry[] {
+  switch (target) {
+    case 'linux-x86_64':
+      return [{ dir: join(env.ASDF_DATA_DIR || join(home, '.asdf'), 'shims') }];
+    case 'macos-arm64':
+    case 'macos-x86_64':
+      return [{ cmd: 'brew', args: ['--prefix', `erlang@${major}`], suffix: 'bin', note: `$(brew --prefix erlang@${major})/bin` }];
+    case 'windows-x86_64':
+      return [];
+  }
+}
+
+/**
+ * The directories of {@link documentedPath}, in order. A command entry is run through `run`
+ * (the test's `uat.run`); its trimmed stdout joined with `suffix` is the directory. A command
+ * that fails throws, with its result, so the caller can class it like a documented step.
+ */
+export async function resolveDocumentedPath(
+  entries: PathEntry[],
+  run: (cmd: string, args: string[]) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>,
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const e of entries) {
+    if ('dir' in e) {
+      out.push(e.dir);
+      continue;
+    }
+    const r = await run(e.cmd, e.args);
+    const base = r.stdout.trim();
+    if (r.code !== 0 || !base) throw Object.assign(new Error(`${e.note}: ${e.cmd} ${e.args.join(' ')} failed\n${r.stdout}${r.stderr}`), { result: r });
+    out.push(join(base, e.suffix));
+  }
+  return out;
 }
 
 /**

@@ -240,3 +240,22 @@ test('provision-otp.ts checks the pinned sha256 and the major, exports BEAMTALK_
   expect(src).toContain('process.env.GITHUB_ENV');
   expect(src).not.toContain('GITHUB_PATH');
 });
+
+test('ci.yml: the required Smoke check decides by gate-result, so an incubating red never fails it (BT-5642 #2)', () => {
+  const smoke = /\n  smoke:\n([\s\S]*?)\n  [a-z-]+:\n/.exec(wf('ci.yml'))![1]!;
+  const code = smoke.replace(/^\s*#.*$/gm, '');
+  // Every Playwright run in the job hands its exit status to a gate-result step...
+  const runs = code.split('\n').filter((l) => /npx playwright test/.test(l));
+  expect(runs.length).toBe(2);
+  for (const l of runs) expect(l, l.trim()).toMatch(/\|\| echo "playwright exited \$\? -- the gate result step decides"/);
+  // ...and each has its own gate-result step for the same leg (a blocking red still fails it).
+  expect(code.match(/npx tsx scripts\/governance\/gate-result\.ts/g)?.length).toBe(2);
+  expect(code).toContain('gate-result.ts "$RUNNER_TEMP/smoke-report.json" "$RUNNER_TEMP/smoke-gate-result.json"');
+  expect(code).toContain('cp test-results/report.json "$RUNNER_TEMP/smoke-report.json"');
+  for (const dirs of ['BEAMTALK_UAT_TEST_DIRS: smoke', 'BEAMTALK_UAT_TEST_DIRS: journeys']) expect(code).toContain(dirs);
+  expect(code.match(/BEAMTALK_UAT_TARGET: linux-x86_64/g)?.length).toBe(2);
+  // The smoke run is un-grepped and unsharded, so it is complete: a blocking smoke test that is
+  // missing from the report fails the check (not only an explicitly skipped one).
+  const smokeGate = /- name: Smoke gate result[\s\S]*?run: npx tsx scripts\/governance\/gate-result\.ts[^\n]*/.exec(code)![0];
+  expect(smokeGate).toContain("BEAMTALK_UAT_COMPLETE: 'true'");
+});

@@ -90,7 +90,8 @@ test('workspace list rejects an unknown --status with exit 2 like any other usag
   await uat.step('beamtalk workspace list --status bogus', async () => {
     const r = await uat.bt(['workspace', 'list', '--status', 'bogus']);
     expect(r.code).toBe(2);
-    expect(r.stderr).toContain("Invalid --status 'bogus'");
+    // clap's usage error names the value and the flag (owner, BT-5642 #3).
+    expect(r.stderr).toMatch(/invalid value 'bogus' for '--status/);
     expect(r.stdout).toBe('');
   });
 });
