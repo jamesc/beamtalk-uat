@@ -155,15 +155,29 @@ const NOISE = String.raw`(?:\r|\x1b\[[0-9;?]*[A-Za-z]|${OSC})*`;
 const LINE_START = String.raw`(?:\n|\x1b\[[0-9]+;1H)`;
 
 /**
- * The index of the first `prompt` at a line start, at or after `from`; -1 if none. ConPTY
- * renders a line without its trailing blanks until something follows them, so a prompt's
- * trailing space may be missing: then it must be followed by an escape, a line end, or
- * nothing yet.
+ * How long the output must have been still before a prompt WITHOUT its trailing space is
+ * believed (ms). ConPTY draws `>` and only later the blank after it, so a `>` that is the
+ * last thing shown may be the first byte of text still on its way.
  */
-function promptAtLineStart(output: string, from: number, prompt: string): number {
+export const SPACELESS_GRACE_MS = 300;
+
+/** Only escapes and line breaks (and nothing visible) to the end of the output. */
+const INVISIBLE_TO_END = String.raw`(?=(?:\r|\n|\x1b\[[0-9;?]*[A-Za-z]|${OSC})*$)`;
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The index of the first `prompt` at a line start, at or after `from`; -1 if none. A prompt
+ * is the whole `prompt` string. With `spaceless` (ConPTY, which renders a line without its
+ * trailing blanks until something follows them; see {@link SPACELESS_GRACE_MS}) the prompt
+ * without its trailing blank also counts, but only as the LAST visible thing in the output:
+ * a bare `>` that printed output follows (a value `>`, for one) is not a prompt.
+ */
+function promptAtLineStart(output: string, from: number, prompt: string, spaceless: boolean): number {
   const core = prompt.trimEnd();
-  const tail = prompt.slice(core.length).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`${LINE_START}${NOISE}(${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?:${tail || '(?!)'}|(?=\\x1b|\\r|\\n|$))`, 'dg');
+  const tail = escapeRe(prompt.slice(core.length));
+  const end = spaceless && tail ? INVISIBLE_TO_END : '(?!)';
+  const re = new RegExp(`${LINE_START}${NOISE}(${escapeRe(core)})(?:${tail || '(?!)'}|${end})`, 'dg');
   re.lastIndex = from;
   const m = re.exec(output);
   return m ? m.indices![1]![0] : -1;
@@ -174,15 +188,16 @@ function promptAtLineStart(output: string, from: number, prompt: string): number
  * at the START of a line (escapes aside) after the first line break at or after `from`. So
  * neither the line editor redrawing the prompt while it echoes the typed line (no line
  * break) nor a `> ` inside printed output (`=> 1`, `a -> b`) counts. -1 until it appears.
+ * `spaceless`: see {@link promptAtLineStart}; the caller allows it only on Windows, after the grace.
  */
-export function promptAfter(output: string, from: number, prompt = PROMPT): number {
+export function promptAfter(output: string, from: number, prompt = PROMPT, spaceless = false): number {
   const nl = output.indexOf('\n', from);
-  return nl < 0 ? -1 : promptAtLineStart(output, nl, prompt);
+  return nl < 0 ? -1 : promptAtLineStart(output, nl, prompt, spaceless);
 }
 
 /** The first prompt of a session: {@link PROMPT} at the very start of the output or of a line. */
-export function firstPrompt(output: string, prompt = PROMPT): number {
-  const at = promptAtLineStart(`\n${output}`, 0, prompt);
+export function firstPrompt(output: string, prompt = PROMPT, spaceless = false): number {
+  const at = promptAtLineStart(`\n${output}`, 0, prompt, spaceless);
   return at < 0 ? -1 : at - 1;
 }
 
@@ -201,6 +216,8 @@ export class ReplSession {
   private constructor(
     private readonly uat: Uat,
     readonly proc: Proc,
+    /** Believe a prompt without its trailing blank after the grace period (ConPTY, so Windows by default). */
+    private readonly spaceless: boolean,
   ) {}
 
   /**
@@ -208,7 +225,7 @@ export class ReplSession {
    * `timeoutMs`) for its first prompt. The process is tracked by `uat`, so teardown
    * reports it if the test does not end the session.
    */
-  static start(uat: Uat, args: string[], opts: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number }): Promise<ReplSession> {
+  static start(uat: Uat, args: string[], opts: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number; spaceless?: boolean }): Promise<ReplSession> {
     return ReplSession.launch(uat, uat.toolchain.bin, args, { ...opts, label: `beamtalk ${args.join(' ')} (terminal)` });
   }
 
@@ -217,14 +234,14 @@ export class ReplSession {
     uat: Uat,
     cmd: string,
     args: string[],
-    opts: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number; label?: string },
+    opts: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number; label?: string; spaceless?: boolean },
   ): Promise<ReplSession> {
     const relay = join(uat.env.tmp, 'repl-relay.py');
     await writeFile(relay, RELAY);
     const python = process.platform === 'win32' ? 'python' : 'python3';
     const spec = JSON.stringify({ cmd, args, cwd: opts.cwd });
     const proc = await uat.spawn(python, ['-I', relay, spec], { cwd: opts.cwd, env: opts.env, label: opts.label ?? `${cmd} (terminal)` });
-    const session = new ReplSession(uat, proc);
+    const session = new ReplSession(uat, proc, opts.spaceless ?? process.platform === 'win32');
     try {
       await session.waitForPrompt(0, opts.timeoutMs ?? 120_000, 'the first prompt');
     } catch (e) {
@@ -241,9 +258,19 @@ export class ReplSession {
 
   private async waitForPrompt(from: number, timeoutMs: number, what: string): Promise<number> {
     const deadline = Date.now() + timeoutMs;
+    let seen = this.output.length;
+    let changedAt = Date.now();
     for (;;) {
+      if (this.output.length !== seen) {
+        seen = this.output.length;
+        changedAt = Date.now();
+      }
       // The very first prompt has no submitted line before it.
-      const at = from === 0 ? firstPrompt(this.output) : promptAfter(this.output, from);
+      const find = (spaceless: boolean) => (from === 0 ? firstPrompt(this.output, PROMPT, spaceless) : promptAfter(this.output, from, PROMPT, spaceless));
+      let at = find(false);
+      // ConPTY (Windows only) may leave the prompt's blank off until something follows it:
+      // believe that only once the output has been still for a grace period.
+      if (at < 0 && this.spaceless && Date.now() - changedAt >= SPACELESS_GRACE_MS) at = find(true);
       if (at >= 0) return at;
       if (this.proc.exited) throw new Error(`the REPL exited (code ${this.proc.exitCode}) before ${what}\n${this.tail()}`);
       if (Date.now() > deadline) throw new Error(`no prompt within ${timeoutMs}ms after ${what}\n${this.tail()}`);
