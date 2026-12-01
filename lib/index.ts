@@ -14,6 +14,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ToolchainInfo } from '../schemas/index.ts';
 import { buildFailureBundle } from './artifacts.ts';
+import { reclassAfterSuperseded } from './classify.ts';
 import { UatEnv, allocateEpmdPort } from './env.ts';
 import {
   Proc,
@@ -191,8 +192,14 @@ export const test = base.extend<{ uat: Uat }, { toolchain: ToolchainInfo }>({
     // is removed either way (the bundle above has already copied what it needs).
     try {
       await base.step('teardown: process and epmd leak check', async () => {
-        const leaks = await withHangGuard('teardown: process and epmd leak check', TEARDOWN_TIMEOUT_MS, () => uat.sweep());
-        expect(leaks, `left behind:\n${leaks.join('\n')}`).toEqual([]);
+        try {
+          const leaks = await withHangGuard('teardown: process and epmd leak check', TEARDOWN_TIMEOUT_MS, () => uat.sweep());
+          expect(leaks, `left behind:\n${leaks.join('\n')}`).toEqual([]);
+        } catch (e) {
+          // A leak is its own finding: it must not vanish under a `superseded` class (BT-5499).
+          reclassAfterSuperseded(testInfo);
+          throw e;
+        }
       });
     } finally {
       await env.dispose();
@@ -209,7 +216,7 @@ export function reproLine(tc: ToolchainInfo, file: string, title: string, projec
     `npx playwright test ${rel} --project=${project} -g ${JSON.stringify(title)}`
   );
 }
-export { annotateDownstream, annotateFailureClass, classify, FAILURE_CLASSES, provisioning, type FailureClass } from './classify.ts';
+export { annotateDownstream, annotateFailureClass, classify, FAILURE_CLASSES, provisioning, reclassAfterSuperseded, type FailureClass } from './classify.ts';
 
 export * from './project.ts';
 export { StdioRpc, type RpcResponse } from './rpc.ts';

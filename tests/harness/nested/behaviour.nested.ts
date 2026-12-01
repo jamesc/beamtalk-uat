@@ -5,7 +5,7 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, test } from '../../../lib/index.ts';
+import { annotateFailureClass, expect, test } from '../../../lib/index.ts';
 
 test('CLEAN passes and leaves nothing behind', async ({ uat }) => {
   await uat.step('version', async () => {
@@ -45,4 +45,28 @@ test('LEAK epmd registration left behind is red', async ({ uat }) => {
 
 test('HANG a step that never returns trips the guard', async ({ uat }) => {
   await uat.step('rpc', () => new Promise(() => {}), { timeoutMs: 700 });
+});
+
+// BT-5499: a `superseded` red files nothing, so a leak found after it must re-class the test.
+test('SUPERSEDED alone stays superseded', async ({ uat }) => {
+  await uat.step('the installed build is newer than the candidate', async () => {
+    annotateFailureClass(test.info(), 'superseded');
+    expect('newer').toBe('candidate');
+  });
+});
+
+test('SUPERSEDED plus a leak files as toolchain', async ({ uat }) => {
+  await uat.spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { label: 'forgotten-after-superseded' });
+  await uat.step('the installed build is newer than the candidate', async () => {
+    annotateFailureClass(test.info(), 'superseded');
+    expect('newer').toBe('candidate');
+  });
+});
+
+test('PERF plus a leak keeps its own class', async ({ uat }) => {
+  await uat.spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { label: 'forgotten-after-perf' });
+  await uat.step('a perf breach', async () => {
+    annotateFailureClass(test.info(), 'performance');
+    expect(2).toBeLessThan(1);
+  });
 });

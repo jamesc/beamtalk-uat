@@ -159,3 +159,27 @@ test('J1 classes a newer rolling install superseded before it asserts the bytes,
   expect(cls).toBeGreaterThan(0);
   expect(assertion).toBeGreaterThan(cls);
 });
+
+test('reclassAfterSuperseded overrides only superseded, so a later red files (BT-5499)', async () => {
+  const { annotateFailureClass, classify, reclassAfterSuperseded } = await import('../../lib/classify.ts');
+  const info = (...cls: string[]) => ({ annotations: cls.map((c) => ({ type: 'failure-class', description: c })) });
+  const sup = info('superseded');
+  reclassAfterSuperseded(sup);
+  expect(classify(sup.annotations)).toBe('toolchain');
+  const supDocs = info('superseded');
+  reclassAfterSuperseded(supDocs, 'docs');
+  expect(classify(supDocs.annotations)).toBe('docs');
+  for (const c of ['performance', 'infra', 'docs', 'harness']) {
+    const other = info(c);
+    reclassAfterSuperseded(other);
+    expect(classify(other.annotations), c).toBe(c);
+  }
+  const none = info();
+  reclassAfterSuperseded(none);
+  expect(none.annotations).toEqual([]);
+  // A superseded class set again AFTER the override wins again: the helper changes nothing else.
+  const later = info('superseded');
+  reclassAfterSuperseded(later);
+  annotateFailureClass(later, 'superseded');
+  expect(classify(later.annotations)).toBe('superseded');
+});
