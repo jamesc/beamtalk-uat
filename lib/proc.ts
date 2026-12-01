@@ -104,6 +104,19 @@ export async function run(cmd: string, args: string[], opts: RunOptions = {}): P
   return res;
 }
 
+/**
+ * What the teardown sweep needs of a process a test started: {@link Proc} is one, and so is
+ * a `StdioRpc` server (lib/rpc.ts), once the test puts it in `uat.procs`.
+ */
+export interface Tracked {
+  readonly pid: number | undefined;
+  readonly label: string;
+  readonly exited: boolean;
+  /** True once the test stopped it deliberately (so teardown doesn't call it a leak). */
+  stopped: boolean;
+  stop(): Promise<void>;
+}
+
 /** A long-lived child process with readiness helpers. Obtain via {@link Proc.spawn}. */
 export class Proc {
   stdout = '';

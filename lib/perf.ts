@@ -29,7 +29,8 @@ import type { Uat } from './index.ts';
 import { findProcessesMentioning, Proc, run, sleep, type RunResult } from './proc.ts';
 import { runInPty, type PtyStep } from './pty.ts';
 import type { ReleaseHost } from './release.ts';
-import { workspaceEpmdLeaks } from './project.ts';
+import { parseWorkspaceIds, workspaceEpmdLeaks } from './project.ts';
+import { StdioRpc } from './rpc.ts';
 import { resolve } from './resolve.ts';
 import { parseSelector } from './selector.ts';
 import { hostTarget } from './targets.ts';
@@ -91,6 +92,8 @@ export class Side {
   readonly home: string;
   /** This side's work directory (projects are created here). */
   readonly work: string;
+  /** This side's TMPDIR/TEMP/TMP, so neither side sees the other's temporary files. */
+  readonly tmp: string;
   constructor(
     readonly uat: Uat,
     readonly role: Role,
@@ -98,11 +101,13 @@ export class Side {
   ) {
     this.home = join(uat.env.root, `home-${role}`);
     this.work = join(uat.env.work, role);
+    this.tmp = join(uat.env.root, `tmp-${role}`);
   }
 
   async init(): Promise<this> {
     await mkdir(this.home, { recursive: true });
     await mkdir(this.work, { recursive: true });
+    await mkdir(this.tmp, { recursive: true });
     return this;
   }
 
@@ -123,6 +128,9 @@ export class Side {
       XDG_CONFIG_HOME: join(home, '.config'),
       XDG_CACHE_HOME: join(home, '.cache'),
       XDG_DATA_HOME: join(home, '.local', 'share'),
+      TMPDIR: this.tmp,
+      TEMP: this.tmp,
+      TMP: this.tmp,
       [pathKey]: [dirname(this.toolchain.bin), env[pathKey] ?? ''].filter(Boolean).join(delimiter),
       ...extra,
     });
@@ -152,9 +160,34 @@ export class Side {
     return left;
   }
 
-  /** Workspace registrations on the shared epmd (both sides' workspaces register there). */
-  workspaceRegistrations(): Promise<string[]> {
-    return workspaceEpmdLeaks(this.env());
+  /**
+   * Workspace registrations on the epmd this side's children use (both sides' workspaces
+   * register there). With `own` (this side's workspace ids, see {@link workspaceIds}) only
+   * those count, so another workspace on the same epmd never miscounts.
+   */
+  workspaceRegistrations(own?: string[], names?: Parameters<typeof workspaceEpmdLeaks>[2]): Promise<string[]> {
+    return workspaceEpmdLeaks(this.env(), own, names);
+  }
+
+  /** The ids of the workspaces of the project at `cwd`, listed with this side's own toolchain. Empty when the listing fails. */
+  async workspaceIds(cwd: string): Promise<string[]> {
+    const r = await this.bt(['workspace', 'list', '--format', 'json', '--project', cwd], { cwd });
+    return r.code === 0 ? parseWorkspaceIds(r.stdout) : [];
+  }
+
+  /**
+   * Start a stdio JSON-RPC server (an LSP) with this side's environment, tracked in
+   * `uat.procs` so the teardown sweep sees it. The caller stops it.
+   */
+  startServer(cmd: string, args: string[], cwd: string): StdioRpc {
+    const server = new StdioRpc(cmd, args, 'content-length', { cwd, env: this.env(), transcript: this.uat.transcript });
+    this.uat.procs.push(server);
+    return server;
+  }
+
+  /** `beamtalk-lsp` of this side's bundle, started in `cwd` (see {@link startServer}). */
+  startLsp(cwd: string): StdioRpc {
+    return this.startServer(this.sibling('beamtalk-lsp'), [], cwd);
   }
 
   /** What lib/release.ts needs to build and drive a release with this side's toolchain and env. */
@@ -196,10 +229,12 @@ export interface BenchSpec<C> {
 }
 
 /**
- * Hang guards, a new test's own budgets. Each covers the per-command timeouts inside it (the
- * longest set-up, hello_web, is 60 + 170 + 290 s), so a slow but healthy command is never
- * cut off by its step; a step names itself when it really hangs. The test budget
- * (tests/bench) covers both set-ups, the measurement and both tear-downs.
+ * Hang guards, a new test's own budgets. The set-up and tear-down steps cover the per-command
+ * timeouts inside them (the longest set-up, hello_web, is 60 + 170 + 290 s), so a slow but
+ * healthy command is never cut off by its step; a step names itself when it really hangs.
+ * The measure step is still the flat 30 minutes: sizing it per benchmark widens it, so it
+ * waits for the owner's decision (BT-5426, its own PR). The test budget (tests/bench) covers
+ * both set-ups, the measurement and both tear-downs.
  */
 export const SETUP_STEP = { timeoutMs: 10 * 60_000 };
 export const MEASURE_STEP = { timeoutMs: 30 * 60_000 };

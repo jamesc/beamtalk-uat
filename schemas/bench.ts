@@ -11,6 +11,7 @@
  * the gate from the raw samples and its own checkout's thresholds.
  */
 import { z } from 'zod';
+import { MEASURED_RUNS, WARMUP_RUNS } from '../lib/bench.ts';
 import { TargetName } from './manifest.ts';
 
 /** `area.name`, e.g. `compile.cold`, `registry.resolve.warm`. lib/bench.ts BENCHMARKS is the list. */
@@ -20,19 +21,36 @@ export type BenchmarkName = z.infer<typeof BenchmarkName>;
 /** One duration in milliseconds. Every benchmark is a duration, so lower is better. */
 const Ms = z.number().finite().nonnegative();
 
-/** One toolchain's samples of one benchmark. */
-export const BenchSide = z.object({
+/** The fields of one toolchain's samples of one benchmark, whatever the number of runs. */
+const sideShape = {
   /** `beamtalk --version` of the toolchain that produced the samples. */
   version: z.string().min(1),
-  /** The warmup runs, in order (reported, never used in a statistic). */
-  warmup: z.array(Ms),
-  /** The measured runs, in order. */
-  samples: z.array(Ms).min(1),
   p50: Ms,
   p75: Ms,
   p95: Ms,
+};
+
+/**
+ * One toolchain's samples of one benchmark. A record is valid only with the method's run
+ * counts: exactly WARMUP_RUNS warmup and MEASURED_RUNS measured runs (lib/bench.ts, read at
+ * parse time).
+ */
+export const BenchSide = z.object({
+  ...sideShape,
+  /** The warmup runs, in order (reported, never used in a statistic). */
+  warmup: z.array(Ms).refine((a) => a.length === WARMUP_RUNS, { error: () => `a record has exactly ${WARMUP_RUNS} warmup runs (lib/bench.ts WARMUP_RUNS)` }),
+  /** The measured runs, in order. */
+  samples: z.array(Ms).refine((a) => a.length === MEASURED_RUNS, { error: () => `a record has exactly ${MEASURED_RUNS} measured runs (lib/bench.ts MEASURED_RUNS)` }),
 });
 export type BenchSide = z.infer<typeof BenchSide>;
+
+/**
+ * The shape of a side as an UNTRUSTED perf job wrote it, with any number of runs. Only
+ * `verifyRecord` parses with it: the trusted report job must read a record that dropped its
+ * slow runs and turn it into a breach where the gate applies, not refuse it as malformed
+ * (a refusal is an inconclusive leg, not a red). It then checks the counts itself.
+ */
+export const UntrustedBenchSide = z.object({ ...sideShape, warmup: z.array(Ms), samples: z.array(Ms).min(1) });
 
 export const GateState = z.enum(['pass', 'breach', 'report-only']);
 export type GateState = z.infer<typeof GateState>;
@@ -53,7 +71,8 @@ export const GateOutcome = z.object({
 });
 export type GateOutcome = z.infer<typeof GateOutcome>;
 
-export const BenchRecord = z
+const recordShape = <S extends typeof BenchSide | typeof UntrustedBenchSide>(side: S) =>
+  z
   .object({
     schema: z.literal(1),
     benchmark: BenchmarkName,
@@ -62,9 +81,9 @@ export const BenchRecord = z
     measures: z.string().min(1),
     target: TargetName,
     runnerClass: z.string().min(1),
-    candidate: BenchSide,
+    candidate: side,
     /** The previous stable release, measured interleaved in the same job; null when unavailable. */
-    baseline: BenchSide.nullable(),
+    baseline: side.nullable(),
     /** Why there is no baseline (none resolved, or it failed to run). */
     baselineNote: z.string().optional(),
     /** Median of the per-iteration candidate/baseline ratios. A diagnostic only, never gated. */
@@ -72,6 +91,10 @@ export const BenchRecord = z
     gate: GateOutcome,
   })
   .strict();
+
+export const BenchRecord = recordShape(BenchSide);
+/** {@link UntrustedBenchSide}'s record: `verifyRecord`'s parse, nothing else's. */
+export const UntrustedBenchRecord = recordShape(UntrustedBenchSide);
 export type BenchRecord = z.infer<typeof BenchRecord>;
 
 /**
