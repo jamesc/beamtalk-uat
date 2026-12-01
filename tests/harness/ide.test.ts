@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
-import { candidateImageRef, ideRootIn, installIde, locateIde, locateIdeImage, parseIdeArchiveName, workspaceNodeFromStatus } from '../../lib/ide.ts';
+import { candidateImageRef, ideImageEnvLines, ideRootIn, installIde, locateIde, locateIdeImage, parseIdeArchiveName, workspaceNodeFromStatus } from '../../lib/ide.ts';
 import { inputFromEvent, isIdeArchive, ReleaseIntegrityError, resolve } from '../../lib/resolve.ts';
 import { ArtifactPayload, Manifest } from '../../schemas/index.ts';
 import { bundleSet, FakeSource, payloadFor, sha } from './fake-source.ts';
@@ -225,4 +225,11 @@ test.describe('the workspace node for the image', () => {
     expect(workspaceNodeFromStatus(status)).toBe('beamtalk_workspace_2c2a@localhost');
     expect(() => workspaceNodeFromStatus('Status: stopped\n')).toThrow(/no Node:/);
   });
+});
+
+test('the IDE image gets the test\'s private epmd port, and no epmd variable on the shared epmd (BT-5627)', () => {
+  const base = { secretKeyBase: 'k', port: 4000, node: 'beamtalk_workspace_abc@localhost', cookie: 'c' };
+  expect(ideImageEnvLines({ ...base, epmdPort: '43210' })).toContain('ERL_EPMD_PORT=43210');
+  expect(ideImageEnvLines(base).some((l) => l.startsWith('ERL_EPMD_PORT'))).toBe(false);
+  expect(ideImageEnvLines(base)).toEqual(expect.arrayContaining(['BT_WORKSPACE_NODE=beamtalk_workspace_abc@localhost', 'BT_WORKSPACE_COOKIE=c']));
 });
