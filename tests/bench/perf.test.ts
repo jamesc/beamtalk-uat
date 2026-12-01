@@ -21,7 +21,7 @@
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { StdioRpc, test, writeSource } from '../../lib/index.ts';
+import { test, writeSource, type StdioRpc } from '../../lib/index.ts';
 import { BENCH_TEST_TIMEOUT_MS, benchMicros, replTimings, runBenchmark, timed, waitForFewer, type Side } from '../../lib/perf.ts';
 import { epmdPortEnv, waitForClient, waitForExit } from '../../lib/node.ts';
 import type { Proc } from '../../lib/proc.ts';
@@ -110,15 +110,19 @@ test('lifecycle.new_build_test: new, build and test a fresh project', { tag: ['@
  * epmd registration, which can lag independently (J2 checks both; lib/project.ts
  * remainingWorkspaceProcs gives them 15 s). Without the wait the next cold start races the
  * old node, and teardown sees it. The other side's workspace may legitimately still be
- * registered on the shared epmd (repl.eval_rtt keeps both up), so the check is that this
- * side's registration went: one fewer than before the stop.
+ * registered on the shared epmd (repl.eval_rtt keeps both up), so the check is scoped to this
+ * side's own workspace ids: their registrations went, whatever else is registered.
  */
 const stopWorkspace = async (side: Side, dir: string) => {
-  const before = await side.workspaceRegistrations();
+  // Only this side's own workspaces count: another one on the epmd (the other side's, or a
+  // local run's next to this one) is neither waited for nor mistaken for a leftover.
+  const own = await side.workspaceIds(dir);
+  if (own.length === 0) await side.uat.transcript.write(`[${side.role}] workspace list gave no ids: the epmd wait is unscoped\n`);
+  const before = await side.workspaceRegistrations(own);
   const r = await side.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: 120_000 });
   const left = await side.processesGone(15);
   if (left.length) throw new Error(`${side.role}: workspace stop (exit ${r.code}) left the workspace running after 15 s:\n${left.join('\n')}\n${r.stdout}${r.stderr}`);
-  const regs = await waitForFewer(() => side.workspaceRegistrations(), before.length, 15);
+  const regs = await waitForFewer(() => side.workspaceRegistrations(own), before.length, 15);
   if (before.length > 0 && regs.length >= before.length) {
     throw new Error(`${side.role}: workspace stop (exit ${r.code}) left its epmd registration after 15 s: ${regs.join(', ')} (before the stop: ${before.join(', ')})`);
   }
@@ -346,7 +350,7 @@ async function openLsp(side: Side, cls: string): Promise<Lsp> {
   const text = LSP_SOURCE(cls);
   const path = await writeSource(root, `src/${cls}.bt`, text);
   const uri = pathToFileURL(path).href;
-  const server = new StdioRpc(side.sibling('beamtalk-lsp'), [], 'content-length', { cwd: root, env: side.env(), transcript: side.uat.transcript });
+  const server = side.startLsp(root);
   try {
     const init = await server.request('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} }, 60_000);
     if (init.json.error) throw new Error(`initialize: ${init.raw}`);

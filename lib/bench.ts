@@ -27,7 +27,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'smol-toml';
-import { BenchRecord, ThresholdsFile, type BenchSide, type GateOutcome, type TargetName } from '../schemas/index.ts';
+import { BenchRecord, ThresholdsFile, UntrustedBenchRecord, type BenchSide, type GateOutcome, type TargetName } from '../schemas/index.ts';
 
 // ── The method (governed) ──────────────────────────────────────────────────
 
@@ -307,7 +307,7 @@ export function verifyRecord(
   untrusted: unknown,
   trusted: { target: TargetName; runnerClass: string; thresholds: ThresholdsFile; multiplier: Multiplier },
 ): { record: BenchRecord; problems: string[] } {
-  const r = BenchRecord.parse(untrusted);
+  const r = UntrustedBenchRecord.parse(untrusted) as BenchRecord;
   const problems: string[] = [];
   let counts = true;
   if (!(BENCHMARKS as readonly string[]).includes(r.benchmark)) problems.push(`"${r.benchmark}" is not a benchmark`);
