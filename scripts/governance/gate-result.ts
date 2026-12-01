@@ -29,7 +29,7 @@ try {
 }
 
 // BEAMTALK_UAT_COMPLETE=true: the leg ran the whole project (no grep, one shard).
-// What the leg installed (version, tag, the target's archive and its sha256), so a Bug can
+// What the leg installed (version, tag, commit, the target's archive and its sha256), so a Bug can
 // name the exact artifact (triage.yml, BT-5309). Absent outside a workflow run.
 function toolchainFacts() {
   const dir = process.env.BEAMTALK_UAT_ARTIFACT_DIR;
@@ -37,7 +37,7 @@ function toolchainFacts() {
   try {
     const m = Manifest.parse(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')));
     const asset = m.toolchains[target];
-    return { channel: m.channel, version: m.version, tag: m.tag, asset, sha256: asset ? m.assets[asset]?.sha256 : undefined };
+    return { channel: m.channel, version: m.version, tag: m.tag, sha: m.sha, asset, sha256: asset ? m.assets[asset]?.sha256 : undefined };
   } catch {
     return undefined;
   }

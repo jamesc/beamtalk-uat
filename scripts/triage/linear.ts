@@ -3,7 +3,7 @@
 //
 // The real Linear client for triage (GraphQL over fetch). The key comes from the
 // LINEAR_API_KEY secret, which only the triage job sees. Everything is scoped to team BT.
-import type { IssueState, LinearClient, LinearIssue, NewIssue } from '../../lib/triage.ts';
+import type { FixEvidence, IssueState, LinearClient, LinearIssue, NewIssue } from '../../lib/triage.ts';
 
 const ENDPOINT = 'https://api.linear.app/graphql';
 const TEAM_KEY = 'BT';
@@ -73,6 +73,16 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
       const { state, relations, ...issue } = r.issue;
       const dup = relations.nodes.find((n) => n.type === 'duplicate' && n.relatedIssue)?.relatedIssue?.identifier ?? null;
       return { issue: { ...issue, stateType: state.type }, stateType: state.type, stateName: state.name, duplicateOf: dup };
+    },
+    // BT-5599: where a Done issue's fix is recorded: an attached PR, or a commit a comment names.
+    async fixEvidence(identifier): Promise<FixEvidence> {
+      const r = await gql<{ issue: { attachments: { nodes: Array<{ url: string }> }; comments: { nodes: Array<{ body: string; createdAt: string }> } } | null }>(
+        `query($id:String!){issue(id:$id){attachments(first:50){nodes{url}} comments(first:100){nodes{body createdAt}}}}`,
+        { id: identifier },
+      );
+      if (!r.issue) return { links: [], comments: [] };
+      const comments = [...r.issue.comments.nodes].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((c) => c.body);
+      return { links: r.issue.attachments.nodes.map((a) => a.url), comments };
     },
     async createIssue(i: NewIssue): Promise<LinearIssue> {
       const labelIds = await Promise.all(i.labels.map(labelId));

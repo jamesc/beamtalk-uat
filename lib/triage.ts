@@ -59,6 +59,8 @@ export interface ToolchainFacts {
   channel: string | null;
   version: string;
   tag: string;
+  /** The beamtalk commit the candidate was built from (the payload's `sha`), when known (BT-5599). */
+  sha?: string;
   /** The toolchain archive's name and sha256 for this leg's target. */
   asset?: string;
   sha256?: string;
@@ -207,6 +209,23 @@ export interface RunContext {
    * (BT-5314). Unset: 3, and `security` is always 2.
    */
   priority?: number;
+  /**
+   * GitHub reads on `releaseRepo` (BT-5599): a fix PR's merge commit and whether a commit is
+   * in the candidate. Unset: no fix can be shown to be in the candidate, so a Done linked
+   * issue is never called a regression.
+   */
+  commits?: CommitLookup;
+}
+
+/** GitHub reads triage needs to tell whether a linked issue's fix is in the candidate (BT-5599). */
+export interface CommitLookup {
+  /** The merge commit of PR `number` in `repo`; null when it is not merged. */
+  mergeCommit(repo: string, number: number): Promise<string | null>;
+  /**
+   * Whether `fix` is in `candidate` (`compare/{fix}...{candidate}` is `ahead` or `identical`);
+   * null when GitHub cannot tell (an unknown commit).
+   */
+  contains(repo: string, fix: string, candidate: string): Promise<boolean | null>;
 }
 
 /** A new Bug's Linear priority: the run's floor, at most 3; `security` is always 2. */
@@ -260,6 +279,11 @@ export interface IssueState {
   stateName: string;
   duplicateOf?: string | null;
 }
+export interface FixEvidence {
+  links: string[];
+  /** Newest first. */
+  comments: string[];
+}
 export interface NewIssue {
   title: string;
   description: string;
@@ -271,6 +295,11 @@ export interface LinearClient {
   findOpenByToken(token: string): Promise<LinearIssue | null>;
   /** One issue by identifier (`BT-123`), or null when it does not exist. Linear only (BT-5449). */
   getIssue?(identifier: string): Promise<IssueState | null>;
+  /**
+   * Where a closed issue's fix is recorded (BT-5599): its attachment URLs (a GitHub PR) and
+   * its comment bodies, newest first. Linear only.
+   */
+  fixEvidence?(identifier: string): Promise<FixEvidence>;
   createIssue(issue: NewIssue): Promise<LinearIssue>;
   hasComment(issueId: string, token: string): Promise<boolean>;
   addComment(issueId: string, body: string): Promise<void>;
@@ -342,7 +371,7 @@ function assetUrl(t: ToolchainFacts | null, ctx: RunContext): string | null {
   return t?.asset && t.tag ? `https://github.com/${ctx.releaseRepo}/releases/download/${encodeURIComponent(t.tag)}/${encodeURIComponent(t.asset)}` : null;
 }
 
-export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify', related: string[] = [], regressedFrom: string[] = []): string {
+export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify', related: string[] = [], regressedFrom: string[] = [], fixedIn: string[] = []): string {
   const t = ctx.toolchain(red.target);
   const lines = [
     `Surfaced by beamtalk-uat (ADR 0154 § 11). Filed by triage.yml; do not weaken the test (CLAUDE.md rule 2).`,
@@ -367,17 +396,24 @@ export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'f
   for (const r of related) lines.push(`- Related: ${r}`);
   if (regressedFrom.length)
     lines.push(``, `Regression: every issue targets.toml links for this test is closed or missing (${regressedFrom.join(', ')}), so this is filed again (BT-5449).`);
+  for (const f of fixedIn) lines.push(`- Fix in the candidate (BT-5599): ${f}`);
   if (kind === 'notify') lines.push(``, `An \`infra\` red survived its one re-run, so the owner is notified here.`);
   if (red.status === 'incubating') lines.push(``, `This test is \`incubating\`, so it does not fail the gate; the Bug is linked from targets.toml.`);
   if (red.status === 'advisory') lines.push(``, `This test is \`advisory\` (ADR 0154 § 10: it never blocks and never graduates); the Bug is linked from targets.toml.`);
   return lines.join('\n');
 }
 
+/**
+ * Which match absorbed a red: an open linked issue, the same fingerprint, the same test, or
+ * (BT-5599) a Done linked issue whose fix is not in the candidate (`pending-fix`).
+ */
+export type Via = 'linked' | 'fingerprint' | 'test' | 'pending-fix';
+
 export type Outcome =
   | { kind: 'created'; red: Red; issue: LinearIssue }
   /** `via`: which match absorbed the red (BT-5449); absent for an outcome made before it. */
-  | { kind: 'commented'; red: Red; issue: LinearIssue; via?: 'linked' | 'fingerprint' | 'test' }
-  | { kind: 'noop'; red: Red; issue: LinearIssue; via?: 'linked' | 'fingerprint' | 'test' }
+  | { kind: 'commented'; red: Red; issue: LinearIssue; via?: Via }
+  | { kind: 'noop'; red: Red; issue: LinearIssue; via?: Via }
   | { kind: 'skipped'; red: Red; reason: string }
   | { kind: 'rerun'; reds: Red[] }
   /** Linear refused this one; the rest of the plan still ran. */
@@ -386,7 +422,9 @@ export type Outcome =
 /**
  * Where a red goes (BT-5449), without writing anything:
  *  1. an OPEN issue the test's targets.toml entry links (a Duplicate followed to the issue it
- *     duplicates): comment there. Every link closed is a regression: file, naming them;
+ *     duplicates): comment there. Every link closed is a regression: file, naming them.
+ *     But a Done link is a regression only if its fix is in the candidate (BT-5599): when
+ *     the fix is not, or cannot be shown to be, comment on that Done issue and file nothing;
  *  2. the open Bug with this exact fingerprint (an exact repeat): comment;
  *  3. the open Bug for this test (`uat-test-`: another leg or another error line): comment;
  *  4. else create one.
@@ -394,7 +432,23 @@ export type Outcome =
  */
 export type Decision =
   | { kind: 'comment'; issue: LinearIssue; via: 'linked' | 'fingerprint' | 'test'; from?: string; regressedFrom: string[] }
-  | { kind: 'create'; regressedFrom: string[] };
+  /** BT-5599: Done linked issues whose fix is not (or not known to be) in the candidate. */
+  | { kind: 'pending'; pending: PendingFix[]; regressedFrom: string[] }
+  /** `fixedIn`: for a regression, each Done link's fix commit and the candidate it is in. */
+  | { kind: 'create'; regressedFrom: string[]; fixedIn?: string[] };
+
+export type PendingReason = 'fix not in candidate' | 'fix commit unknown' | 'candidate commit unknown';
+export interface PendingFix {
+  /** The Done issue (a Duplicate's canonical one) the comment goes on. */
+  issue: LinearIssue;
+  /** The id targets.toml links. */
+  from: string;
+  reason: PendingReason;
+  fix?: string[];
+  candidate?: string;
+  /** Where the fix was found (`jamesc/beamtalk#5937`, `a comment`), or why a lookup failed. */
+  note?: string;
+}
 
 const MAX_DUPLICATE_HOPS = 5;
 
@@ -420,8 +474,13 @@ export function followsLinks(red: Pick<Red, 'cls'>, ctx: Pick<RunContext, 'prior
 }
 
 /** The first OPEN issue among `ids`, following Duplicates; else what each closed one was. */
-export async function resolveLinked(tracker: LinearClient, ids: string[]): Promise<{ open: { issue: LinearIssue; from: string; checked: boolean } | null; closed: string[] }> {
+export async function resolveLinked(
+  tracker: LinearClient,
+  ids: string[],
+): Promise<{ open: { issue: LinearIssue; from: string; checked: boolean } | null; closed: string[]; done: Array<{ issue: LinearIssue; from: string }> }> {
   const closed: string[] = [];
+  /** BT-5599: the Done issues (a Duplicate's canonical one) whose fix decides a regression. */
+  const done: Array<{ issue: LinearIssue; from: string }> = [];
   for (const id of ids) {
     let cur = id;
     const seen = new Set<string>();
@@ -432,39 +491,135 @@ export async function resolveLinked(tracker: LinearClient, ids: string[]): Promi
         closed.push(cur === id ? `${id} (not found)` : `${id} (Duplicate of ${cur}, not found)`);
         break;
       }
-      if (isOpenState(st.stateType)) return { open: { issue: { ...st.issue, stateType: st.stateType }, from: id, checked: st.stateType !== 'unknown' }, closed };
+      if (isOpenState(st.stateType)) return { open: { issue: { ...st.issue, stateType: st.stateType }, from: id, checked: st.stateType !== 'unknown' }, closed, done };
       const next = st.duplicateOf;
       if (next && !seen.has(next) && hop < MAX_DUPLICATE_HOPS) {
         cur = next;
         continue;
       }
       closed.push(cur === id ? `${id} (${st.stateName})` : `${id} (Duplicate of ${cur}, ${st.stateName})`);
+      if (st.stateType === 'completed' && !done.some((d) => d.issue.identifier === st.issue.identifier)) done.push({ issue: { ...st.issue, stateType: st.stateType }, from: id });
       break;
     }
   }
-  return { open: null, closed };
+  return { open: null, closed, done };
 }
 
-export async function decide(tracker: LinearClient, red: Red, kind: 'file' | 'notify', dest: Destination = { where: 'linear' }, ctx: Pick<RunContext, 'priority'> = {}): Promise<Decision> {
+/**
+ * The beamtalk commit the candidate was built from (BT-5599): the payload's `sha`, else the
+ * build metadata of a rolling version (`0.6.0-edge+e0ded82`), else a release's version tag.
+ * Never a rolling tag (`edge`): it has moved on since the build. Null when unknown.
+ */
+export function candidateCommit(t: ToolchainFacts | null | undefined): string | null {
+  if (!t) return null;
+  if (t.sha && /^[0-9a-f]{7,40}$/i.test(t.sha)) return t.sha;
+  const meta = /\+([0-9a-f]{7,40})$/i.exec(t.version);
+  if (meta) return meta[1]!;
+  if (t.channel === 'release' && /^v\d+\.\d+\.\d+$/.test(t.tag)) return t.tag;
+  return null;
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * A Done issue's fix commits (BT-5599): the merge commit of each merged PR of `repo` attached to
+ * it; else the commit the newest comment names (`squash 6e0b18c`, `commit abc1234`, a commit
+ * URL of `repo`). Triage's own comments (`uat-run-`) never count. Empty when unknown.
+ */
+export async function fixCommits(ev: FixEvidence, repo: string, commits: CommitLookup): Promise<{ commits: string[]; note: string }> {
+  const pr = new RegExp(`^https://github\\.com/${escapeRe(repo)}/pull/(\\d+)(?:[/?#].*)?$`, 'i');
+  const merged: string[] = [];
+  const prs: string[] = [];
+  for (const link of ev.links) {
+    const m = pr.exec(link);
+    if (!m) continue;
+    const sha = await commits.mergeCommit(repo, Number(m[1]));
+    if (sha && !merged.includes(sha)) (merged.push(sha), prs.push(`${repo}#${m[1]}`));
+  }
+  if (merged.length) return { commits: merged, note: prs.join(', ') };
+  const url = new RegExp(`github\\.com/${escapeRe(repo)}/commit/([0-9a-f]{7,40})\\b`, 'i');
+  const named = /\b(?:commit|squash(?:ed)?|merged?(?:\s+as)?|landed(?:\s+as)?)\b[\s:`(]*([0-9a-f]{7,40})\b/i;
+  for (const c of ev.comments) {
+    if (c.includes('uat-run-')) continue;
+    const m = url.exec(c) ?? named.exec(c);
+    if (m) return { commits: [m[1]!], note: 'a comment' };
+  }
+  return { commits: [], note: 'no merged PR attached, no commit named in a comment' };
+}
+
+/** Whether each Done link's fix is in the candidate; the ones that are not (or not known to be). */
+async function pendingFixes(
+  tracker: LinearClient,
+  done: Array<{ issue: LinearIssue; from: string }>,
+  red: Red,
+  ctx: Partial<Pick<RunContext, 'toolchain' | 'commits' | 'releaseRepo'>>,
+): Promise<{ pending: PendingFix[]; fixedIn: string[] }> {
+  const pending: PendingFix[] = [];
+  const fixedIn: string[] = [];
+  const candidate = candidateCommit(ctx.toolchain?.(red.target));
+  const repo = ctx.releaseRepo ?? 'jamesc/beamtalk';
+  for (const d of done) {
+    const at = { issue: d.issue, from: d.from };
+    if (!ctx.commits || !tracker.fixEvidence) {
+      pending.push({ ...at, reason: 'fix commit unknown', note: 'no GitHub or Linear lookup available' });
+      continue;
+    }
+    try {
+      const fix = await fixCommits(await tracker.fixEvidence(d.issue.identifier), repo, ctx.commits);
+      if (!fix.commits.length) {
+        pending.push({ ...at, reason: 'fix commit unknown', note: fix.note });
+        continue;
+      }
+      if (!candidate) {
+        pending.push({ ...at, reason: 'candidate commit unknown', fix: fix.commits, note: fix.note });
+        continue;
+      }
+      const inside = await Promise.all(fix.commits.map((c) => ctx.commits!.contains(repo, c, candidate)));
+      if (inside.every((x) => x === true)) fixedIn.push(`${d.issue.identifier}: fix ${fix.commits.join(', ')} (${fix.note}) is in the candidate ${candidate}`);
+      else if (inside.some((x) => x === false)) pending.push({ ...at, reason: 'fix not in candidate', fix: fix.commits, candidate, note: fix.note });
+      else pending.push({ ...at, reason: 'fix commit unknown', fix: fix.commits, candidate, note: `${fix.note}; GitHub does not know the commit` });
+    } catch (e) {
+      // An outage is not evidence of a regression: unknown, so comment and file nothing.
+      pending.push({ ...at, reason: 'fix commit unknown', candidate: candidate ?? undefined, note: `lookup failed: ${(e as Error).message}` });
+    }
+  }
+  return { pending, fixedIn };
+}
+
+export async function decide(
+  tracker: LinearClient,
+  red: Red,
+  kind: 'file' | 'notify',
+  dest: Destination = { where: 'linear' },
+  ctx: Partial<Pick<RunContext, 'priority' | 'toolchain' | 'commits' | 'releaseRepo'>> = {},
+): Promise<Decision> {
   let regressedFrom: string[] = [];
+  let fixedIn: string[] = [];
   const linked = dest.where === 'linear' && kind === 'file' && tracker.getIssue && followsLinks(red, ctx) ? (red.linked ?? []) : [];
   if (linked.length) {
     const r = await resolveLinked(tracker, linked);
     if (r.open) return { kind: 'comment', issue: r.open.issue, via: 'linked', from: r.open.from, regressedFrom };
     regressedFrom = r.closed;
+    // BT-5599: a Done link whose fix is not in the candidate explains the red: not a regression.
+    if (r.done.length) {
+      const f = await pendingFixes(tracker, r.done, red, ctx);
+      if (f.pending.length) return { kind: 'pending', pending: f.pending, regressedFrom };
+      fixedIn = f.fixedIn;
+    }
   }
   const exact = await tracker.findOpenByToken(fpToken(red.fingerprint));
   if (exact) return { kind: 'comment', issue: exact, via: 'fingerprint', regressedFrom };
   // A Post-promotion run (a priority floor) files rather than joining a lower-priority Bug.
   const sameTest = matchesByTest(red) && ctx.priority === undefined ? await tracker.findOpenByToken(testToken(red.test, red.cls)) : null;
   if (sameTest) return { kind: 'comment', issue: sameTest, via: 'test', regressedFrom };
-  return { kind: 'create', regressedFrom };
+  return { kind: 'create', regressedFrom, ...(fixedIn.length ? { fixedIn } : {}) };
 }
 
 /** One line for a dry run: what triage would do with this red. */
 export function describeDecision(d: Decision, kind: 'file' | 'notify'): string {
   const regressed = d.regressedFrom.length ? ` (regressed: linked ${d.regressedFrom.join(', ')})` : '';
   if (d.kind === 'create') return `${kind === 'file' ? 'file a Bug' : 'notify the owner'}${regressed}`;
+  if (d.kind === 'pending') return d.pending.map((p) => `comment on ${p.issue.identifier} (linked, ${p.issue.stateType === 'completed' ? 'Done' : 'closed'}: ${p.reason}; not a regression)`).join(', ');
   const why = { linked: `linked from targets.toml${d.from && d.from !== d.issue.identifier ? ` as ${d.from}` : ''}`, fingerprint: 'same fingerprint', test: 'same test, another leg or error' }[d.via];
   return `comment on ${d.issue.identifier} (${why}${d.issue.stateType === 'unknown' ? '; state not checked' : ''})`;
 }
@@ -486,13 +641,46 @@ export function commentFor(red: Red & { flaky: boolean }, ctx: RunContext, d: Ex
   return lines.join('\n');
 }
 
+/**
+ * BT-5599: the comment on a Done linked issue whose fix is not (or not known to be) in the
+ * candidate. Only toolchain reds get here (followsLinks), so the test and error are named.
+ */
+export function pendingCommentFor(red: Red & { flaky: boolean }, ctx: RunContext, p: PendingFix): string {
+  const tc = ctx.toolchain(red.target);
+  const fix = p.fix?.length ? `\`${p.fix.join('`, `')}\`${p.note ? ` (${p.note})` : ''}` : `unknown${p.note ? ` (${p.note})` : ''}`;
+  return [
+    `Red on a candidate, not filed as a regression: ${p.reason} (BT-5599).`,
+    `- Run: ${ctx.runUrl} (attempt ${ctx.attempt})`,
+    `- Leg: \`${red.target}\`, OTP \`${red.otp}\`; channel \`${tc?.channel ?? 'unknown'}\`, version \`${tc?.version ?? 'unknown'}\`, candidate commit \`${p.candidate ?? candidateCommit(tc) ?? 'unknown'}\``,
+    `- Fix commit: ${fix}`,
+    `- Test: \`${red.test}\`${red.step ? `, step \`${red.step}\`` : ''} (linked from its targets.toml entry${p.from !== p.issue.identifier ? ` as ${p.from}` : ''})`,
+    `- First error line: \`${(red.errorRaw || red.error || '(none)').replaceAll('`', "'")}\``,
+    ``,
+    p.reason === 'fix not in candidate'
+      ? `The fix merged after this candidate was built; a candidate that contains it decides.`
+      : `Triage could not show the fix is in this candidate, so it files nothing (unknown is not a regression).`,
+    ``,
+    runToken(ctx, red),
+  ].join('\n');
+}
+
 /** Create the Bug, or comment on the open one (linked, same fingerprint or same test); never twice for the same run. */
 export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify', dest: Destination = { where: 'linear' }, related: string[] = []): Promise<Outcome> {
   const d = await decide(linear, red, kind, dest, ctx);
+  if (d.kind === 'pending') {
+    const rt = runToken(ctx, red);
+    let first: Outcome | null = null;
+    for (const p of d.pending) {
+      const done = p.issue.description?.includes(rt) || (await linear.hasComment(p.issue.id, rt));
+      if (!done) await linear.addComment(p.issue.id, pendingCommentFor(red, ctx, p));
+      first ??= { kind: done ? 'noop' : 'commented', red, issue: p.issue, via: 'pending-fix' };
+    }
+    return first!;
+  }
   if (d.kind === 'create') {
     const issue = await linear.createIssue({
       title: titleFor(red, kind),
-      description: `${bodyFor(red, ctx, kind, related, d.regressedFrom)}\n\n${runToken(ctx, red)}`,
+      description: `${bodyFor(red, ctx, kind, related, d.regressedFrom, d.fixedIn)}\n\n${runToken(ctx, red)}`,
       labels: labelsFor(red, dest),
       priority: priorityFor(red, ctx),
     });
@@ -513,11 +701,12 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
 
 /**
  * Whether a red gets no analysis note (BT-5449): postAnalyses finds the Bug by the red's
- * `uat-fp-` token, which a Bug reached through a link or the same-test marker does not
+ * `uat-fp-` token, which a Bug reached through a link (open, or Done with its fix pending,
+ * BT-5599) or the same-test marker does not
  * carry, so a note would never be posted. An exact repeat (`fingerprint`) still gets one.
  */
 export function skipsAnalysis(o: Outcome): boolean {
-  return (o.kind === 'commented' || o.kind === 'noop') && (o.via === 'linked' || o.via === 'test');
+  return (o.kind === 'commented' || o.kind === 'noop') && (o.via === 'linked' || o.via === 'test' || o.via === 'pending-fix');
 }
 
 /**
