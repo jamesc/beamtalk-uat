@@ -229,10 +229,12 @@ export interface BenchSpec<C> {
 }
 
 /**
- * Hang guards, a new test's own budgets. Each covers the per-command timeouts inside it (the
- * longest set-up, hello_web, is 60 + 170 + 290 s), so a slow but healthy command is never
- * cut off by its step; a step names itself when it really hangs. The test budget
- * (tests/bench) covers both set-ups, the measurement and both tear-downs.
+ * Hang guards, a new test's own budgets. The set-up and tear-down steps cover the per-command
+ * timeouts inside them (the longest set-up, hello_web, is 60 + 170 + 290 s), so a slow but
+ * healthy command is never cut off by its step; a step names itself when it really hangs.
+ * The measure step is still the flat 30 minutes: sizing it per benchmark widens it, so it
+ * waits for the owner's decision (BT-5426, its own PR). The test budget (tests/bench) covers
+ * both set-ups, the measurement and both tear-downs.
  */
 export const SETUP_STEP = { timeoutMs: 10 * 60_000 };
 export const MEASURE_STEP = { timeoutMs: 30 * 60_000 };
