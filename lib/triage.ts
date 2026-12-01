@@ -9,10 +9,12 @@
  * self-tests drive it with a fake. scripts/triage/ wires it to the real API.
  *
  * Idempotency. A red's fingerprint is `(layer, test, step, target, otp, normalised
- * first error line)`. The Bug carries `uat-fp-<fingerprint>` in its description; triage
- * looks up the OPEN `BT` issue with that token and comments on it instead of creating a
- * second one. Each comment carries `uat-run-<run>-<attempt>-<fingerprint>`, so
- * triaging the same run again is a no-op.
+ * first error line)`. The Bug carries `uat-fp-<fingerprint>` and the per-test marker
+ * `uat-test-<sha(test, class)>` in its description. Before filing, triage ({@link decide},
+ * BT-5449) comments instead on, in order: an OPEN issue the test's targets.toml entry links
+ * (toolchain reds); the open Bug with this fingerprint; the open Bug for this test and class
+ * (another leg or error line). Each comment carries `uat-run-<run>-<attempt>-<fingerprint>`,
+ * so triaging the same run again is a no-op.
  */
 import { createHash } from 'node:crypto';
 import { TargetName as TargetNameSchema, type TargetName } from '../schemas/index.ts';
@@ -364,7 +366,7 @@ export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'f
   }
   for (const r of related) lines.push(`- Related: ${r}`);
   if (regressedFrom.length)
-    lines.push(``, `Regression: every issue targets.toml links for this test is closed (${regressedFrom.join(', ')}), so this is filed again (BT-5449).`);
+    lines.push(``, `Regression: every issue targets.toml links for this test is closed or missing (${regressedFrom.join(', ')}), so this is filed again (BT-5449).`);
   if (kind === 'notify') lines.push(``, `An \`infra\` red survived its one re-run, so the owner is notified here.`);
   if (red.status === 'incubating') lines.push(``, `This test is \`incubating\`, so it does not fail the gate; the Bug is linked from targets.toml.`);
   if (red.status === 'advisory') lines.push(``, `This test is \`advisory\` (ADR 0154 § 10: it never blocks and never graduates); the Bug is linked from targets.toml.`);
@@ -395,6 +397,27 @@ export type Decision =
 
 const MAX_DUPLICATE_HOPS = 5;
 
+/**
+ * Whether a red may join the open Bug of its test (another leg or error line). Not for a
+ * synthetic leg-level id (`gate::...`, shared by every leg), a `downstream` red (one test,
+ * many package repos) or a J9/J3 consumer test (one test id, every registry package):
+ * there the test id does not name one defect, so only the fingerprint matches.
+ */
+export function matchesByTest(red: Pick<Red, 'test' | 'cls' | 'status'>): boolean {
+  return red.status !== 'leg' && !red.test.startsWith('gate::') && red.cls !== 'downstream' && !/^journeys\/(j9-canaries|j3-packages)\.test\.ts::/.test(red.test);
+}
+
+/**
+ * Whether a red may be absorbed by an issue its test links. Only the default class: a
+ * `security` red must get its own priority-2 Bug, a `performance` one its label, `docs` its
+ * area (CLAUDE.md § Filing a Bug), and a linked Bug is a toolchain Bug. Not in a run with a
+ * priority floor (Post-promotion, BT-5314): users already have that release, so its red is
+ * filed at priority 2 rather than folded into a lower-priority Bug.
+ */
+export function followsLinks(red: Pick<Red, 'cls'>, ctx: Pick<RunContext, 'priority'>): boolean {
+  return red.cls === 'toolchain' && ctx.priority === undefined;
+}
+
 /** The first OPEN issue among `ids`, following Duplicates; else what each closed one was. */
 export async function resolveLinked(tracker: LinearClient, ids: string[]): Promise<{ open: { issue: LinearIssue; from: string; checked: boolean } | null; closed: string[] }> {
   const closed: string[] = [];
@@ -421,9 +444,9 @@ export async function resolveLinked(tracker: LinearClient, ids: string[]): Promi
   return { open: null, closed };
 }
 
-export async function decide(tracker: LinearClient, red: Red, kind: 'file' | 'notify', dest: Destination = { where: 'linear' }): Promise<Decision> {
+export async function decide(tracker: LinearClient, red: Red, kind: 'file' | 'notify', dest: Destination = { where: 'linear' }, ctx: Pick<RunContext, 'priority'> = {}): Promise<Decision> {
   let regressedFrom: string[] = [];
-  const linked = dest.where === 'linear' && kind === 'file' && tracker.getIssue ? (red.linked ?? []) : [];
+  const linked = dest.where === 'linear' && kind === 'file' && tracker.getIssue && followsLinks(red, ctx) ? (red.linked ?? []) : [];
   if (linked.length) {
     const r = await resolveLinked(tracker, linked);
     if (r.open) return { kind: 'comment', issue: r.open.issue, via: 'linked', from: r.open.from, regressedFrom };
@@ -431,14 +454,15 @@ export async function decide(tracker: LinearClient, red: Red, kind: 'file' | 'no
   }
   const exact = await tracker.findOpenByToken(fpToken(red.fingerprint));
   if (exact) return { kind: 'comment', issue: exact, via: 'fingerprint', regressedFrom };
-  const sameTest = await tracker.findOpenByToken(testToken(red.test, red.cls));
+  // A Post-promotion run (a priority floor) files rather than joining a lower-priority Bug.
+  const sameTest = matchesByTest(red) && ctx.priority === undefined ? await tracker.findOpenByToken(testToken(red.test, red.cls)) : null;
   if (sameTest) return { kind: 'comment', issue: sameTest, via: 'test', regressedFrom };
   return { kind: 'create', regressedFrom };
 }
 
 /** One line for a dry run: what triage would do with this red. */
 export function describeDecision(d: Decision, kind: 'file' | 'notify'): string {
-  const regressed = d.regressedFrom.length ? ` (regressed: ${d.regressedFrom.join(', ')} closed)` : '';
+  const regressed = d.regressedFrom.length ? ` (regressed: linked ${d.regressedFrom.join(', ')})` : '';
   if (d.kind === 'create') return `${kind === 'file' ? 'file a Bug' : 'notify the owner'}${regressed}`;
   const why = { linked: `linked from targets.toml${d.from && d.from !== d.issue.identifier ? ` as ${d.from}` : ''}`, fingerprint: 'same fingerprint', test: 'same test, another leg or error' }[d.via];
   return `comment on ${d.issue.identifier} (${why}${d.issue.stateType === 'unknown' ? '; state not checked' : ''})`;
@@ -451,6 +475,7 @@ export function commentFor(red: Red & { flaky: boolean }, ctx: RunContext, d: Ex
     `Still red${red.flaky ? ' (flaky: it passed on a later attempt of this run)' : ''}: ${ctx.runUrl} (attempt ${ctx.attempt}).`,
     `- Leg: \`${red.target}\`, OTP \`${red.otp}\`; channel \`${tc?.channel ?? 'unknown'}\`, version \`${tc?.version ?? 'unknown'}\`, sha256 \`${tc?.sha256 ?? 'unknown'}\``,
   ];
+  if (d.regressedFrom.length) lines.push(`- Regression: every issue targets.toml links for this test is closed or missing (${d.regressedFrom.join(', ')}).`);
   if (red.cls === 'security') lines.push(`- Details withheld: a security-class red.`);
   else {
     if (d.via !== 'fingerprint') lines.push(`- Test: \`${red.test}\`${red.step ? `, step \`${red.step}\`` : ''}${d.via === 'linked' ? ' (this issue is linked from its targets.toml entry)' : ''}`);
@@ -462,7 +487,7 @@ export function commentFor(red: Red & { flaky: boolean }, ctx: RunContext, d: Ex
 
 /** Create the Bug, or comment on the open one (linked, same fingerprint or same test); never twice for the same run. */
 export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify', dest: Destination = { where: 'linear' }, related: string[] = []): Promise<Outcome> {
-  const d = await decide(linear, red, kind, dest);
+  const d = await decide(linear, red, kind, dest, ctx);
   if (d.kind === 'create') {
     const issue = await linear.createIssue({
       title: titleFor(red, kind),
@@ -531,11 +556,12 @@ export async function executeTriage(
           kind: 'skipped',
           red: a.red,
           reason: tracker
-            ? `dry-run: would ${describeDecision(await decide(tracker, a.red, a.kind, dest), a.kind)}${where}`
+            ? `dry-run: would ${describeDecision(await decide(tracker, a.red, a.kind, dest, ctx), a.kind)}${where}`
             : `dry-run: would ${a.kind === 'file' ? 'file an issue' : 'notify the owner'}${where} (no tracker to check)`,
         });
       } catch (e) {
-        out.push({ kind: 'error', red: a.red, message: (e as Error).message });
+        // A dry run never fails the step: a lookup it could not make is reported, not an error.
+        out.push({ kind: 'skipped', red: a.red, reason: `dry-run: could not check (${(e as Error).message}); would ${a.kind === 'file' ? 'file or comment' : 'notify the owner'}` });
       }
     } else {
       try {

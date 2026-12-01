@@ -247,10 +247,12 @@ jobs:
             lease="--force-with-lease=${branch}:"
             if git fetch -q --depth=1 "$url" "$branch" 2>/dev/null; then
               lease="--force-with-lease=${branch}:$(git rev-parse FETCH_HEAD)"
-              # Carry the branch's links only while its PR is open. A closed bot PR was
-              # rejected (BT-5449: #58 linked only duplicates), so start again from main.
-              open_prs=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?head=${GITHUB_REPOSITORY_OWNER}:${branch}&state=open" --jq length)
-              if [ "$open_prs" != "0" ]; then
+              # Carry the branch's links unless the branch is still exactly what a CLOSED bot
+              # PR left: that PR was rejected (BT-5449: #58 linked only duplicates), so start
+              # again from main. A head another run pushed since (its PR not open yet) is
+              # carried, and so is everything when the lookup fails (keeping links is safe).
+              closed_heads=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?head=${GITHUB_REPOSITORY_OWNER}:${branch}&state=closed&per_page=100" --jq '[.[].head.sha] | join(" ")') || closed_heads=""
+              if [[ " $closed_heads " != *" $(git rev-parse FETCH_HEAD) "* ]]; then
                 git show FETCH_HEAD:targets.toml > prev.toml && prev=(prev.toml)
               fi
             fi

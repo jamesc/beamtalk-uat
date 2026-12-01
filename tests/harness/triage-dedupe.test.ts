@@ -120,16 +120,47 @@ test('any open linked issue counts: In Progress after a Done one', async () => {
   expect(linear.calls.create).toBe(0);
 });
 
-test('a security red comments on its linked issue WITHOUT the test, the step or the error line', async () => {
+test('a security red is never folded into the linked toolchain Bug: it files its own P2 Bug; its repeat comments WITHOUT the test, step or error', async () => {
   const linear = new FakeLinear();
   const linked = linear.seed('BT-5371', 'backlog');
-  const red = { ...redsOn(withLinks('BT-5371'))[0]!, cls: 'security' as const, step: 'secret step', errorRaw: 'leaked-cookie-abc', error: 'leaked-cookie-abc' };
-  expect(await run([red], linear)).toMatchObject([{ kind: 'commented', issue: { identifier: 'BT-5371' } }]);
-  const note = linked.comments[0]!;
+  const sec = (leg: typeof LINUX | typeof MAC) => ({ ...redsOn(withLinks('BT-5371'), leg)[0]!, cls: 'security' as const, step: 'secret step', errorRaw: 'leaked-cookie-abc', error: 'leaked-cookie-abc' });
+  const created: NewIssue[] = [];
+  const create = linear.createIssue.bind(linear);
+  linear.createIssue = async (n: NewIssue) => (created.push(n), create(n));
+  expect(await run([sec(LINUX)], linear)).toMatchObject([{ kind: 'created' }]);
+  expect(created[0]!.priority).toBe(2);
+  expect(linked.comments).toHaveLength(0);
+  // the same security red on another leg: a comment on ITS Bug, with no details
+  expect(await run([{ ...sec(MAC), fingerprint: 'e'.repeat(16) }], linear)).toMatchObject([{ kind: 'commented', issue: { identifier: linear.issues.at(-1)!.identifier } }]);
+  const note = linear.issues.at(-1)!.comments[0]!;
   expect(note).toContain(ctx().runUrl);
+  expect(note).toContain('macos-arm64');
   expect(note).not.toContain('leaked-cookie-abc');
   expect(note).not.toContain('secret step');
   expect(note).not.toContain('scaffolds a project');
+});
+
+test('performance and docs reds are not folded into a linked toolchain Bug (their label and area stay)', async () => {
+  for (const cls of ['performance', 'docs'] as const) {
+    const linear = new FakeLinear();
+    linear.seed('BT-5371', 'backlog');
+    const red = { ...redsOn(withLinks('BT-5371'))[0]!, cls };
+    expect(await run([red], linear)).toMatchObject([{ kind: 'created' }]);
+    expect(linear.issues.at(-1)!.labels).toContain(cls);
+  }
+});
+
+test('a Post-promotion red (priority floor 2) files a P2 Bug instead of joining a linked or same-test Bug', async () => {
+  const linear = new FakeLinear();
+  linear.seed('BT-5371', 'backlog');
+  const reds = redsOn(withLinks('BT-5371'));
+  const created: NewIssue[] = [];
+  const create = linear.createIssue.bind(linear);
+  linear.createIssue = async (n: NewIssue) => (created.push(n), create(n));
+  expect(await run(reds, linear, ctx({ priority: 2 }))).toMatchObject([{ kind: 'created' }]);
+  expect(created[0]!.priority).toBe(2);
+  // another leg of the same Post-promotion run: still its own P2 Bug, not a comment
+  expect(await run(redsOn(withLinks('BT-5371'), MAC), linear, ctx({ priority: 2 }))).toMatchObject([{ kind: 'created' }]);
 });
 
 // ───────────────────────────── 2. one Bug per test across legs ─────────────────────────────
@@ -156,6 +187,23 @@ test('the same test with another first error line comments on the same Bug', asy
   expect(await run([other], linear)).toMatchObject([{ kind: 'commented' }]);
   expect(linear.issues[0]!.comments[0]).toContain('Error: a different message');
   expect(linear.calls.create).toBe(1);
+});
+
+test('same-test matching is off where one test id is many defects: gate:: ids, downstream, J9/J3 consumers', () => {
+  const red = redsOn()[0]!;
+  expect(triage.matchesByTest(red)).toBe(true);
+  expect(triage.matchesByTest({ ...red, test: 'gate::leg produced no report', status: 'leg' })).toBe(false);
+  expect(triage.matchesByTest({ ...red, test: 'gate::report error' })).toBe(false);
+  expect(triage.matchesByTest({ ...red, cls: 'downstream' })).toBe(false);
+  expect(triage.matchesByTest({ ...red, test: 'journeys/j9-canaries.test.ts::J9 canaries › latest tag › consumer: build and test' })).toBe(false);
+});
+
+test('two gate:: reds on different legs stay two issues (the owner sees each leg)', async () => {
+  const gh = new FakeLinear();
+  const leg = (target: 'linux-x86_64' | 'macos-arm64') => ({ ...redsOn()[0]!, target, test: 'gate::leg produced no report', status: 'leg' as const, cls: 'infra' as const, flaky: false, fingerprint: target.slice(0, 5).padEnd(16, '0') });
+  const c = ctx({ attempt: 2 });
+  await executeTriage(planTriage([leg('linux-x86_64'), leg('macos-arm64')], c), c, new FakeLinear(), () => gh);
+  expect(gh.issues).toHaveLength(2);
 });
 
 test('both legs in ONE run: one Bug and one comment', async () => {
@@ -198,6 +246,16 @@ test('a Duplicate of a closed issue (or with no canonical) is closed: file, nami
   expect(body).toContain('BT-302');
 });
 
+test('a regression that joins an open same-test Bug says so in its comment', async () => {
+  const linear = new FakeLinear();
+  const [red] = redsOn(); // not linked yet: files BT-9000 with the test marker
+  await run([red!], linear);
+  linear.seed('BT-10', 'completed');
+  const again = { ...redsOn(withLinks('BT-10'), MAC)[0]! };
+  expect(await run([again], linear)).toMatchObject([{ kind: 'commented', issue: { identifier: 'BT-9000' } }]);
+  expect(linear.issues[0]!.comments[0]).toMatch(/Regression.*BT-10 \(Done\)/);
+});
+
 test('a Duplicate triage Bug no longer absorbs reds by fingerprint or test marker', async () => {
   const linear = new FakeLinear();
   const [red] = redsOn();
@@ -238,9 +296,12 @@ test('links: never an ID the test already lists, never a Duplicate or Canceled B
 test('the link job does not carry the links of a CLOSED bot PR (the 45 duplicates of #58 must not come back)', () => {
   const wf = readFileSync(join(ROOT, '.github', 'workflows', 'triage.yml'), 'utf8');
   const step = wf.slice(wf.indexOf('Open or update the link PR'));
-  expect(step).toMatch(/pulls\?head=.*state=open/);
-  // prev.toml (the carried links) is read only when that PR is open
-  expect(step.indexOf('state=open')).toBeLessThan(step.indexOf('> prev.toml && prev=(prev.toml)'));
+  expect(step).toMatch(/pulls\?head=.*state=closed/);
+  // prev.toml (the carried links) is skipped only when the branch is a closed PR's head;
+  // a failed lookup carries (keeps links) instead of ending the retry loop
+  expect(step.indexOf('state=closed')).toBeLessThan(step.indexOf('> prev.toml && prev=(prev.toml)'));
+  expect(step).toContain('|| closed_heads=""');
+  expect(step).toContain('$(git rev-parse FETCH_HEAD)');
 });
 
 // ───────────────────────────── 6. dry run ─────────────────────────────
@@ -255,6 +316,20 @@ test('dry run with a Linear client prints the decision per red and writes nothin
   expect(file).toMatchObject([{ kind: 'skipped', reason: expect.stringMatching(/^dry-run: would file a Bug/) }]);
   expect(linear.calls).toEqual({ create: 0, comment: 0 });
   expect(linked.comments).toHaveLength(0);
+});
+
+test('a dry run whose lookup fails reports it and never errors', async () => {
+  const linear = new FakeLinear();
+  linear.findOpenByToken = async () => {
+    throw new Error('Linear HTTP 503');
+  };
+  const c = ctx();
+  const out = await executeTriage(planTriage(redsOn(), c), c, linear, () => null, { dryRun: true });
+  expect(out).toMatchObject([{ kind: 'skipped', reason: expect.stringContaining('could not check (Linear HTTP 503)') }]);
+});
+
+test('no analysis note is prepared for a red that only commented on an existing Bug', () => {
+  expect(readFileSync(join(ROOT, 'scripts', 'triage', 'run.ts'), 'utf8')).toMatch(/if \(landedOnExisting\.has\(a\.red\.fingerprint\)\) continue;/);
 });
 
 test('the CLI dry run (no LINEAR_API_KEY) prints "would comment on BT-n" for a linked test', () => {

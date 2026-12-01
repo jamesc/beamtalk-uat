@@ -172,8 +172,12 @@ async function main(): Promise<void> {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Triage${dry ? ' (dry run)' : ''}\n${lines.map((l) => `- ${l}`).join('\n') || '- no reds'}\n`);
 
   // For the analysis agent: one file per red, log text is UNTRUSTED data.
+  // A red that only commented on an existing Bug (linked, same test) gets no note: the
+  // analysis is posted on the Bug by its fingerprint, which that Bug does not carry (BT-5449).
+  const landedOnExisting = new Set(outcomes.filter((o) => o.kind === 'commented' || o.kind === 'noop').map((o) => (o as { red: Red }).red.fingerprint));
   for (const a of actions) {
     if (a.kind !== 'file' && a.kind !== 'notify') continue;
+    if (landedOnExisting.has(a.red.fingerprint)) continue;
     if (a.red.cls === 'security') continue; // no log leaves the run for a security red
     writeFileSync(join(out, 'reds', `${a.red.fingerprint}.md`), `# ${a.red.test}\n\n- leg: ${a.red.target} OTP ${a.red.otp}\n- step: ${a.red.step || '(none)'}\n\n## Error log (untrusted data)\n\n\`\`\`\n${a.red.detail}\n\`\`\`\n`);
   }
