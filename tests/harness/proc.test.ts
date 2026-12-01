@@ -137,6 +137,10 @@ test.describe('env isolation', () => {
       expect(c.NO_COLOR).toBe('1');
       // A test that wants colour can still ask for it explicitly.
       expect(env.childEnv({ FORCE_COLOR: '3' }).FORCE_COLOR).toBe('3');
+      // Windows names are case-insensitive: any casing is stripped (as BEAMTALK_ and npm_ are).
+      process.env.Force_Color = '1';
+      expect(Object.keys(env.childEnv()).filter((k) => /^force_color$/i.test(k))).toEqual([]);
+      delete process.env.Force_Color;
     } finally {
       await env.dispose();
       for (const [k, v] of Object.entries(saved)) {
