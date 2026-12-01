@@ -183,3 +183,68 @@ test('reclassAfterSuperseded overrides only superseded, so a later red files (BT
   annotateFailureClass(later, 'superseded');
   expect(classify(later.annotations)).toBe('superseded');
 });
+
+test('fetchReleaseAsset: a failed fetch of a rolling tag asset is infra, of a version tag keeps the default; no retry (BT-5586)', async () => {
+  const { fetchReleaseAsset, RELEASES } = await import('../../lib/install.ts');
+  const { classify } = await import('../../lib/classify.ts');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'btuat-fetch-'));
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  const serve = (r: () => Response | Promise<Response>) => {
+    calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return r();
+    }) as typeof fetch;
+  };
+  const info = () => ({ annotations: [] as { type: string; description?: string }[] });
+  try {
+    // edge mid-republish: GitHub's download host answers a non-standard 618.
+    // (A real Response cannot carry 618, so this is the shape fetchAsset reads.)
+    serve(() => ({ ok: false, status: 618, arrayBuffer: async () => new ArrayBuffer(0) }) as unknown as Response);
+    const edge = info();
+    await expect(fetchReleaseAsset(edge, 'edge', `${RELEASES}/download/edge/install.sh`, join(dir, 'a'))).rejects.toThrow(/: 618$/);
+    expect(classify(edge.annotations)).toBe('infra');
+    expect(calls, 'no retry').toBe(1);
+
+    serve(() => new Response('', { status: 404 }));
+    const nightly = info();
+    await expect(fetchReleaseAsset(nightly, 'nightly', `${RELEASES}/download/nightly/install.sh`, join(dir, 'b'))).rejects.toThrow(/404/);
+    expect(classify(nightly.annotations)).toBe('infra');
+
+    // A network error on a rolling tag is infra too.
+    serve(() => Promise.reject(new TypeError('fetch failed')));
+    const net = info();
+    await expect(fetchReleaseAsset(net, 'edge', `${RELEASES}/download/edge/install.sh`, join(dir, 'c'))).rejects.toThrow(/fetch failed/);
+    expect(classify(net.annotations)).toBe('infra');
+
+    // A version tag is final: a missing asset there is a real red (default class).
+    serve(() => new Response('', { status: 404 }));
+    const pinned = info();
+    await expect(fetchReleaseAsset(pinned, 'v0.6.0', `${RELEASES}/download/v0.6.0/install.sh`, join(dir, 'd'))).rejects.toThrow(/404/);
+    expect(classify(pinned.annotations)).toBe('toolchain');
+    expect(pinned.annotations).toEqual([]);
+
+    // Success adds no class.
+    serve(() => new Response('#!/bin/sh\n'));
+    const ok = info();
+    await fetchReleaseAsset(ok, 'edge', `${RELEASES}/download/edge/install.sh`, join(dir, 'e'));
+    expect(ok.annotations).toEqual([]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('J1 fetches install.sh and its .sha256 through fetchReleaseAsset with the candidate tag (BT-5586)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
+  const fn = /async function getInstaller\([\s\S]*?\n\}/.exec(src)?.[0] ?? '';
+  expect(fn).toContain('await fetchReleaseAsset(test.info(), tag, url, dest);');
+  expect(fn).toContain('await fetchReleaseAsset(test.info(), tag, `${url}.sha256`, sums);');
+  expect(fn).not.toMatch(/\bfetchAsset\(/);
+  expect(src.match(/getInstaller\(uat, cand\.tag, /g)).toHaveLength(2);
+});

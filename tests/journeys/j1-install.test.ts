@@ -24,19 +24,22 @@ import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath } from '../../lib/otp.ts';
 import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
-import { bashExe, bashPath, exe, fetchAsset, installerFlags, IS_WIN, loadCandidate, pathWith, supersededInstall, verifiedArchive } from '../../lib/install.ts';
+import { bashExe, bashPath, exe, fetchReleaseAsset, installerFlags, IS_WIN, loadCandidate, pathWith, supersededInstall, verifiedArchive } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
 import { hostTarget } from '../../lib/targets.ts';
 import { findOnPath } from '../../lib/proc.ts';
 
-/** install.sh as the release publishes it, checked against its published .sha256. */
-async function getInstaller(uat: Uat, local: string | undefined, url: string): Promise<string> {
+/**
+ * install.sh as the release publishes it, checked against its published .sha256. A failed
+ * fetch from a rolling release (edge, nightly) is `infra`, not `toolchain` (BT-5586).
+ */
+async function getInstaller(uat: Uat, tag: string, local: string | undefined, url: string): Promise<string> {
   const dest = join(uat.env.tmp, 'install.sh');
   if (local) await copyFile(local, dest);
-  else await fetchAsset(url, dest);
+  else await fetchReleaseAsset(test.info(), tag, url, dest);
   const sums = join(uat.env.tmp, 'install.sh.sha256');
-  await fetchAsset(`${url}.sha256`, sums);
+  await fetchReleaseAsset(test.info(), tag, `${url}.sha256`, sums);
   const want = (await readFile(sums, 'utf8')).trim().split(/\s+/)[0];
   expect((await sha256File(dest)).sha256, 'install.sh must match its published .sha256').toBe(want);
   return dest;
@@ -49,7 +52,7 @@ test('J1: install.sh installs the candidate, doctor is healthy, --uninstall remo
   let installer = '';
 
   await uat.step('install.sh is the published asset and matches its .sha256', async () => {
-    installer = await getInstaller(uat, cand.installerLocal, cand.installerUrl);
+    installer = await getInstaller(uat, cand.tag, cand.installerLocal, cand.installerUrl);
   });
 
   await uat.step(`install.sh ${installerFlags(cand.tag).join(' ')} --prefix`, async () => {
@@ -174,7 +177,7 @@ test('J1: the documented OTP install provides a supported erl', { tag: ['@max-ot
 /** The published installer and the candidate, as the first J1 test gets them. */
 async function withInstaller(uat: Uat): Promise<{ cand: Awaited<ReturnType<typeof loadCandidate>>; installer: string }> {
   const cand = await loadCandidate(hostTarget());
-  return { cand, installer: await getInstaller(uat, cand.installerLocal, cand.installerUrl) };
+  return { cand, installer: await getInstaller(uat, cand.tag, cand.installerLocal, cand.installerUrl) };
 }
 
 /** `install.sh <channel flag> --prefix <prefix>`; the caller asserts on the result. */

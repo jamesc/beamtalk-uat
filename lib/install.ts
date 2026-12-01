@@ -11,6 +11,7 @@ import { basename, delimiter, join } from 'node:path';
 import { Manifest, type TargetName } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
 import type { Uat } from './index.ts';
+import { annotateFailureClass, type Annotation } from './classify.ts';
 import { sidecarHash } from './resolve.ts';
 import { extractArchive, uatDir } from './toolchain.ts';
 
@@ -47,6 +48,23 @@ export async function fetchAsset(url: string, dest: string): Promise<void> {
 }
 
 export const RELEASES = 'https://github.com/jamesc/beamtalk/releases';
+
+/**
+ * {@link fetchAsset} for an asset of release `tag`, from inside a test (BT-5586). A rolling
+ * release (`edge`, `nightly`) is republished under its readers' feet, so for a moment an
+ * asset can be missing or answer a non-2xx (install.sh retries for the same reason,
+ * BT-5337). A failed fetch of a rolling tag's asset is therefore classed `infra`: triage
+ * re-runs it once and files nothing. A version tag is final, so a failure there keeps the
+ * default class. No retry: the error is rethrown unchanged.
+ */
+export async function fetchReleaseAsset(info: { annotations: Annotation[] }, tag: string, url: string, dest: string): Promise<void> {
+  try {
+    await fetchAsset(url, dest);
+  } catch (e) {
+    if (isRollingTag(tag)) annotateFailureClass(info, 'infra');
+    throw e;
+  }
+}
 
 /** install.sh's documented channel flag for a release tag. */
 export function installerFlags(tag: string): string[] {
