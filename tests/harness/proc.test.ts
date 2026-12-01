@@ -24,7 +24,7 @@ import {
 } from '../../lib/proc.ts';
 import { copyFile, mkdir, mkdtemp, symlink, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 const node = process.execPath;
 // Parent that starts a grandchild, prints the grandchild's pid, then idles.
@@ -122,6 +122,22 @@ test.describe('env isolation', () => {
     } finally {
       await env.dispose();
       for (const k of ['GH_TOKEN', 'BEAMTALK_SOMETHING', 'RELEASE_COOKIE', 'ERL_AFLAGS']) delete process.env[k];
+    }
+  });
+
+  test('addToPath puts directories first on every later child PATH, the latest call first (BT-5636)', async () => {
+    const env = await UatEnv.create({ bin: join('/opt', 'bt', 'bin', 'beamtalk') });
+    try {
+      const path = () => {
+        const c = env.childEnv();
+        return c[Object.keys(c).find((k) => k.toUpperCase() === 'PATH')!]!.split(delimiter);
+      };
+      env.addToPath(join('/h', '.asdf', 'shims'));
+      expect(path().slice(0, 2)).toEqual([join('/h', '.asdf', 'shims'), join('/opt', 'bt', 'bin')]);
+      env.addToPath('/a', '/b');
+      expect(path().slice(0, 4)).toEqual(['/a', '/b', join('/h', '.asdf', 'shims'), join('/opt', 'bt', 'bin')]);
+    } finally {
+      await env.dispose();
     }
   });
 

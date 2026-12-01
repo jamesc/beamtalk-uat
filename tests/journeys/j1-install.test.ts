@@ -22,7 +22,7 @@
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath } from '../../lib/otp.ts';
+import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedPath, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath, resolveDocumentedPath } from '../../lib/otp.ts';
 import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
 import { bashExe, bashPath, exe, fetchReleaseAsset, installerFlags, IS_WIN, loadCandidate, pathWith, supersededInstall, supersededInstaller, verifiedArchive, candidateInstaller, type CandidateInstaller } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
@@ -164,8 +164,30 @@ test('J1: the documented OTP install provides a supported erl', { tag: ['@max-ot
       expect(r.code, r.stdout + r.stderr).toBe(0);
     }, { timeoutMs: 1_520_000 });
   }
+  // The docs' shell-profile line: what the install puts first on PATH (BT-5636). Every later
+  // child, the two checks below included, then sees the PATH a user following the docs has.
+  const pathEntries = documentedPath(target, major, uat.env.home, uat.env.childEnv());
+  if (pathEntries.length) {
+    await uat.step(`documented PATH: ${pathEntries.map((e) => ('dir' in e ? e.dir : e.note)).join(', ')} first`, async () => {
+      try {
+        uat.env.addToPath(...(await resolveDocumentedPath(pathEntries, (cmd, args) => uat.run(cmd, args, { timeoutMs: 60_000 }))));
+      } catch (e) {
+        const r = (e as { result?: Parameters<typeof documentedStepClass>[0] }).result;
+        annotateFailureClass(test.info(), r ? (documentedStepClass(r) ?? 'docs') : 'infra');
+        throw e;
+      }
+    });
+  }
   await uat.step(`erl reports OTP ${major}`, async () => {
-    expect(await detectOtpMajor(uat.env.childEnv())).toBe(major);
+    // From the sandbox's work dir, as a user's shell would be: run from the repo, the shims
+    // would take the repo's own .tool-versions instead of the version `asdf set -u` chose.
+    // No beamtalk runs here: a red is the documented install not giving that erl (`docs`).
+    try {
+      expect(await detectOtpMajor(uat.env.childEnv(), { cwd: uat.env.work })).toBe(major);
+    } catch (e) {
+      annotateFailureClass(test.info(), 'docs');
+      throw e;
+    }
   });
   // The runner already has an OTP of this major (setup-beam), so the step above alone cannot
   // tell the documented install from it: the erl a user's PATH finds must be the documented

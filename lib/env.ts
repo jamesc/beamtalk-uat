@@ -130,6 +130,14 @@ export class UatEnv {
     return allocatePort();
   }
 
+  /**
+   * Put `dirs` first on every later child's PATH, as a user's shell profile does after an
+   * install (J1's documented OTP install, BT-5636). Earlier calls stay behind later ones.
+   */
+  addToPath(...dirs: string[]): void {
+    this.extraPath.unshift(...dirs);
+  }
+
   /** The environment handed to every child process. */
   childEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
     const out: NodeJS.ProcessEnv = {};
