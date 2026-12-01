@@ -20,6 +20,7 @@ import { workspaceRecords } from './signals.ts';
 import {
   Proc,
   Transcript,
+  type Tracked,
   findProcessesMentioning,
   realEpmd,
   type EpmdClient,
@@ -42,7 +43,7 @@ export const TEARDOWN_TIMEOUT_MS = 120_000;
 
 
 export class Uat {
-  readonly procs: Proc[] = [];
+  readonly procs: Tracked[] = [];
   /** Private epmd ports handed out by {@link privateEpmd}; teardown checks and kills each. */
   readonly epmdPorts: number[] = [];
   constructor(
