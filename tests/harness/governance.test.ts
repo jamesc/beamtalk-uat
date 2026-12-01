@@ -71,11 +71,25 @@ test('deleting an expect.<member>( line fires (soft, poll, configure, generics) 
     'expect.configure({ timeout: 1 })(1).toBe(1);',
     'expect.soft<number>(1).toBe(1);',
     'expect<number>(1).toBe(1);',
+    'expect<() => void>(fn).toThrow();',
+    'expect.soft<Record<string, () => void>>(x).toEqual(y);',
+    'expect?.(1).toBe(1);',
+    "expect['soft'](1).toBe(1);",
+    'expect["poll"](() => 1).toBe(1);',
   ]) {
     const base = SPEC.replace('    expect(1).toBe(1);\n', `    ${line}\n`);
     const head = base.replace(`    ${line}\n`, '');
     expect(fixture({ 'tests/x.test.ts': base }, { 'tests/x.test.ts': head }), line).toEqual(['deleted-assertion']);
   }
+});
+
+test('deleting an expect chain split across lines fires (await expect / .poll( / .toMatch(, BT-5496)', () => {
+  const block = '    await expect\n      .poll(() => read(), { timeout: 5_000 })\n      .toMatch(/ok/);\n';
+  const base = SPEC.replace('    expect(1).toBe(1);\n', block);
+  const head = base.replace(block, '');
+  const fired = fixture({ 'tests/x.test.ts': base }, { 'tests/x.test.ts': head });
+  expect(fired.length).toBeGreaterThan(0);
+  expect(new Set(fired)).toEqual(new Set(['deleted-assertion']));
 });
 
 test('changing an expect.soft( line fires; moving it does not (BT-5496)', () => {
