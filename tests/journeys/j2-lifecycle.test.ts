@@ -49,7 +49,6 @@ const SMOKE_TEST = `TestCase subclass: SmokeTest
 `;
 
 test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
-  await uat.privateEpmdForAll();
   const dir = await scaffold(uat, 'lifecycle');
 
   await uat.step('fmt-check is clean on the scaffold', async () => {
@@ -62,6 +61,7 @@ test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async
     expect(r.code, r.stdout + r.stderr).toBe(0);
   }, BUILD);
 
+  await uat.privateEpmdForAll(); // just before `test`, which runs the suite on a BEAM (lib/node.ts)
   await uat.step('test passes on the scaffold', async () => {
     const r = await uat.bt(['test'], { cwd: dir, ...SLOW });
     expect(r.code, r.stdout + r.stderr).toBe(0);

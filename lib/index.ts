@@ -155,10 +155,12 @@ export class Uat {
     // the process scan below kills it, which would take its registration with it. (A test that
     // never moved, J7 until BT-5627, keeps its workspaces on the shared epmd by design.)
     const sharedEnv = this.env.childEnv({ ERL_EPMD_PORT: undefined });
+    // One look at the shared epmd serves this check and the prefix check after the scan.
+    const shared = await this.epmd.names(sharedEnv);
+    if (shared.missing) leaks.push(`cannot check epmd: ${shared.raw}`);
     if (this.env.childDefault('ERL_EPMD_PORT') !== undefined) {
       const ownWorkspaces = new Set(workspaceRecords(this.env.home).map((w) => w.nodeName.split('@')[0]!));
-      const found = await this.epmd.names(sharedEnv);
-      for (const n of found.names) {
+      for (const n of shared.names) {
         if (!ownWorkspaces.has(n)) continue;
         leaks.push(`workspace node registered on the shared epmd, not this test's private one (BT-5396): ${n}`);
         await this.epmd.stop(n, sharedEnv);
@@ -173,9 +175,8 @@ export class Uat {
     }
     for (const p of this.procs) if (p.pid && isAlive(p.pid) && !p.exited) leaks.push(`process ${p.pid} survived kill`);
     // epmd registrations carrying this test's unique node-name prefix, on the shared epmd
-    // (never a private default this test set).
-    const shared = await this.epmd.names(sharedEnv);
-    if (shared.missing) leaks.push(`cannot check epmd: ${shared.raw}`);
+    // (never a private default this test set). A node that registered between the look above
+    // and the process scan carries the prefix and is killed by that scan anyway.
     for (const n of shared.names) {
       if (n.startsWith(`${this.env.id}_`)) {
         leaks.push(`epmd registration left behind: ${n}`);
