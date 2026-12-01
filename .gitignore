@@ -10,3 +10,6 @@ node_modules/
 /playwright-report/
 /.uat/
 *.tsbuildinfo
+
+# scripts/gate-verdict.ts writes this into the cwd
+/verdict.json

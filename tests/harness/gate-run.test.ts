@@ -206,6 +206,9 @@ test('completeness is not judged until every shard reported, nor for a grepped l
   // a grepped leg ran a subset on purpose
   const g = (l: PlannedLeg) => ({ ...l, grep: '@max-otp' });
   expect(sharded([shard(g(SH1), ['incubating one']), shard(g(SH2), ['advisory one'])], { planned: [g(SH1), g(SH2)] }).failures).toEqual([]);
+  // a grepped leg of the same role does not switch the whole-project leg's check off
+  const extra: PlannedLeg = { ...LINUX, shard: 1, shards: 1, grep: '@max-otp' };
+  expect(sharded([shard(SH1, ['incubating one']), shard(SH2, ['advisory one']), shard(extra, ['blocking one'])], { planned: [SH1, SH2, extra] }).result).toBe('failure');
   // an artifact written before BT-5428 has no `results`
   const old = (f: RunInputs['found'][number]) => ({ ...f, result: { ...f.result!, results: undefined } });
   expect(sharded([old(shard(SH1, ['incubating one'])), old(shard(SH2, ['advisory one']))]).failures).toEqual([]);

@@ -348,12 +348,17 @@ export function runVerdict(i: RunInputs): RunVerdict {
     const { targets, dirs, exclude } = i.completeness;
     const inScope = legScope({ dirs, exclude });
     const roles = new Map<string, PlannedLeg[]>();
-    for (const leg of i.planned) roles.set(`${leg.target}/${leg.otp_role}`, [...(roles.get(`${leg.target}/${leg.otp_role}`) ?? []), leg]);
+    // One group per (target, role, grep): a grepped leg of the same role must not switch the
+    // whole-project leg's check off.
+    for (const leg of i.planned) {
+      const k = `${leg.target}/${leg.otp_role}/${leg.grep ?? ''}`;
+      roles.set(k, [...(roles.get(k) ?? []), leg]);
+    }
     for (const shards of roles.values()) {
       const first = shards[0]!;
       // Only a leg that ran its whole project, on more than one shard (one shard is `complete`
       // itself), and only once every shard reported a result that lists its tests.
-      if (shards.length < 2 || shards.some((l) => l.grep)) continue;
+      if (shards.length < 2 || first.grep || shards.length !== (first.shards ?? shards.length)) continue;
       const results = shards.map((l) => newest.get(legName(l))?.result);
       if (results.some((r) => !r?.results)) continue;
       const seen = new Set(results.flatMap((r) => Object.keys(r!.results!)));
