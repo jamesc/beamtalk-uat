@@ -14,11 +14,17 @@
  * A superseded or skipped run sends nothing. A manual run and the weekly run send nothing
  * either: they are not candidates.
  *
+ * Once a private security test is `blocking` (BT-5433), a release candidate's result also folds in
+ * its security verdict, tied to it by the payload's `sha` (lib/security-tie.ts): absent results
+ * are `inconclusive`. When they arrive after the candidate's run completed, handshake.yml plans
+ * the candidate's handshake again with them and sends a fresh `uat-gate`.
+ *
  * Pure: the workflow does the HTTP with tokens read by name (scripts/handshake.ts).
  */
 import { z } from 'zod';
 import { ArtifactPayload, UatGatePayload, type Channel } from '../schemas/index.ts';
 import { RunResult } from './gate-result.ts';
+import { combineResults, type SecurityGate } from './security-results.ts';
 
 /**
  * Channels whose gate runs post a `uat/<channel>/<version>` status. Not `edge`: the edge
@@ -76,7 +82,16 @@ export function statusContext(channel: Channel, version: string): string {
  * Gate run's conclusion: `success` is sent only for a run that concluded `success` (what
  * promote.yml checks), so a run that failed outside the verdict is `inconclusive`.
  */
-export function planHandshake(ev: { eventName: string; action?: string; payload: unknown; result: string; runId: number; runConclusion: string }): HandshakePlan {
+export function planHandshake(ev: {
+  eventName: string;
+  action?: string;
+  payload: unknown;
+  result: string;
+  runId: number;
+  runConclusion: string;
+  /** The candidate's security verdict (lib/security-results.ts securityGate); release only. */
+  security?: SecurityGate;
+}): HandshakePlan {
   if (ev.eventName !== 'repository_dispatch' || ev.action !== 'beamtalk-artifact') {
     return { skip: `not a beamtalk-artifact dispatch (${ev.eventName}${ev.action ? ` ${ev.action}` : ''}): nothing to hand back` };
   }
@@ -95,6 +110,11 @@ export function planHandshake(ev: { eventName: string; action?: string; payload:
   if (result === 'success' && ev.runConclusion !== 'success') {
     result = 'inconclusive';
     plan.note = `the gate result is success but the run concluded ${ev.runConclusion}: sent as inconclusive`;
+  }
+  if (p.channel === 'release' && ev.security?.gating) {
+    const combined = combineResults(result, ev.security);
+    if (combined !== result) plan.note = [plan.note, `the gate result is ${result}, but ${ev.security.why}: sent as ${combined}`].filter(Boolean).join('; ');
+    result = combined;
   }
   if (STATUS_CHANNELS.includes(p.channel)) {
     plan.status = { context: statusContext(p.channel, p.version), state: STATE[result], description: DESCRIPTION[result] };

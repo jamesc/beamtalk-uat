@@ -34,10 +34,12 @@
 #   security-dispatch   (BT-5320, ADR § 7) for a release or nightly `beamtalk-artifact` payload,
 #            starts the PRIVATE security run: repository_dispatch `beamtalk-artifact` (the same
 #            payload) to jamesc/beamtalk-uat-security. Skips cleanly without its token.
-#   security-results    (BT-5320) a `security-results` dispatch FROM that private run: pass,
-#            fail or skip per security test ID, nothing else (schemas/dispatch.ts). Checked
-#            against targets.toml [[security.test]]; only a blocking red fails it. No other job
-#            runs for that event. Never quote a security red anywhere public (CLAUDE.md).
+#   security-results    (BT-5320) a `security-results` dispatch FROM that private run: the
+#            candidate's sha (BT-5433) and pass, fail or skip per security test ID, nothing else
+#            (schemas/dispatch.ts). Checked against targets.toml [[security.test]]; only a
+#            blocking red fails it. Recorded for handshake.yml and graduate.yml, which tie it to
+#            the candidate by sha. No other job runs for that event. Never quote a security red
+#            anywhere public (CLAUDE.md).
 #
 # Triggers
 #   repository_dispatch `beamtalk-artifact`  the ADR § 3 payload (edge/nightly/release)
@@ -546,9 +548,13 @@ jobs:
           echo "started the private security run"
 
   # BT-5320: the private security run's results. Data only (schemas/dispatch.ts
-  # SecurityResultsPayload, strict: run_id and pass|fail|skip per ID). Checked against
-  # targets.toml [[security.test]]: an unlisted or missing ID is a contract error; only a
-  # BLOCKING red fails the job. The summary shows ID, category, status and outcome, nothing else.
+  # SecurityResultsPayload, strict: run_id, the candidate's sha and pass|fail|skip per ID).
+  # Checked against targets.toml [[security.test]]: an unlisted or missing ID is a contract
+  # error; only a BLOCKING red fails the job. The summary shows ID, category, status and outcome,
+  # nothing else. BT-5433: the job records the validated payload (re-serialised from the parsed
+  # data, never the raw dispatch) as the `security-results` artifact, so handshake.yml and
+  # graduate.yml tie the results to their candidate by its sha (lib/security-tie.ts). A payload
+  # that fails the schema records nothing.
   security-results:
     name: Security results (pass/fail per ID)
     if: github.event_name == 'repository_dispatch' && github.event.action == 'security-results'
@@ -568,4 +574,13 @@ jobs:
       - name: Check the results against targets.toml
         env:
           PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
+          RECORD_DIR: security-record
         run: npx tsx scripts/security-results.ts
+      - name: Record the results for the candidate's sha
+        if: always() && hashFiles('security-record/security-results.json') != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: security-results
+          path: security-record/security-results.json
+          retention-days: 90
+          if-no-files-found: error

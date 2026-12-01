@@ -8,13 +8,17 @@
 // Reads the last completed NIGHTLY gate runs (their `gate-result-*` artifacts), and
 // for every (test, target) that was green in GRADUATION_STREAK consecutive nightlies
 // flips targets.toml to `blocking`. Prints the graduations; graduate.yml opens the PR.
+// BT-5433: a `[[security.test]]` ID graduates the same way, counted by sha: each nightly's
+// candidate sha (its handshake input) against the private results recorded for that sha
+// (lib/security-tie.ts securityHistory). Every artifact is read as data and Zod-checked.
 // It only ever makes the gate stricter. Demotion is weakening and is never done here.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GateResult } from '../../lib/gate-result.ts';
-import { applyGraduations, findGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
+import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
+import { ghGateRunsApi, securityHistory } from '../../lib/security-tie.ts';
 import { TARGETS_TOML } from '../../lib/targets.ts';
 
 const gh = (args: string[]) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -73,9 +77,14 @@ const text = readFileSync(TARGETS_TOML, 'utf8');
 const history = nightlyHistory(GRADUATION_STREAK);
 console.log(`nightly runs with results: ${history.length} (need ${GRADUATION_STREAK})`);
 const grads = findGraduations(text, history);
-if (grads.length === 0) {
+// Security IDs (BT-5433): a pending newest night (results not in yet) does not count either way.
+const nights = await securityHistory(ghGateRunsApi(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat'), GRADUATION_STREAK + 3);
+console.log(`nightly runs for the security tests: ${nights.length}, ${nights.filter((n) => n.results).length} with results`);
+const secGrads = findSecurityGraduations(text, nights);
+if (grads.length === 0 && secGrads.length === 0) {
   console.log('nothing to graduate');
   process.exit(0);
 }
 for (const g of grads) console.log(`graduate: ${g.id} on ${g.target}`);
-if (!dry) writeFileSync(TARGETS_TOML, applyGraduations(text, grads));
+for (const id of secGrads) console.log(`graduate: ${id} (security)`);
+if (!dry) writeFileSync(TARGETS_TOML, applySecurityGraduations(applyGraduations(text, grads), secGrads));
