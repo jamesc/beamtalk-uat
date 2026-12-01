@@ -24,6 +24,11 @@ const STRIP = [
   /^ACTIONS_/,
   /^NODE_OPTIONS$/,
   /^npm_/i,
+  // Playwright's worker sets FORCE_COLOR=1, and a colour library lets it win over our
+  // NO_COLOR=1: the toolchain would then print ANSI codes no user piping stderr sees
+  // (BT-5634, BT-5635, BT-5638). A test that wants colour passes it explicitly.
+  /^FORCE_COLOR$/,
+  /^CLICOLOR_FORCE$/,
 ];
 
 const usedPorts = new Set<number>();
