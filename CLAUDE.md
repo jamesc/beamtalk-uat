@@ -369,7 +369,7 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
   that port, and the workspace node honours it. Keep its leak checks scoped to its own workspaces
   as well (`lib/signals.ts` `runningWorkspaces`, `lib/project.ts` `remainingWorkspaceProcs`); for
   such a test the teardown reports a workspace of its HOME registered on the shared epmd as a
-  leak. J7 is still on the shared epmd until BT-5627 moves it. Tag `@fast` for the edge-fast/macOS-hourly
+  leak. Tag `@fast` for the edge-fast/macOS-hourly
   set (contracts, J1, J2, J4) and `@max-otp` for linux's max-major leg.
 - A new gated test needs a `[[test]]` entry in `targets.toml` (`incubating`). The
   harness self-test `every test in the gated project is listed` enforces it.

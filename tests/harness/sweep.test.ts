@@ -128,7 +128,7 @@ test('a workspace of this test\'s HOME registered on the shared epmd is a leak (
   }
 });
 
-test('a test that never called privateEpmdForAll (J7 until BT-5627) keeps its workspaces on the shared epmd: not a BT-5396 leak', async () => {
+test('a test that never called privateEpmdForAll keeps its workspaces on the shared epmd: not a BT-5396 leak', async () => {
   const { mkdir, writeFile } = await import('node:fs/promises');
   const epmd = new FakeEpmd();
   const uat = await makeUat(epmd);

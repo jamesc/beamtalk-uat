@@ -209,14 +209,30 @@ export async function docker(uat: Uat, args: string[], timeoutMs = 60_000) {
   return uat.run('docker', args, { timeoutMs });
 }
 
+/** The IDE container's name for this test (attributable, and known before it starts, for cleanup). */
+export const ideContainerName = (uat: Uat): string => `${uat.env.id}-j7-ide`;
+
+/**
+ * The image's env file lines. Under `uat.privateEpmdForAll()` the container (`--network host`,
+ * so its node talks to the host's epmd) gets the test's private epmd port, so it finds the
+ * workspace where the workspace registered (BT-5627). Not a secret, unlike the cookie.
+ */
+export function ideImageEnvLines(opts: { secretKeyBase: string; port: number; node: string; cookie: string; epmdPort?: string }): string[] {
+  return [
+    `SECRET_KEY_BASE=${opts.secretKeyBase}`,
+    `PORT=${opts.port}`,
+    'BT_ATTACH_BIND_IP=127.0.0.1',
+    `BT_WORKSPACE_NODE=${opts.node}`,
+    `BT_WORKSPACE_COOKIE=${opts.cookie}`,
+    ...(opts.epmdPort === undefined ? [] : [`ERL_EPMD_PORT=${opts.epmdPort}`]),
+  ];
+}
+
 /**
  * The candidate image against the installed workspace on this host: `--network host` so the
  * distribution link stays on loopback, bound to 127.0.0.1 with no OIDC, nothing published.
  * The cookie goes in through an env file, never argv (it is a secret; argv shows in `ps`).
  */
-/** The IDE container's name for this test (attributable, and known before it starts, for cleanup). */
-export const ideContainerName = (uat: Uat): string => `${uat.env.id}-j7-ide`;
-
 export async function startIdeImage(
   uat: Uat,
   image: string,
@@ -228,13 +244,13 @@ export async function startIdeImage(
   const envFile = join(uat.env.tmp, 'ide.env');
   await writeFile(
     envFile,
-    [
-      `SECRET_KEY_BASE=${randomBytes(48).toString('base64')}`,
-      `PORT=${port}`,
-      'BT_ATTACH_BIND_IP=127.0.0.1',
-      `BT_WORKSPACE_NODE=${ws.node}`,
-      `BT_WORKSPACE_COOKIE=${ws.cookie}`,
-    ].join('\n') + '\n',
+    ideImageEnvLines({
+      secretKeyBase: randomBytes(48).toString('base64'),
+      port,
+      node: ws.node,
+      cookie: ws.cookie,
+      epmdPort: uat.env.childDefault('ERL_EPMD_PORT'),
+    }).join('\n') + '\n',
     { mode: 0o600 },
   );
   // No --rm: a container that exits at boot keeps its logs for the error; stop() removes it.
