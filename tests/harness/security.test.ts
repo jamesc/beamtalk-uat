@@ -85,7 +85,8 @@ test('scripts/security-results.ts: green for an incubating red, red for a contra
   const all = Object.fromEntries(loadTargets().security.test.map((t) => [t.id, 'pass']));
   const run = (payload: unknown) => {
     try {
-      return { code: 0, out: execFileSync('npx', ['tsx', 'scripts/security-results.ts'], { cwd: ROOT, env: { ...process.env, PAYLOAD_JSON: JSON.stringify(payload), GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' }) };
+      // node itself, not `npx` (npx.cmd on Windows: execFileSync cannot start it without a shell)
+      return { code: 0, out: execFileSync(process.execPath, ['--import', 'tsx', 'scripts/security-results.ts'], { cwd: ROOT, env: { ...process.env, PAYLOAD_JSON: JSON.stringify(payload), GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' }) };
     } catch (e) {
       const err = e as { status: number; stdout: string };
       return { code: err.status, out: err.stdout };
