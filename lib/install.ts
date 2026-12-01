@@ -49,21 +49,73 @@ export async function fetchAsset(url: string, dest: string): Promise<void> {
 
 export const RELEASES = 'https://github.com/jamesc/beamtalk/releases';
 
-/**
- * {@link fetchAsset} for an asset of release `tag`, from inside a test (BT-5586). A rolling
- * release (`edge`, `nightly`) is republished under its readers' feet, so for a moment an
- * asset can be missing or answer a non-2xx (install.sh retries for the same reason,
- * BT-5337). A failed fetch of a rolling tag's asset is therefore classed `infra`: triage
- * re-runs it once and files nothing. A version tag is final, so a failure there keeps the
- * default class. No retry: the error is rethrown unchanged.
- */
-export async function fetchReleaseAsset(info: { annotations: Annotation[] }, tag: string, url: string, dest: string): Promise<void> {
-  try {
-    await fetchAsset(url, dest);
-  } catch (e) {
-    if (isRollingTag(tag)) annotateFailureClass(info, 'infra');
-    throw e;
+/** A release-asset fetch that failed: its HTTP status, or none for a network error or abort. */
+export class AssetFetchError extends Error {
+  constructor(
+    public readonly url: string,
+    public readonly status?: number,
+    cause?: unknown,
+  ) {
+    super(status === undefined ? `GET ${url}: ${(cause as Error | undefined)?.message ?? 'network error'}` : `GET ${url}: ${status}`);
+    this.name = 'AssetFetchError';
   }
+}
+
+/** Bounds for {@link fetchReleaseAsset}, well inside a step's 60 s hang guard. */
+export const RELEASE_FETCH = { fetchMs: 20_000, probeDelayMs: 3_000, probeMs: 10_000 } as const;
+
+/**
+ * Whether a failed fetch of a rolling release's asset was transient (BT-5586). A network
+ * error or abort, a 5xx, a 429 or a non-standard status (>= 600, e.g. the 618 seen while
+ * `edge` was republished) is transient. Any other status (a 404 in particular) is transient
+ * only if the asset can be fetched when probed again a moment later: a republish leaves
+ * an asset missing for seconds (install.sh retries for the same reason, BT-5337), while an
+ * asset the release stopped publishing stays missing and must stay a red.
+ */
+export function transientStatus(status: number | undefined): boolean | 'probe' {
+  if (status === undefined || status >= 500 || status === 429) return true;
+  return 'probe';
+}
+
+/**
+ * {@link fetchAsset} for an asset of release `tag`, from inside a test (BT-5586). On a
+ * rolling tag (`edge`, `nightly`), a failure that {@link transientStatus} shows to be
+ * transient is classed `infra`: triage re-runs it once and files nothing. A failure that
+ * persists (the asset is still missing when probed) and any failure on a version tag keep
+ * the default class. The fetch is bounded so a stall ends here, not in the step's hang
+ * guard. No retry: the probe only decides the class, and the error is rethrown unchanged.
+ */
+export async function fetchReleaseAsset(
+  info: { annotations: Annotation[] },
+  tag: string,
+  url: string,
+  dest: string,
+  limits: { fetchMs: number; probeDelayMs: number; probeMs: number } = RELEASE_FETCH,
+): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(limits.fetchMs) });
+  } catch (e) {
+    const err = new AssetFetchError(url, undefined, e);
+    if (isRollingTag(tag)) annotateFailureClass(info, 'infra');
+    throw err;
+  }
+  if (res.ok) {
+    await writeFile(dest, Buffer.from(await res.arrayBuffer()));
+    return;
+  }
+  const err = new AssetFetchError(url, res.status);
+  if (isRollingTag(tag)) {
+    let transient = transientStatus(res.status);
+    if (transient === 'probe') {
+      await new Promise((r) => setTimeout(r, limits.probeDelayMs));
+      transient = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(limits.probeMs) })
+        .then((p) => p.ok)
+        .catch(() => false);
+    }
+    if (transient) annotateFailureClass(info, 'infra');
+  }
+  throw err;
 }
 
 /** install.sh's documented channel flag for a release tag. */

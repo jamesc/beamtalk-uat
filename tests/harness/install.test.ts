@@ -184,57 +184,97 @@ test('reclassAfterSuperseded overrides only superseded, so a later red files (BT
   expect(classify(later.annotations)).toBe('superseded');
 });
 
-test('fetchReleaseAsset: a failed fetch of a rolling tag asset is infra, of a version tag keeps the default; no retry (BT-5586)', async () => {
-  const { fetchReleaseAsset, RELEASES } = await import('../../lib/install.ts');
+test('fetchReleaseAsset: a transient failure on a rolling tag is infra; a persistent 404 or a version tag keeps the default; no retry (BT-5586)', async () => {
+  const { fetchReleaseAsset, RELEASES, transientStatus } = await import('../../lib/install.ts');
   const { classify } = await import('../../lib/classify.ts');
-  const { mkdtempSync } = await import('node:fs');
+  const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const dir = mkdtempSync(join(tmpdir(), 'btuat-fetch-'));
   const realFetch = globalThis.fetch;
-  let calls = 0;
-  const serve = (r: () => Response | Promise<Response>) => {
-    calls = 0;
-    globalThis.fetch = (async () => {
-      calls++;
-      return r();
+  const fast = { fetchMs: 500, probeDelayMs: 10, probeMs: 500 };
+  const url = (tag: string) => `${RELEASES}/download/${tag}/install.sh`;
+  /** A response with any status (a real Response refuses statuses outside 200-599). */
+  const status = (n: number) => ({ ok: n >= 200 && n < 300, status: n, arrayBuffer: async () => new ArrayBuffer(0) }) as unknown as Response;
+  let gets = 0;
+  let heads = 0;
+  /** GET answers `get`; the later HEAD probe answers `head`. */
+  const serve = (get: () => Promise<Response> | Response, head: () => Promise<Response> | Response = () => status(404)) => {
+    gets = 0;
+    heads = 0;
+    globalThis.fetch = (async (_u: string, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        heads++;
+        return head();
+      }
+      gets++;
+      return get();
     }) as typeof fetch;
   };
   const info = () => ({ annotations: [] as { type: string; description?: string }[] });
   try {
-    // edge mid-republish: GitHub's download host answers a non-standard 618.
-    // (A real Response cannot carry 618, so this is the shape fetchAsset reads.)
-    serve(() => ({ ok: false, status: 618, arrayBuffer: async () => new ArrayBuffer(0) }) as unknown as Response);
-    const edge = info();
-    await expect(fetchReleaseAsset(edge, 'edge', `${RELEASES}/download/edge/install.sh`, join(dir, 'a'))).rejects.toThrow(/: 618$/);
-    expect(classify(edge.annotations)).toBe('infra');
-    expect(calls, 'no retry').toBe(1);
+    expect(transientStatus(undefined)).toBe(true);
+    expect(transientStatus(503)).toBe(true);
+    expect(transientStatus(429)).toBe(true);
+    expect(transientStatus(618)).toBe(true);
+    expect(transientStatus(404)).toBe('probe');
+    expect(transientStatus(403)).toBe('probe');
 
-    serve(() => new Response('', { status: 404 }));
-    const nightly = info();
-    await expect(fetchReleaseAsset(nightly, 'nightly', `${RELEASES}/download/nightly/install.sh`, join(dir, 'b'))).rejects.toThrow(/404/);
-    expect(classify(nightly.annotations)).toBe('infra');
+    // A non-standard status (an arbitrary one here; the run that motivated this got 618): infra, no probe.
+    serve(() => status(618));
+    const odd = info();
+    await expect(fetchReleaseAsset(odd, 'edge', url('edge'), join(dir, 'a'), fast)).rejects.toThrow(/: 618$/);
+    expect(classify(odd.annotations)).toBe('infra');
+    expect([gets, heads], 'one GET, no retry, no probe').toEqual([1, 0]);
 
-    // A network error on a rolling tag is infra too.
+    // 5xx on nightly: infra.
+    serve(() => status(503));
+    const five = info();
+    await expect(fetchReleaseAsset(five, 'nightly', url('nightly'), join(dir, 'b'), fast)).rejects.toThrow(/503/);
+    expect(classify(five.annotations)).toBe('infra');
+
+    // A network error, or a stall cut off by the bound: infra.
     serve(() => Promise.reject(new TypeError('fetch failed')));
     const net = info();
-    await expect(fetchReleaseAsset(net, 'edge', `${RELEASES}/download/edge/install.sh`, join(dir, 'c'))).rejects.toThrow(/fetch failed/);
+    await expect(fetchReleaseAsset(net, 'edge', url('edge'), join(dir, 'c'), fast)).rejects.toThrow(/fetch failed/);
     expect(classify(net.annotations)).toBe('infra');
+    globalThis.fetch = ((_u: string, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))) as typeof fetch;
+    const stall = info();
+    const t0 = Date.now();
+    await expect(fetchReleaseAsset(stall, 'edge', url('edge'), join(dir, 'd'), fast)).rejects.toThrow(/GET/);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(classify(stall.annotations)).toBe('infra');
 
-    // A version tag is final: a missing asset there is a real red (default class).
-    serve(() => new Response('', { status: 404 }));
+    // A 404 mid-republish: the asset is back when probed, so it was transient (infra).
+    serve(() => status(404), () => status(200));
+    const back = info();
+    await expect(fetchReleaseAsset(back, 'edge', url('edge'), join(dir, 'e'), fast)).rejects.toThrow(/404/);
+    expect(classify(back.annotations)).toBe('infra');
+    expect([gets, heads], 'one GET and one probe; the GET is not retried').toEqual([1, 1]);
+
+    // A 404 that persists (the release stopped publishing the asset): a real red, default class.
+    serve(() => status(404), () => status(404));
+    const gone = info();
+    await expect(fetchReleaseAsset(gone, 'edge', url('edge'), join(dir, 'f'), fast)).rejects.toThrow(/404/);
+    expect(gone.annotations).toEqual([]);
+    expect(classify(gone.annotations)).toBe('toolchain');
+
+    // A version tag is final: any failure keeps the default class, and nothing is probed.
+    serve(() => status(503), () => status(200));
     const pinned = info();
-    await expect(fetchReleaseAsset(pinned, 'v0.6.0', `${RELEASES}/download/v0.6.0/install.sh`, join(dir, 'd'))).rejects.toThrow(/404/);
-    expect(classify(pinned.annotations)).toBe('toolchain');
+    await expect(fetchReleaseAsset(pinned, 'v0.6.0', url('v0.6.0'), join(dir, 'g'), fast)).rejects.toThrow(/503/);
     expect(pinned.annotations).toEqual([]);
+    expect(heads).toBe(0);
 
-    // Success adds no class.
+    // Success writes the asset and adds no class.
     serve(() => new Response('#!/bin/sh\n'));
     const ok = info();
-    await fetchReleaseAsset(ok, 'edge', `${RELEASES}/download/edge/install.sh`, join(dir, 'e'));
+    await fetchReleaseAsset(ok, 'edge', url('edge'), join(dir, 'h'), fast);
     expect(ok.annotations).toEqual([]);
   } finally {
     globalThis.fetch = realFetch;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
