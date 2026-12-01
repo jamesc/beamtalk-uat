@@ -133,3 +133,43 @@ test('J1 classes its OTP provisioning: the documented install by documentedStepC
   // Both OTP-27 tests get their second OTP only through otherOtp.
   expect(src.match(/otherOtp\(uat, 27\)/g)).toHaveLength(2);
 });
+
+test('documentedErlRoots / isUnderAny: the erl on PATH must be the documented install, not the runner OTP (BT-5450, BT-5513)', async () => {
+  const { documentedErlRoots, isUnderAny } = await import('../../lib/otp.ts');
+  const { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  expect(documentedErlRoots('linux-x86_64', '/h')).toEqual([join('/h', '.asdf')]);
+  expect(documentedErlRoots('linux-x86_64', '/h', { ASDF_DATA_DIR: '/d' })).toEqual(['/d']);
+  expect(documentedErlRoots('macos-arm64', '/h')).toEqual(['/opt/homebrew', '/usr/local']);
+  expect(documentedErlRoots('windows-x86_64', 'C:\\h', { ProgramFiles: 'C:\\Program Files' })[0]).toMatch(/Program Files[\\/]Erlang OTP$/);
+
+  // asdf's shim and brew's bin are under their roots; setup-beam's erl and a sibling prefix are not.
+  expect(isUnderAny('/h/.asdf/shims/erl', ['/h/.asdf'], 'linux')).toBe(true);
+  expect(isUnderAny('/opt/homebrew/bin/erl', ['/opt/homebrew', '/usr/local'], 'darwin')).toBe(true);
+  expect(isUnderAny('/home/runner/work/_temp/.setup-beam/otp/bin/erl', ['/h/.asdf'], 'linux')).toBe(false);
+  expect(isUnderAny('/h/.asdf-other/bin/erl', ['/h/.asdf'], 'linux')).toBe(false);
+  expect(isUnderAny('C:\\PROGRAM FILES\\Erlang OTP\\bin\\erl.exe', ['C:\\Program Files\\Erlang OTP'], 'win32')).toBe(true);
+  expect(isUnderAny('D:\\a\\_temp\\.setup-beam\\otp\\bin\\erl.exe', ['C:\\Program Files\\Erlang OTP'], 'win32')).toBe(false);
+
+  // A symlink on PATH that resolves into the root counts (brew links bin/erl into its Cellar).
+  if (process.platform !== 'win32') {
+    const root = mkdtempSync(join(tmpdir(), 'btuat-erlroot-'));
+    mkdirSync(join(root, 'cellar', 'bin'), { recursive: true });
+    mkdirSync(join(root, 'elsewhere'));
+    writeFileSync(join(root, 'cellar', 'bin', 'erl'), '');
+    symlinkSync(join(root, 'cellar', 'bin', 'erl'), join(root, 'elsewhere', 'erl'));
+    expect(isUnderAny(join(root, 'elsewhere', 'erl'), [join(root, 'cellar')])).toBe(true);
+  }
+});
+
+test('J1 checks the erl on PATH is the documented install, classed docs, linked to BT-5513 (BT-5450)', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
+  const documented = /test\('J1: the documented OTP install provides a supported erl'[\s\S]*?\n\}\);/.exec(src)?.[0] ?? '';
+  expect(documented).toMatch(
+    /uat\.step\('the erl on PATH is the documented install\\'s'[\s\S]*?documentedErlRoots\(target, uat\.env\.home, env\)[\s\S]*?if \(!ok\) annotateFailureClass\(test\.info\(\), 'docs'\);\s*expect\(ok, /,
+  );
+  const toml = readFileSync(join(import.meta.dirname, '..', '..', 'targets.toml'), 'utf8');
+  const entry = /id = "journeys\/j1-install\.test\.ts::J1: the documented OTP install provides a supported erl"[\s\S]*?(?=\n\[\[)/.exec(toml)?.[0] ?? '';
+  expect(entry).toMatch(/^status = "incubating"$/m);
+  expect(entry).toMatch(/^issues = \["BT-5513"\]$/m);
+});

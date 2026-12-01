@@ -11,7 +11,7 @@
  *    because that install is part of what a user has.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -87,6 +87,41 @@ export function documentedStepClass(r: { code: number | null; stderr: string; ti
   if (r.code === 0) return undefined;
   if (r.timedOut || /^spawn error: /m.test(r.stderr)) return 'infra';
   return 'docs';
+}
+
+/**
+ * Where the documented OTP install for a target puts the `erl` a user then runs (J1,
+ * BT-5450): asdf's data dir in `home` on Linux (its shims or installs), Homebrew's prefixes
+ * on macOS, and the erlang.org installer's default directory on Windows. setup-beam's OTP
+ * (the runner's) is under none of them, so an `erl` found there proves the documented
+ * install is the one in use.
+ */
+export function documentedErlRoots(target: TargetName, home: string, env: NodeJS.ProcessEnv = {}): string[] {
+  switch (target) {
+    case 'linux-x86_64':
+      return [env.ASDF_DATA_DIR || join(home, '.asdf')];
+    case 'macos-arm64':
+    case 'macos-x86_64':
+      return ['/opt/homebrew', '/usr/local'];
+    case 'windows-x86_64':
+      return [join(env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', 'Erlang OTP')];
+  }
+}
+
+/** Whether `file` (or, when it is a symlink, what it resolves to) lies under one of `roots`. */
+export function isUnderAny(file: string, roots: string[], platform: NodeJS.Platform = process.platform): boolean {
+  const norm = (p: string) => {
+    const r = p.replace(/[\\/]+$/, '');
+    return platform === 'win32' ? r.replace(/\//g, '\\').toLowerCase() : r;
+  };
+  const sep = platform === 'win32' ? '\\' : '/';
+  const paths = [file];
+  try {
+    paths.push(realpathSync(file));
+  } catch {
+    // a missing file is checked by its name only
+  }
+  return paths.some((f) => roots.some((r) => norm(f).startsWith(norm(r) + sep)));
 }
 
 /** The key `PATH` has in `env` (`Path` on Windows), or `PATH` when there is none yet. */

@@ -22,7 +22,7 @@
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { detectOtpMajor, documentedInstall, documentedStepClass, findOtpBin, prependPath } from '../../lib/otp.ts';
+import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath } from '../../lib/otp.ts';
 import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
 import { bashExe, bashPath, exe, fetchAsset, installerFlags, IS_WIN, loadCandidate, pathWith, verifiedArchive } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
@@ -147,6 +147,17 @@ test('J1: the documented OTP install provides a supported erl', { tag: ['@max-ot
   }
   await uat.step(`erl reports OTP ${major}`, async () => {
     expect(await detectOtpMajor(uat.env.childEnv())).toBe(major);
+  });
+  // The runner already has an OTP of this major (setup-beam), so the step above alone cannot
+  // tell the documented install from it: the erl a user's PATH finds must be the documented
+  // install's. A red here is the docs not leaving a usable erl on PATH (`docs`; BT-5513).
+  await uat.step('the erl on PATH is the documented install\'s', async () => {
+    const env = uat.env.childEnv();
+    const erl = findOnPath('erl', env[pathKey(env)] ?? '');
+    const roots = documentedErlRoots(target, uat.env.home, env);
+    const ok = erl !== undefined && isUnderAny(erl, roots);
+    if (!ok) annotateFailureClass(test.info(), 'docs');
+    expect(ok, `erl on PATH is ${erl ?? 'missing'}; the documented install puts it under ${roots.join(' or ')}`).toBe(true);
   });
 });
 
