@@ -335,6 +335,20 @@ test('securityHistory: each nightly with ITS OWN private results, by sha and tim
   ]);
 });
 
+test('securityHistory: a skipped night does not cut short the window of the night before it', async () => {
+  const s = (n: number) => n.toString(16).padStart(40, '0');
+  const api = fakeApi([
+    gateRun(30, 'Gate · nightly · a', candidate('nightly', s(2))),
+    secRun(25, rec({ 'SEC-D01': 'pass' }, s(1))), // night 10's slow private run, after the skipped night
+    gateRun(20, 'Gate · nightly · skip', candidate('nightly', s(9)), 'skipped'),
+    gateRun(10, 'Gate · nightly · b', candidate('nightly', s(1))),
+  ]);
+  expect(await securityHistory(api, 10)).toEqual([
+    { runId: 30, sha: s(2), results: undefined },
+    { runId: 10, sha: s(1), results: { 'SEC-D01': 'pass' } },
+  ]);
+});
+
 test('securityGate counts what a gate result counts: an incubating test not reported yet never fails a release', () => {
   expect(securityGate(blocking(), rec({ 'SEC-L01': 'pass' }), SHA)).toMatchObject({ result: 'success' }); // SEC-D01 is incubating
   expect(securityGate(blocking(), rec({ 'SEC-L01': 'pass', 'SEC-D01': 'pass', 'SEC-D09': 'pass' }), SHA)).toMatchObject({ result: 'failure' }); // unlisted

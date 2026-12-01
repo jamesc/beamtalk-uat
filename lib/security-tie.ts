@@ -187,21 +187,24 @@ export const NIGHTLY_RUN_TITLE = /^Gate · nightly\b/;
 export async function securityHistory(api: GateRunsApi, limit: number): Promise<{ runId: number; sha?: string; results?: SecurityResultsPayload['results'] }[]> {
   const records = await listSecurityRecords(api); // newest first
   const nights: { runId: number; sha?: string; results?: SecurityResultsPayload['results'] }[] = [];
-  let newer = Infinity; // when the next (newer) nightly was created
+  let newer = Infinity; // when the next (newer) counted nightly was created
   for await (const run of gateRuns(api, (t) => NIGHTLY_RUN_TITLE.test(t))) {
     if (nights.length >= limit) break;
     const created = at(run.created_at);
     const window = [created, newer] as const;
-    newer = created;
     const attempt = await findHandshakeAttempt((p) => api.artifacts(run.id, p), run.run_attempt);
     const input = attempt === undefined ? undefined : HandshakeInput.safeParse(await api.readJson(run.id, `handshake-input-${attempt}`, 'handshake.json'));
     const payload = input?.success ? ArtifactPayload.safeParse(input.data.payload) : undefined;
     // No readable input is a red night, never a skipped one: it cannot be shown green.
     if (!input?.success || !payload?.success) {
       nights.push({ runId: run.id });
+      newer = created;
       continue;
     }
+    // A skipped or superseded run is not a night: it neither counts nor bounds an older night's
+    // window (that night's private results may land after it).
     if (input.data.result === 'skipped' || input.data.result === 'superseded') continue;
+    newer = created;
     const sha = payload.data.sha;
     const own = records.filter((r) => r.record.sha === sha && at(r.createdAt) >= window[0] && at(r.createdAt) < window[1]).at(-1); // the oldest
     nights.push({ runId: run.id, sha, results: own?.record.results });

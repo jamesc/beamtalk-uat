@@ -21,11 +21,10 @@
 # `[[security.test]]` in targets.toml is `blocking`, a release candidate's `uat-gate` folds in its
 # security verdict: the newest `security-results` record for the payload's sha recorded since the
 # candidate's run was created (gate.yml's `security-results` job), and `inconclusive` while there
-# is none. When the results arrive after
-# the candidate's run completed, their own `Gate · security results` run completes too: this
-# workflow then finds the candidate's run by that sha and sends a fresh `uat-gate` for it
-# (scripts/handshake-security.ts, lib/security-tie.ts). While every security test is
-# `incubating`, nothing changes.
+# is none. When the results arrive after the candidate's run completed, their own
+# `Gate · security results` run completes too: this workflow then finds the candidate's run by
+# that sha and sends a fresh `uat-gate` for it (scripts/handshake-security.ts,
+# lib/security-tie.ts). While every security test is `incubating`, nothing changes.
 #
 # SECRET (owner decision: one token), read by name: BEAMTALK_STATUS_TOKEN, fine-grained,
 # jamesc/beamtalk only, with Commit statuses: Read and write AND Contents: Read and write
