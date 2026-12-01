@@ -113,6 +113,8 @@ jobs:
           BEAMTALK_UAT_OTP_ROLE: min
           BEAMTALK_UAT_CHANNEL: edge
           BEAMTALK_UAT_TEST_DIRS: smoke
+          # No --grep, one shard: a blocking smoke test absent from the report did not run (gate.yml's pattern).
+          BEAMTALK_UAT_COMPLETE: 'true'
         run: npx tsx scripts/governance/gate-result.ts "$RUNNER_TEMP/smoke-report.json" "$RUNNER_TEMP/smoke-gate-result.json"
       # The fast-set journeys (J4 today) against edge too, so a harness change to the
       # journey libs meets a real toolchain before merge. Only `@fast`: the slow,

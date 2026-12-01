@@ -254,4 +254,8 @@ test('ci.yml: the required Smoke check decides by gate-result, so an incubating 
   expect(code).toContain('cp test-results/report.json "$RUNNER_TEMP/smoke-report.json"');
   for (const dirs of ['BEAMTALK_UAT_TEST_DIRS: smoke', 'BEAMTALK_UAT_TEST_DIRS: journeys']) expect(code).toContain(dirs);
   expect(code.match(/BEAMTALK_UAT_TARGET: linux-x86_64/g)?.length).toBe(2);
+  // The smoke run is un-grepped and unsharded, so it is complete: a blocking smoke test that is
+  // missing from the report fails the check (not only an explicitly skipped one).
+  const smokeGate = /- name: Smoke gate result[\s\S]*?run: npx tsx scripts\/governance\/gate-result\.ts[^\n]*/.exec(code)![0];
+  expect(smokeGate).toContain("BEAMTALK_UAT_COMPLETE: 'true'");
 });
