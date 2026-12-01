@@ -238,7 +238,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5434"]
 
 [[test]]
 id = "cli/build.test.ts::build compiles to BEAM bytecode under _build and reports progress on stderr only"
@@ -394,7 +394,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5438"]
 
 [[test]]
 id = "cli/lint.test.ts::lint --format json emits Zod-valid records on stdout and exits 1 on findings"
@@ -480,7 +480,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
-issues = ["BT-5370"]
+issues = ["BT-5370", "BT-5439"]
 
 [[test]]
 id = "cli/new.test.ts::a scaffolded library passes its own build and tests"
@@ -552,7 +552,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5442"]
 
 [[test]]
 id = "cli/type-coverage.test.ts::type-coverage --format json is one Zod-valid document that agrees with the text report"
@@ -888,7 +888,7 @@ id = "cli/check.test.ts::check -v keeps stdout empty, logging to stderr (BT-5371
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5435"]
 
 [[test]]
 id = "cli/check.test.ts::check accepts -v and -vv, and --help prints usage on stdout"
@@ -1255,7 +1255,7 @@ id = "cli/workspace/list.test.ts::workspace list rejects an unknown --status wit
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5395"]
+issues = ["BT-5395", "BT-5443"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list shows running and stopped workspaces, with counts, and filters by --status and --project"
@@ -1281,7 +1281,7 @@ id = "cli/workspace/logs.test.ts::workspace logs --level error drops lower-sever
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5392"]
+issues = ["BT-5392", "BT-5444"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --path prints the log file path, and the file exists"
@@ -1586,7 +1586,7 @@ id = "cli/deps/add.test.ts::deps add refuses a name that differs from the packag
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5399"]
+issues = ["BT-5399", "BT-5436"]
 
 [[test]]
 id = "cli/deps/add.test.ts::deps add rejects flag combinations that make no sense with exit 2, and a missing manifest with exit 1"
@@ -1690,7 +1690,7 @@ id = "cli/generate/stubs.test.ts::generate stubs -v keeps stdout empty, logging 
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5437"]
 
 [[test]]
 id = "cli/generate/stubs.test.ts::generate stubs accepts -v and -vv, and --help prints usage on stdout"
@@ -1764,7 +1764,7 @@ id = "cli/registry/site.test.ts::registry site on a directory that is not an ind
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5400"]
+issues = ["BT-5400", "BT-5440"]
 
 [[test]]
 id = "cli/registry/site.test.ts::registry site on an empty index renders a site for 0 packages; rendering twice gives the same files"
@@ -1808,7 +1808,7 @@ id = "cli/test.test.ts::test -v keeps tracing off stdout, which carries only the
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5441"]
 
 [[test]]
 id = "cli/test.test.ts::test accepts -v and -vv, and --help prints usage on stdout"
@@ -2190,7 +2190,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: structured, but no hint (BT-5416).
-issues = ["BT-5416"]
+issues = ["BT-5416", "BT-5445"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt .beam in _build: the next build notices and rebuilds it, or refuses with a hint"
@@ -2199,7 +2199,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: build keeps the corrupt .beam (BT-5417).
-issues = ["BT-5417"]
+issues = ["BT-5417", "BT-5446"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt workspace metadata.json: workspace commands recover or give a structured error with a hint"
@@ -2216,6 +2216,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["POSIX: chmod -R a-w; Windows: icacls deny write to Everyone. Cannot be set up as root (CI runners are not root)."]
+issues = ["BT-5447"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt registry cache: deps update recovers it or gives a structured error with a hint"
