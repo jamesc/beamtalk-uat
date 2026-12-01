@@ -141,6 +141,10 @@ jobs:
           version-file: .tool-versions
           version-type: strict
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      # The second OTP J1's OTP edge cases need, off PATH (as gate.yml; BT-5450).
+      - name: Provision a second OTP (27), off PATH, for J1
+        continue-on-error: true
+        run: npx tsx scripts/provision-otp.ts 27 "$RUNNER_TEMP/otp27"
       - name: Resolve and install edge
         id: prep
         env:

@@ -203,3 +203,36 @@ test.describe('pr-gate.yml (called from a beamtalk PR labelled ci:uat)', () => {
     expect(pg).toMatch(/\[ "\$RESOLVE" = "success" \] && \[ "\$GATE" = "success" \]/);
   });
 });
+
+// ── J1's OTP edge cases: runner provisioning (BT-5450) ─────────────────────
+
+test('gate.yml provisions J1 a second OTP off PATH and asdf on Linux, before the tests, never failing the leg (BT-5450)', () => {
+  const steps = yml.split(/\n(?=      - )/);
+  const at = (re: RegExp) => steps.findIndex((s) => re.test(s));
+  const otp27 = at(/provision-otp\.ts 27 "\$RUNNER_TEMP\/otp27"/);
+  const asdf = at(/asdf-vm\/asdf\/releases\/download/);
+  const run = at(/name: Run the tests/);
+  expect(otp27, 'OTP 27 provisioning step').toBeGreaterThan(0);
+  expect(asdf, 'asdf install step').toBeGreaterThan(0);
+  expect(otp27).toBeLessThan(run);
+  expect(asdf).toBeLessThan(run);
+  for (const i of [otp27, asdf]) expect(steps[i], steps[i]).toMatch(/continue-on-error: true/);
+  // asdf only where it is the documented route, pinned and checked, and put on PATH for the tests.
+  expect(steps[asdf]).toMatch(/if: runner\.os == 'Linux'/);
+  expect(steps[asdf]).toMatch(/ASDF_SHA256: [0-9a-f]{64}\n/);
+  expect(steps[asdf]).toContain('sha256sum -c -');
+  expect(steps[asdf]).toContain('>> "$GITHUB_PATH"');
+  // The second OTP never goes on PATH: the leg's own OTP stays the one in use.
+  expect(steps[otp27]).not.toContain('GITHUB_PATH');
+  // ci.yml's unsharded suite vs edge runs J1 too.
+  expect(wf('ci.yml')).toContain('provision-otp.ts 27 "$RUNNER_TEMP/otp27"');
+});
+
+test('provision-otp.ts checks the pinned sha256 and the major, exports BEAMTALK_UAT_OTP<major>_BIN, and never touches PATH (BT-5450)', () => {
+  const src = readFileSync(join(ROOT, 'scripts', 'provision-otp.ts'), 'utf8');
+  expect(src).toMatch(/if \(got !== build\.sha256\) throw/);
+  expect(src).toMatch(/if \(actual !== major\) throw/);
+  expect(src).toContain('BEAMTALK_UAT_OTP${major}_BIN=${bin}');
+  expect(src).toContain('process.env.GITHUB_ENV');
+  expect(src).not.toContain('GITHUB_PATH');
+});

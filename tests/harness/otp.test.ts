@@ -1,6 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { assertOtpMajor, documentedInstall } from '../../lib/otp.ts';
 
 test('a leg whose erl is the wrong OTP major fails fast', () => {
@@ -63,4 +65,56 @@ test('otpBinCandidates finds a versioned OTP under a version manager, newest fir
   expect(got).toEqual([join(root, '27.3.4.20', 'bin'), join(root, '27.3.4.9', 'bin')]);
   expect(otpBinCandidates(29, { home, env: {}, platform: 'linux' }).filter((d) => d.startsWith(home))).toEqual([]);
   expect(otpBinCandidates(27, { home, env: { BEAMTALK_UAT_OTP27_BIN: root }, platform: 'linux' })[0]).toBe(root);
+});
+
+// ── BT-5450: J1's second OTP is provisioned, and provisioning reds are `infra` ──────────
+
+test('provisioning() classes a failed provisioning step infra and rethrows it unchanged (BT-5450)', async () => {
+  const { provisioning } = await import('../../lib/classify.ts');
+  const { classify } = await import('../../lib/classify.ts');
+  const ok = { annotations: [] as { type: string; description?: string }[] };
+  expect(await provisioning(ok, async () => 'bin')).toBe('bin');
+  expect(classify(ok.annotations)).toBe('toolchain'); // nothing failed: no class added
+
+  const boom = new Error('spawn asdf ENOENT');
+  const thrown = { annotations: [] as { type: string; description?: string }[] };
+  await expect(provisioning(thrown, () => Promise.reject(boom))).rejects.toBe(boom);
+  expect(classify(thrown.annotations)).toBe('infra');
+
+  // A failing assertion inside (a non-zero exit from `brew install`) is still the red, classed infra.
+  const asserted = { annotations: [] as { type: string; description?: string }[] };
+  await expect(provisioning(asserted, () => expect(1, 'brew install erlang@27').toBe(0))).rejects.toThrow(/brew install erlang@27/);
+  expect(classify(asserted.annotations)).toBe('infra');
+});
+
+test('every target has a pinned, hash-checked OTP 27 build for J1, laid out off PATH (BT-5450)', async () => {
+  const { SECOND_OTP, otpBuildSteps } = await import('../../lib/otp.ts');
+  const { TargetName } = await import('../../schemas/manifest.ts');
+  for (const target of TargetName.options) {
+    const b = SECOND_OTP[27]?.[target];
+    expect(b, target).toBeDefined();
+    expect(b!.version, target).toMatch(/^27\.\d+(\.\d+)*$/);
+    expect(b!.url, target).toMatch(/^https:\/\/(builds\.hex\.pm|github\.com\/(erlef\/otp_builds|erlang\/otp)\/releases\/download)\//);
+    expect(b!.url, target).toContain(b!.version);
+    expect(b!.sha256, target).toMatch(/^[0-9a-f]{64}$/);
+  }
+  const dir = '/r/otp27';
+  const hex = otpBuildSteps(SECOND_OTP[27]!['linux-x86_64'], '/r/a.tar.gz', dir);
+  expect(hex.map((s) => [s.cmd, ...s.args].join(' '))).toEqual([
+    `tar xzf /r/a.tar.gz --strip-components=1 -C ${dir}`,
+    `${join(dir, 'Install')} -minimal ${dir}`,
+  ]);
+  const mac = otpBuildSteps(SECOND_OTP[27]!['macos-arm64'], '/r/a.tar.gz', dir);
+  expect(mac.map((s) => [s.cmd, ...s.args].join(' '))).toEqual([`tar xzf /r/a.tar.gz -C ${dir}`]);
+  const win = otpBuildSteps(SECOND_OTP[27]!['windows-x86_64'], 'C:\\r\\otp.exe', 'C:\\r\\otp 27');
+  expect(win).toEqual([expect.objectContaining({ cmd: 'C:\\r\\otp.exe', args: ['/S', '/D=C:\\r\\otp 27'] })]);
+});
+
+test('J1 classes its OTP provisioning infra: the documented install and the second OTP (BT-5450)', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
+  const documented = /test\('J1: the documented OTP install provides a supported erl'[\s\S]*?\n\}\);/.exec(src)?.[0] ?? '';
+  expect(documented).toMatch(/for \(const s of documentedInstall\([\s\S]*?await provisioning\(test\.info\(\), async \(\) => \{\s*const r = await uat\.run\(s\.cmd/);
+  expect(src).toMatch(/function otherOtp\(uat: Uat, major: number\): Promise<string> \{\s*return provisioning\(test\.info\(\), \(\) => findOrInstallOtp\(uat, major\)\);/);
+  // Both OTP-27 tests get their second OTP only through otherOtp.
+  expect(src.match(/otherOtp\(uat, 27\)/g)).toHaveLength(2);
 });

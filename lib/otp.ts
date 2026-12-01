@@ -166,3 +166,70 @@ export async function findOtpBin(major: number, opts: Parameters<typeof otpBinCa
   }
   return undefined;
 }
+
+// ── A second, unsupported OTP for J1's edge cases (BT-5318, BT-5450) ─────────
+
+/** A prebuilt OTP, pinned by version and sha256. */
+export interface OtpBuild {
+  version: string;
+  url: string;
+  sha256: string;
+  /**
+   * How to lay it out: `hex` (builds.hex.pm tarball with a top directory, then
+   * `./Install -minimal <dir>`), `otp-builds` (erlef/otp_builds, relocatable, no top
+   * directory) or `nsis` (the erlang.org Windows installer, `/S /D=<dir>`).
+   */
+  kind: 'hex' | 'otp-builds' | 'nsis';
+}
+
+/**
+ * The second OTP J1's "two OTPs on PATH" and "OTP 27 on PATH" tests need, per target: the
+ * same builds erlef/setup-beam installs, pinned and hash-checked. The gate workflow
+ * provisions it OFF PATH (`scripts/provision-otp.ts`) and exports
+ * `BEAMTALK_UAT_OTP27_BIN`, which {@link otpBinCandidates} reads. This is a fixture, not
+ * the install under test: J1's documented install is {@link documentedInstall}.
+ */
+export const SECOND_OTP: Readonly<Record<number, Readonly<Record<TargetName, OtpBuild>>>> = {
+  27: {
+    'linux-x86_64': {
+      version: '27.3.4.9',
+      url: 'https://builds.hex.pm/builds/otp/amd64/ubuntu-24.04/OTP-27.3.4.9.tar.gz',
+      sha256: 'a9864f486e575e5e1c8e507641168bc31dbb43d7cfa8e124d5e8b67a6f6248d2',
+      kind: 'hex',
+    },
+    'macos-arm64': {
+      version: '27.3.4.9',
+      url: 'https://github.com/erlef/otp_builds/releases/download/OTP-27.3.4.9/OTP-27.3.4.9-macos-arm64.tar.gz',
+      sha256: '44315d70b8fe8fc87195eba5e6a29ba9d574b988749607fd13968fc3ad191e24',
+      kind: 'otp-builds',
+    },
+    'macos-x86_64': {
+      version: '27.3.4.9',
+      url: 'https://github.com/erlef/otp_builds/releases/download/OTP-27.3.4.9/OTP-27.3.4.9-macos-amd64.tar.gz',
+      sha256: '3e9bfb7a2647bcdb2d6b0f44b73fb7ace1651683251225e4f837683261944048',
+      kind: 'otp-builds',
+    },
+    'windows-x86_64': {
+      version: '27.3.4.9',
+      url: 'https://github.com/erlang/otp/releases/download/OTP-27.3.4.9/otp_win64_27.3.4.9.exe',
+      sha256: '218a5ce6c19f9fc3f053f4fb91c4744444e5aef4f9f60cc3a652e91fd03328d2',
+      kind: 'nsis',
+    },
+  },
+};
+
+/** The commands that lay out `archive` (a downloaded {@link OtpBuild}) in `dir`, as data. */
+export function otpBuildSteps(build: OtpBuild, archive: string, dir: string): InstallStep[] {
+  switch (build.kind) {
+    case 'hex':
+      return [
+        { cmd: 'tar', args: ['xzf', archive, '--strip-components=1', '-C', dir], note: `extract OTP ${build.version}` },
+        { cmd: join(dir, 'Install'), args: ['-minimal', dir], note: `Install -minimal (OTP ${build.version})` },
+      ];
+    case 'otp-builds':
+      return [{ cmd: 'tar', args: ['xzf', archive, '-C', dir], note: `extract OTP ${build.version}` }];
+    case 'nsis':
+      // NSIS: /D must come last and is never quoted, even with spaces.
+      return [{ cmd: archive, args: ['/S', `/D=${dir}`], note: `erlang.org installer for OTP ${build.version} (silent)` }];
+  }
+}
