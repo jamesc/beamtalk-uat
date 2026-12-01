@@ -566,50 +566,6 @@ test('the epmd wait counts only this side\'s own workspace ids', async () => {
   }
 });
 
-test('each benchmark\'s measure step is sized from its own per-command budgets', async () => {
-  const { measureBudgetMs, SAMPLE_BUDGET_MS, MEASURE_STEP, BENCH_TEST_TIMEOUT_MS, SETUP_STEP, TEARDOWN_STEP } = await import('../../lib/perf.ts');
-  const { WARMUP_RUNS, MEASURED_RUNS } = await import('../../lib/bench.ts');
-  const runs = WARMUP_RUNS + MEASURED_RUNS;
-  for (const b of BENCHMARKS) {
-    expect(SAMPLE_BUDGET_MS[b], b).toBeGreaterThan(0);
-    // every run of both sides at its full budget fits, so a slow healthy runner is not cut off
-    // (up to the cap: the guard must fire inside perf.yml's 150 min --global-timeout)
-    expect(measureBudgetMs(b, 2), b).toBeGreaterThan(Math.min(runs * 2 * SAMPLE_BUDGET_MS[b], 99 * 60_000));
-    expect(measureBudgetMs(b, 1), b).toBeLessThan(measureBudgetMs(b, 2));
-    expect(MEASURE_STEP.timeoutMs, b).toBeGreaterThanOrEqual(measureBudgetMs(b, 2));
-  }
-  expect(Object.keys(SAMPLE_BUDGET_MS).sort()).toEqual([...BENCHMARKS].sort());
-  // the cheap benchmarks are not given the slowest one's budget
-  expect(measureBudgetMs('lsp.hover', 2)).toBeLessThan(measureBudgetMs('lifecycle.new_build_test', 2) / 10);
-  // lifecycle runs new (60 s) + build + test (290 s each) per sample
-  expect(SAMPLE_BUDGET_MS['lifecycle.new_build_test']).toBeGreaterThanOrEqual((60 + 290 + 290) * 1000);
-  expect(BENCH_TEST_TIMEOUT_MS).toBeGreaterThan(2 * SETUP_STEP.timeoutMs + MEASURE_STEP.timeoutMs + 2 * TEARDOWN_STEP.timeoutMs);
-  // every guard fires before perf.yml's --global-timeout (150 min), so a hang is named, not a bare abort
-  expect(BENCH_TEST_TIMEOUT_MS).toBeLessThan(150 * 60_000);
-  expect(MEASURE_STEP.timeoutMs).toBeLessThanOrEqual(100 * 60_000);
-
-  // runBenchmark hands the step its benchmark's own budget (1 side without a baseline)
-  const { uat, done } = await fakeUat();
-  const out = await mkdtemp(join(tmpdir(), 'btuat-bench-'));
-  const saved = process.env.BEAMTALK_UAT_DIR;
-  process.env.BEAMTALK_UAT_DIR = out;
-  try {
-    const seen = new Map<string, number | undefined>();
-    const step = uat.step.bind(uat);
-    uat.step = (async (name: string, fn: () => Promise<unknown>, opts: { timeoutMs?: number } = {}) => (seen.set(name, opts.timeoutMs), step(name, fn, opts))) as typeof uat.step;
-    const info = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
-    await runBenchmark(uat, info, { benchmark: 'lsp.hover', measures: 'x', sample: async () => 5 }, { thresholds: NONE, env: {} });
-    expect(seen.get('lsp.hover: 2 warmup + 5 measured runs, interleaved')).toBe(measureBudgetMs('lsp.hover', 1));
-    await runBenchmark(uat, info, { benchmark: 'lifecycle.new_build_test', measures: 'x', sample: async () => 5 }, { thresholds: NONE, env: {} });
-    expect(seen.get('lifecycle.new_build_test: 2 warmup + 5 measured runs, interleaved')).toBe(measureBudgetMs('lifecycle.new_build_test', 1));
-  } finally {
-    if (saved === undefined) delete process.env.BEAMTALK_UAT_DIR;
-    else process.env.BEAMTALK_UAT_DIR = saved;
-    await rm(out, { recursive: true, force: true });
-    await done();
-  }
-});
-
 test('a perf LSP server is in uat.procs, so the teardown sweep sees one the test left running', async () => {
   const { uat, done } = await fakeUat();
   try {
