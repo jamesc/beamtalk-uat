@@ -56,7 +56,9 @@ export function parseDiff(diff: string): FileChange[] {
   return files;
 }
 
-const ASSERTION = /\bexpect\s*\(|\.parse\s*\(/;
+// `expect(`, and any `expect.<member>(` chain (`expect.soft(`, `expect.poll(`,
+// `expect.configure(...)(`), with an optional type argument (`expect<T>(`). BT-5496.
+const ASSERTION = /\bexpect\s*(?:\.\s*[A-Za-z_$][\w$]*\s*)*(?:<[^()]*>\s*)?\(|\.parse\s*\(/;
 // `test(`, `test.describe(` is not a test, `uat.step(`, `step(`.
 const TEST_OR_STEP = /(?:^|[^\w.])test\s*\(|\bstep\s*\(/;
 const SKIP_FIXME_ONLY = /\.(?:skip|fixme|only)\b/;

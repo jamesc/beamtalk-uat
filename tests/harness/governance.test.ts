@@ -63,6 +63,29 @@ test('deleting an expect( line fires', () => {
   expect(fixture({ 'tests/x.test.ts': SPEC }, { 'tests/x.test.ts': head })).toEqual(['deleted-assertion']);
 });
 
+test('deleting an expect.<member>( line fires (soft, poll, configure, generics) (BT-5496)', () => {
+  for (const line of [
+    'expect.soft(1).toBe(1);',
+    'await expect.poll(() => 1).toBe(1);',
+    'expect . soft (1).toBe(1);',
+    'expect.configure({ timeout: 1 })(1).toBe(1);',
+    'expect.soft<number>(1).toBe(1);',
+    'expect<number>(1).toBe(1);',
+  ]) {
+    const base = SPEC.replace('    expect(1).toBe(1);\n', `    ${line}\n`);
+    const head = base.replace(`    ${line}\n`, '');
+    expect(fixture({ 'tests/x.test.ts': base }, { 'tests/x.test.ts': head }), line).toEqual(['deleted-assertion']);
+  }
+});
+
+test('changing an expect.soft( line fires; moving it does not (BT-5496)', () => {
+  const base = SPEC.replace('    expect(1).toBe(1);\n', '    expect.soft(1).toBe(1);\n');
+  const changed = base.replace('expect.soft(1).toBe(1);', 'expect.soft(1).toBeTruthy();');
+  expect(fixture({ 'tests/x.test.ts': base }, { 'tests/x.test.ts': changed })).toEqual(['deleted-assertion']);
+  const moved = base.replace('    expect.soft(1).toBe(1);\n    const x = Schema.parse(y);\n', '    const x = Schema.parse(y);\n      expect.soft(1).toBe(1);\n');
+  expect(fixture({ 'tests/x.test.ts': base }, { 'tests/x.test.ts': moved })).toEqual([]);
+});
+
 test('deleting a .parse( line fires', () => {
   const head = SPEC.replace('    const x = Schema.parse(y);\n', '');
   expect(fixture({ 'tests/x.test.ts': SPEC }, { 'tests/x.test.ts': head })).toEqual(['deleted-assertion']);
