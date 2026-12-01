@@ -20,9 +20,11 @@
 //    the test SKIPS with that reason, never passing vacuously. Windows has no IDE host build
 //    (ADR 0091; targets.toml excludes it).
 //
-// Workspaces register with the shared default epmd (BT-5396), so each test stops its own
-// workspace and checks that nothing of ITS workspace is left (ownWorkspaceIds +
-// remainingWorkspaceProcs). The IDE and the image are first-party: this runs in normal legs.
+// Since BT-5396 a workspace node honours `ERL_EPMD_PORT`, so each test runs every child on its
+// own epmd (`uat.privateEpmdForAll()`, BT-5627): the installed workspace, `bin/server` (a child
+// of the test) and, via its env file, the image. Each test checks its workspace registered
+// there and not on the shared epmd, stops its own workspace and checks that nothing of ITS
+// workspace is left (ownWorkspaceIds + remainingWorkspaceProcs, which look on both epmds). The IDE and the image are first-party: this runs in normal legs.
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -43,6 +45,7 @@ import {
   workspaceNodeFromStatus,
   type RunningIde,
 } from '../../lib/ide.ts';
+import { workspaceRegistrations } from '../../lib/project.ts';
 import { expect, ownWorkspaceIds, remainingWorkspaceProcs, scaffold, test, writeSource, type Uat } from '../../lib/index.ts';
 import { hostTarget } from '../../lib/targets.ts';
 
@@ -78,6 +81,7 @@ interface Workspace {
 
 /** An application project with Greeter, started as a workspace by the installed bundle. */
 async function startWorkspace(uat: Uat): Promise<Workspace> {
+  await uat.privateEpmdForAll(); // just before the first node, `run .` (lib/node.ts)
   const dir = await scaffold(uat, 'j7app', { app: true });
   await writeSource(dir, 'src/greeter.bt', GREETER);
   return uat.step('beamtalk run . starts the project\'s workspace with its classes loaded', async () => {
@@ -86,7 +90,24 @@ async function startWorkspace(uat: Uat): Promise<Workspace> {
     const ids = await ownWorkspaceIds(uat, dir);
     expect(ids, 'workspace list --project names exactly one workspace for the project').toHaveLength(1);
     return { dir, id: ids[0]! };
-  }, SLOW);
+  }, SLOW).then(async (ws) => {
+    // Hard checks (the node must be where the IDE looks): a failure stops the workspace here,
+    // as the caller's `finally` never gets the handle.
+    try {
+      await uat.step('the workspace node registered on this test\'s private epmd, not the shared one (BT-5396)', async () => {
+        const own = `beamtalk_workspace_${ws.id}`;
+        // `run .` can return before the node registers: wait for the private registration.
+        await expect
+          .poll(async () => (await workspaceRegistrations(uat, [ws.id])).private, { timeout: 30_000, message: `${own} never registered on the private epmd` })
+          .toEqual([expect.stringContaining(own)]);
+        expect((await workspaceRegistrations(uat, [ws.id])).shared, 'registered on the shared epmd').toEqual([]);
+      }, { timeoutMs: 60_000 });
+    } catch (e) {
+      await stopWorkspace(uat, ws).catch(() => {});
+      throw e;
+    }
+    return ws;
+  });
 }
 
 /**
