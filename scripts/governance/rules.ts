@@ -56,7 +56,21 @@ export function parseDiff(diff: string): FileChange[] {
   return files;
 }
 
-const ASSERTION = /\bexpect\s*\(|\.parse\s*\(/;
+// An assertion line (BT-5496): `expect(`, and any member chain before the call
+// (`expect.soft(`, `expect.poll(`, `expect.configure(...)(`, `expect?.(`, `expect['soft'](`)
+// with an optional type argument (`expect<T>(`, `expect.soft<() => void>(`); `.parse(`.
+// The tripwire is line-based, so the lines of a chain split across lines count too: a line
+// ending in a bare `expect` (`await expect` before `.poll(...)`) and a line that starts with
+// `.soft(`/`.poll(`/`.configure(`.
+const MEMBER = String.raw`(?:\?\.|\.)\s*[A-Za-z_$][\w$]*|(?:\?\.)?\s*\[\s*(['"\`])[\w$]+\1\s*\]`;
+const ASSERTION = new RegExp(
+  [
+    String.raw`\bexpect\s*(?:(?:${MEMBER})\s*)*(?:<.*>\s*)?(?:\?\.\s*)?\(`,
+    String.raw`\bexpect\s*$`,
+    String.raw`^\s*(?:\?\.|\.)\s*(?:soft|poll|configure)\s*[<(]`,
+    String.raw`\.parse\s*\(`,
+  ].join('|'),
+);
 // `test(`, `test.describe(` is not a test, `uat.step(`, `step(`.
 const TEST_OR_STEP = /(?:^|[^\w.])test\s*\(|\bstep\s*\(/;
 const SKIP_FIXME_ONLY = /\.(?:skip|fixme|only)\b/;
