@@ -92,6 +92,22 @@ test('deleting an expect chain split across lines fires (await expect / .poll( /
   expect(new Set(fired)).toEqual(new Set(['deleted-assertion']));
 });
 
+test('deleting an expect chain split after the member name or inside a type argument fires (BT-5517)', () => {
+  for (const block of [
+    '    expect.soft\n      (1).toBe(1);\n',
+    '    expect?.soft\n      (1).toBe(1);\n',
+    "    expect['soft']\n      (1).toBe(1);\n",
+    '    expect<\n      number\n    >(1).toBe(1);\n',
+    '    expect.soft<\n      number\n    >(1).toBe(1);\n',
+  ]) {
+    const base = SPEC.replace('    expect(1).toBe(1);\n', block);
+    const head = base.replace(block, '');
+    const fired = fixture({ 'tests/x.test.ts': base }, { 'tests/x.test.ts': head });
+    expect(fired.length, block).toBeGreaterThan(0);
+    expect(new Set(fired), block).toEqual(new Set(['deleted-assertion']));
+  }
+});
+
 test('changing an expect.soft( line fires; moving it does not (BT-5496)', () => {
   const base = SPEC.replace('    expect(1).toBe(1);\n', '    expect.soft(1).toBe(1);\n');
   const changed = base.replace('expect.soft(1).toBe(1);', 'expect.soft(1).toBeTruthy();');
