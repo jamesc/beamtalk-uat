@@ -561,6 +561,9 @@ test('each benchmark\'s measure step is sized from its own per-command budgets',
     if (saved === undefined) delete process.env.BEAMTALK_UAT_DIR;
     else process.env.BEAMTALK_UAT_DIR = saved;
     await rm(out, { recursive: true, force: true });
+    await done();
+  }
+});
 
 // ── hardening (BT-5426) ────────────────────────────────────────────────────
 
