@@ -111,6 +111,8 @@ export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv, own?: string[],
  */
 export async function workspaceRegistrations(uat: Uat, own: string[]): Promise<{ private: string[]; shared: string[] }> {
   if (own.length === 0) throw new Error('workspaceRegistrations: no workspace ids given (the shared epmd check would be unscoped)');
+  // Without a private default both queries would ask the shared epmd and report every name twice.
+  if (uat.env.childDefault('ERL_EPMD_PORT') === undefined) throw new Error('workspaceRegistrations: call uat.privateEpmdForAll() first');
   return {
     private: await workspaceEpmdLeaks(uat.env.childEnv(), own, (env) => uat.epmd.names(env)),
     shared: await workspaceEpmdLeaks(uat.env.childEnv({ ERL_EPMD_PORT: undefined }), own, (env) => uat.epmd.names(env)),

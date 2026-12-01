@@ -17,11 +17,12 @@
 //
 // Every node the first two J2 tests start (`run`, `test`, the `run .` workspace, the REPL's) is
 // on the test's own epmd (`uat.privateEpmdForAll()`): since BT-5396 workspace nodes honour
-// `ERL_EPMD_PORT`, and J2 checks its workspace registers there and not on the shared epmd.
+// `ERL_EPMD_PORT`. (J2's app test is blocking, so the explicit private-vs-shared check is in
+// the incubating J3, J6 and J10; here the stop and teardown leak checks cover both epmds.)
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, ownWorkspaceIds, remainingWorkspaceProcs, runInPty, scaffold, test, workspaceRegistrations, writeSource, type RunResult } from '../../lib/index.ts';
+import { expect, ownWorkspaceIds, remainingWorkspaceProcs, runInPty, scaffold, test, writeSource, type RunResult } from '../../lib/index.ts';
 import { pathKey, pathWithout } from '../../lib/otp.ts';
 import { findOnPath } from '../../lib/proc.ts';
 
@@ -113,13 +114,14 @@ test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async
 });
 
 test('J2: an application starts as a workspace with run . and stops cleanly', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
-  await uat.privateEpmdForAll();
   const dir = await scaffold(uat, 'svc', { app: true });
 
   await uat.step('build', async () => {
     const r = await uat.bt(['build'], { cwd: dir, ...SLOW });
     expect(r.code, r.stdout + r.stderr).toBe(0);
   }, BUILD);
+
+  await uat.privateEpmdForAll(); // just before the first node (lib/node.ts)
 
   await uat.step('run Main run prints the greeting', async () => {
     const r = await uat.bt(['run', 'Main', 'run'], { cwd: dir, ...SLOW });
@@ -146,14 +148,6 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
       expect(r.stdout).toContain('(1 running, 0 stopped)');
       // `workspace list` elides the front of a long path with an ellipsis, so match the tail.
       expect(r.stdout).toMatch(/work[\\/]svc\s/);
-    });
-
-    await uat.step('the workspace node registered on this test\'s private epmd, not the shared one (BT-5396)', async () => {
-      const ids = await ownWorkspaceIds(uat, dir);
-      expect(ids, 'workspace list --format json --project <dir>').toHaveLength(1);
-      const where = await workspaceRegistrations(uat, ids);
-      expect(where.private, 'registered on the private epmd').toHaveLength(1);
-      expect(where.shared, 'registered on the shared epmd').toEqual([]);
     });
 
     await uat.step('a REPL in a pty exits 0 on Ctrl+D', async () => {

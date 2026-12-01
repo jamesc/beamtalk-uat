@@ -136,6 +136,11 @@ export class UatEnv {
     this.defaults[key] = value;
   }
 
+  /** The value {@link setChildDefault} set for `key`, if any. */
+  childDefault(key: string): string | undefined {
+    return this.defaults[key];
+  }
+
   /** The environment handed to every child process. */
   childEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
     const out: NodeJS.ProcessEnv = {};

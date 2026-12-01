@@ -114,7 +114,6 @@ async function expectClosurePinned(dir: string, soft: boolean): Promise<void> {
 }
 
 test('J3: a registry package serves HTTP from new --app, through deps update and a warm rebuild, and stops cleanly', { tag: ['@j3', '@thirdparty'] }, async ({ uat }) => {
-  await uat.privateEpmdForAll();
   const dir = await project(uat);
 
   await uat.step('the lockfile (Zod) pins buccaneer and catalina', async () => {
@@ -142,6 +141,7 @@ test('J3: a registry package serves HTTP from new --app, through deps update and
     await expectClosurePinned(dir, false);
   }, BUILD);
 
+  await uat.privateEpmdForAll(); // just before the first node, `run .` (lib/node.ts)
   const port = await uat.env.port();
   const url = `http://127.0.0.1:${port}/`;
   let stop: RunResult | string | undefined;

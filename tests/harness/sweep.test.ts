@@ -128,6 +128,34 @@ test('a workspace of this test\'s HOME registered on the shared epmd is a leak (
   }
 });
 
+test('a test that never called privateEpmdForAll (J7 until BT-5627) keeps its workspaces on the shared epmd: not a BT-5396 leak', async () => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const epmd = new FakeEpmd();
+  const uat = await makeUat(epmd);
+  try {
+    const dir = join(uat.env.home, '.beamtalk', 'workspaces', 'abc123');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'metadata.json'), JSON.stringify({ workspace_id: 'abc123', node_name: 'beamtalk_workspace_abc123@localhost', project_path: uat.env.work }));
+    epmd.registry.set('default', ['beamtalk_workspace_abc123']);
+    expect(await uat.sweep()).toEqual([]);
+  } finally {
+    await uat.env.dispose();
+  }
+});
+
+test('privateEpmdForAll twice keeps the first port: the nodes already on it stay reachable', async () => {
+  const epmd = new FakeEpmd();
+  const uat = await makeUat(epmd);
+  try {
+    const a = await uat.privateEpmdForAll();
+    expect(await uat.privateEpmdForAll()).toBe(a);
+    expect(uat.epmdPorts).toEqual([a]);
+    expect(uat.env.childEnv().ERL_EPMD_PORT).toBe(String(a));
+  } finally {
+    await uat.env.dispose();
+  }
+});
+
 test('a test that used a private epmd but cannot find epmd at all is not clean', async () => {
   const epmd = new FakeEpmd();
   epmd.names = async () => ({ names: [], raw: 'no epmd executable found', missing: true });
@@ -215,6 +243,8 @@ test('workspaceRegistrations and remainingWorkspaceProcs look at the private and
   const uat = await makeUat(epmd);
   try {
     await expect(workspaceRegistrations(uat, [])).rejects.toThrow(/no workspace ids/);
+    // Without a private default, "private" would be the shared epmd too: refused.
+    await expect(workspaceRegistrations(uat, ['mine'])).rejects.toThrow(/privateEpmdForAll/);
     const port = await uat.privateEpmdForAll();
     epmd.registry.set(String(port), ['beamtalk_workspace_mine', 'beamtalk_workspace_other']);
     epmd.registry.set('default', ['beamtalk_workspace_foreign']);
