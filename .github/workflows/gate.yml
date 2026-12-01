@@ -212,14 +212,9 @@ jobs:
           name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
 
-      # setup-beam installs through the runner tool cache; key that cache by target
-      # and OTP major so a leg restores its major instead of re-downloading it.
-      - name: Cache OTP (per target and major)
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.tool_cache }}/otp*
-          key: otp-${{ matrix.target }}-${{ matrix.otp }}
-
+      # No OTP cache (BT-5380): an entry is restored as code that runs, and a job running
+      # third-party code (J9, J3, adversarial, perf) could have saved it under the same key. setup-beam
+      # installs OTP fresh on every leg.
       - name: Install Erlang/OTP ${{ matrix.otp }}
         uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
         with:

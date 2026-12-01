@@ -29,6 +29,9 @@ import {
 } from '../../lib/registry.ts';
 import { buildJ9Matrix, j9Cadence, type MatrixLeg } from '../../lib/resolve.ts';
 import { GATED_PROJECTS, ISOLATED_SUITES, loadTargets, parseTargets, THIRDPARTY_TAG } from '../../lib/targets.ts';
+import { isGraduationArtifact, parseGateResultFile } from '../../lib/graduation.ts';
+import { childEnv, installRoot, isResultFile, lockdownPlan, THIRDPARTY_HOME, THIRDPARTY_USER, THIRDPARTY_WS } from '../../lib/thirdparty-user.ts';
+import { parsePlaywrightReport } from '../../lib/untrusted.ts';
 import type { CanaryRecord, IndexPackage, Manifest } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -637,4 +640,161 @@ test('a lock whose holder pid looks alive but is older than any real hold is tak
   const old = new Date(Date.now() - 2 * 60 * 60_000);
   await utimes(lock, old, old);
   expect(await withLock(lock, async () => 'reclaimed')).toBe('reclaimed');
+});
+
+// ─── BT-5380: third-party code as a dedicated unprivileged user (Linux), consumers distrust it ───
+
+test('j9.yml and perf.yml run third-party code on Linux as the dedicated user, then collect only report data', () => {
+  for (const f of ['j9.yml', 'perf.yml']) {
+    const yml = WF(f).replace(/^\s*#.*$/gm, '');
+    const setup = yml.indexOf('- name: Create the unprivileged third-party user (Linux)');
+    const runStep = yml.indexOf('(third-party code from here on)');
+    const collect = yml.indexOf('- name: Stop the third-party user and collect its report files (Linux)');
+    const upload = yml.indexOf('uses: actions/upload-artifact');
+    expect(setup, f).toBeGreaterThan(yml.indexOf('- name: Install Erlang/OTP'));
+    expect(setup, f).toBeLessThan(runStep);
+    expect(runStep, f).toBeLessThan(collect);
+    expect(collect, f).toBeLessThan(upload);
+    expect(yml.slice(setup, runStep), f).toMatch(/if: runner\.os == 'Linux'\n\s+shell: bash\n\s+run: npx tsx scripts\/thirdparty-user\.ts setup\n/);
+    expect(yml.slice(collect, upload), f).toMatch(/if: always\(\) && runner\.os == 'Linux'\n\s+shell: bash\n\s+run: npx tsx scripts\/thirdparty-user\.ts collect\n/);
+    // On Linux the install (for its copy's paths) and the suite run through the wrapper.
+    const run = yml.slice(runStep, collect);
+    expect(run, f).toMatch(/if \[ "\$RUNNER_OS" = Linux \]; then\n\s+as=\(npx tsx scripts\/thirdparty-user\.ts run --\)\n\s+"\$\{as\[@\]\}" npm run install-toolchain\n/);
+    expect(run, f).toMatch(/"\$\{as\[@\]\}" npx playwright test --project=/);
+    expect(run.match(/npx playwright test/g)?.length, f).toBe(1);
+    // Still no token, no secret, no cache.
+    expect(yml, f).not.toMatch(/secrets\.|actions\/cache|cache: npm/);
+    // The residual risk is documented: Linux-only for now.
+    expect(WF(f), f).toMatch(/MACOS AND WINDOWS legs still run/);
+  }
+  expect(WF('perf.yml')).toMatch(/"\$\{as\[@\]\}" npx tsx scripts\/prepare-baseline\.ts\n/);
+});
+
+test('the third-party user: allowlisted environment, no token; its paths move into its own copy', () => {
+  const ws = '/home/runner/work/beamtalk-uat/beamtalk-uat';
+  const env = childEnv(
+    {
+      PATH: '/usr/bin',
+      CI: 'true',
+      ACTIONS_RUNTIME_TOKEN: 'tok',
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'tok',
+      ACTIONS_RESULTS_URL: 'https://x',
+      GITHUB_TOKEN: 'tok',
+      GITHUB_WORKSPACE: ws,
+      RUNNER_TEMP: '/home/runner/work/_temp',
+      NODE_OPTIONS: '--require /evil.js',
+      BEAMTALK_UAT_ARTIFACT_DIR: `${ws}/resolved`,
+      BEAMTALK_UAT_BASELINE_DIR: `${ws}-other/baseline`,
+      BEAMTALK_UAT_OTP: '27',
+      'BEAMTALK_UAT_bad-name': 'x',
+    },
+    ws,
+  );
+  expect(env).toEqual({
+    HOME: THIRDPARTY_HOME,
+    USER: THIRDPARTY_USER,
+    LOGNAME: THIRDPARTY_USER,
+    PATH: '/usr/bin',
+    CI: 'true',
+    BEAMTALK_UAT_ARTIFACT_DIR: `${THIRDPARTY_WS}/resolved`,
+    BEAMTALK_UAT_BASELINE_DIR: `${ws}-other/baseline`, // not inside the workspace: unchanged
+    BEAMTALK_UAT_OTP: '27',
+  });
+  for (const k of Object.keys(env)) expect(k).not.toMatch(/^(ACTIONS_|GITHUB_)|TOKEN/);
+});
+
+test('the third-party user reads only OTP and node; every other entry on the way, under the runner HOME, is closed', () => {
+  const tree: Record<string, string[]> = {
+    '/home/runner': ['work', 'runners', '.ssh', '.bashrc'],
+    '/home/runner/work': ['_actions', '_temp', 'beamtalk-uat', '_tool'],
+    '/home/runner/work/_temp': ['.setup-beam', '_runner_file_commands', 'abc.sh'],
+    '/home/runner/work/_temp/.setup-beam': ['otp', 'elixir'],
+  };
+  const fs = { entries: (d: string) => tree[d] ?? [], othersCanTraverse: (d: string) => d !== '/opt/closed' };
+  const plan = lockdownPlan(['/home/runner/work/_temp/.setup-beam/otp', '/opt/hostedtoolcache/node/22/x64'], '/home/runner', fs);
+  const by = (op: string) => plan.filter((o) => o.op === op).map((o) => o.path);
+  expect(by('read')).toEqual(['/home/runner/work/_temp/.setup-beam/otp', '/opt/hostedtoolcache/node/22/x64']);
+  expect(by('traverse')).toEqual(['/home/runner', '/home/runner/work', '/home/runner/work/_temp', '/home/runner/work/_temp/.setup-beam']);
+  expect(by('close').sort()).toEqual(
+    [
+      '/home/runner/.bashrc',
+      '/home/runner/.ssh',
+      '/home/runner/runners',
+      '/home/runner/work/_actions',
+      '/home/runner/work/_tool',
+      '/home/runner/work/beamtalk-uat',
+      '/home/runner/work/_temp/_runner_file_commands',
+      '/home/runner/work/_temp/abc.sh',
+      '/home/runner/work/_temp/.setup-beam/elixir',
+    ].sort(),
+  );
+  // Nothing on the way to a needed root is closed; nothing outside HOME is closed at all.
+  for (const c of by('close')) expect(c.startsWith('/home/runner/')).toBe(true);
+  // OTP outside HOME: the runner HOME is still closed entry by entry, and not opened.
+  const plan2 = lockdownPlan(['/opt/hostedtoolcache/otp/27/x64', '/opt/closed/node'], '/home/runner', fs);
+  expect(plan2.filter((o) => o.op === 'close').map((o) => o.path).sort()).toEqual(['/home/runner/.bashrc', '/home/runner/.ssh', '/home/runner/runners', '/home/runner/work'].sort());
+  expect(plan2.filter((o) => o.op === 'traverse').map((o) => o.path)).toEqual(['/opt/closed']);
+  expect(() => lockdownPlan(['relative/otp'], '/home/runner', fs)).toThrow(/not an install root/);
+  expect(installRoot('/opt/hostedtoolcache/otp/27/x64/bin/erl')).toBe('/opt/hostedtoolcache/otp/27/x64');
+  expect(() => installRoot('/usr/local/erl')).toThrow(/bin/);
+});
+
+test('only the leg report files come back from the third-party user, never a link, a fifo or anything else', () => {
+  for (const ok of ['report.json', 'junit-1of4.xml', 'j9/mint-tag.json', 'bench/cold-start.json']) expect(isResultFile(ok), ok).toBe(true);
+  for (const bad of ['trace.zip', 'j9/../../x.json', 'j9/a/b.json', 'report.json/x', '../report.json', 'bench/x.txt', 'junit-1.xml.sh', '.last-run.json']) expect(isResultFile(bad), bad).toBe(false);
+  const s = readFileSync(join(ROOT, 'scripts', 'thirdparty-user.ts'), 'utf8');
+  // No sudo, no groups, fresh per job; nothing of its own survives into the upload.
+  expect(s).toContain("'useradd', '--create-home', '--home-dir', THIRDPARTY_HOME, '--user-group', '--shell', '/usr/sbin/nologin', USER");
+  expect(s).toContain('is not allowed to run sudo');
+  expect(s).toContain("if (groups !== USER) fail(");
+  expect(s).toContain("for (const k of ['protected_hardlinks', 'protected_symlinks'])");
+  expect(s).toContain("sudo(['pkill', '-KILL', '-u', USER], { allowFail: true });");
+  expect(s).toContain("sudo(['usermod', '--lock', '--expiredate', '1', USER]);");
+  expect(s).toContain("sudo(['find', src, '-type', 'f', '-links', '1', '-size', '-64M', '-print0']");
+  expect(s).toContain("'/usr/bin/env', '-i', '-C', THIRDPARTY_WS");
+  expect(s).toContain("can reach the runner's workspace");
+  expect(s).toContain("can reach the runner's _actions");
+});
+
+test('report data from an isolated leg is Zod-checked: a report off the schema is an error, never a green', () => {
+  const [l1, l2] = legs();
+  const off = JSON.parse(j9Report({})) as { suites: Array<{ suites: unknown }> };
+  off.suites[0]!.suites = 'all green';
+  const inputs: LegInput[] = [
+    { leg: l1!, report: JSON.stringify(off), records: {} },
+    { leg: l2!, report: JSON.stringify({ suites: [{ specs: [{ title: 7, tests: [] }] }] }), records: {} },
+  ];
+  const r = buildJ9Report(inputs, loadTargets());
+  expect(r.legs[0]!.errors.join()).toMatch(/does not match the Playwright report schema/);
+  expect(r.legs[1]!.errors.join()).toMatch(/does not match the Playwright report schema/);
+  expect(Object.values(r.legs[0]!.results).filter((o) => o === 'passed')).toEqual([]);
+  // A real report parses, keeping what the verdict and triage read and nothing else.
+  const real = parsePlaywrightReport(j9Report({ 'latest tag/consumer': 'unexpected' }));
+  expect(real.suites).toHaveLength(1);
+  const kept = parsePlaywrightReport(JSON.stringify({ suites: [{ title: 't', specs: [{ title: 's', tests: [{ status: 'unexpected', results: [{ status: 'failed', error: { message: 'boom' }, steps: [{ title: 'x', error: { message: 'm' } }], stdout: ['big'] }], extra: 1 }] }] }], config: { x: 1 } }));
+  expect(kept).toEqual({ suites: [{ title: 't', specs: [{ title: 's', tests: [{ status: 'unexpected', results: [{ status: 'failed', error: { message: 'boom' }, steps: [{ title: 'x', error: { message: 'm' } }] }] }] }] }] });
+  expect(() => parsePlaywrightReport('{not json')).toThrow(/not JSON/);
+  // perf's report job reads report.json the same way.
+  expect(readFileSync(join(ROOT, 'lib', 'perf-report.ts'), 'utf8')).not.toMatch(/JSON\.parse\(input\.report\)/);
+  expect(readFileSync(join(ROOT, 'lib', 'j9-report.ts'), 'utf8')).not.toMatch(/JSON\.parse\(input\.report\)/);
+});
+
+test('graduation reads only the gate-result names trusted jobs upload, each Zod-checked', () => {
+  for (const ok of ['gate-result-linux-x86_64-otpmin-1-1', 'gate-result-windows-x86_64-otpmax-3-2', 'gate-result-j9', 'gate-result-perf']) expect(isGraduationArtifact(ok), ok).toBe(true);
+  for (const bad of ['gate-result-j9-forged', 'gate-result-linux-x86_64-otpmin', 'gate-result-perf-1', 'gate-result-x', 'j9-report-linux-x86_64-otpmin-1of4', 'gate-result-linux-x86_64-otpmin-1-1-x']) expect(isGraduationArtifact(bad), bad).toBe(false);
+  const good = { target: 'linux-x86_64', otp: 'min', verdict: 'pass', blocking_failures: [], incubating_failures: [], unlisted: [], errors: [], results: { 'a::b': 'passed' }, channel: 'nightly' };
+  expect(parseGateResultFile(JSON.stringify(good))?.results).toEqual({ 'a::b': 'passed' });
+  for (const bad of [
+    { ...good, results: { 'a::b': 'green' } },
+    { ...good, target: 'linux-evil' },
+    { ...good, results: undefined },
+    { ...good, verdict: 'ok' },
+    { ...good, blocking_failures: 'none' },
+  ]) expect(parseGateResultFile(JSON.stringify(bad)), JSON.stringify(bad)).toBeUndefined();
+  expect(parseGateResultFile('not json')).toBeUndefined();
+  const g = readFileSync(join(ROOT, 'scripts', 'governance', 'graduate.ts'), 'utf8');
+  expect(g).toContain('if (!art.isDirectory() || !isGraduationArtifact(art.name)) continue;');
+  expect(g).toContain('const res = parseGateResultFile(readFileSync(f, ');
+  expect(g).not.toMatch(/as GateResult\)/);
+  expect(g).toContain('else if (e.isFile()) yield p;');
 });

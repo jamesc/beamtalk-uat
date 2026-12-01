@@ -9,12 +9,15 @@
 // for every (test, target) that was green in GRADUATION_STREAK consecutive nightlies
 // flips targets.toml to `blocking`. Prints the graduations; graduate.yml opens the PR.
 // It only ever makes the gate stricter. Demotion is weakening and is never done here.
+// BT-5380: the artifacts are untrusted data. Only the names the trusted jobs upload are read
+// (lib/graduation.ts isGraduationArtifact), only regular files, and each is Zod-checked
+// (GateResultFile); anything else is skipped, so a forged or malformed file is never a green.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GateResult } from '../../lib/gate-result.ts';
-import { applyGraduations, findGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
+import { applyGraduations, findGraduations, GRADUATION_STREAK, isGraduationArtifact, mergeLegs, parseGateResultFile, type NightlyRun } from '../../lib/graduation.ts';
 import { TARGETS_TOML } from '../../lib/targets.ts';
 
 const gh = (args: string[]) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -26,13 +29,17 @@ interface RunRow {
   event: string;
 }
 
+/** Regular files only: a symlink is never followed. */
 function* walk(dir: string): Generator<string> {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) yield* walk(p);
-    else yield p;
+    else if (e.isFile()) yield p;
   }
 }
+
+/** The largest gate-result file read: one leg's results are a few hundred KiB at most. */
+const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 
 /**
  * Completed nightly runs, newest first. Only runs the nightly dispatch started count (a
@@ -57,8 +64,17 @@ function nightlyHistory(limit: number): NightlyRun[] {
       if (row.conclusion === 'failure') history.push({ runId: row.databaseId, legs: [] });
       continue;
     }
+    // `gh run download --pattern` writes one directory per artifact, named for it.
     const parts: GateResult[] = [];
-    for (const f of walk(dir)) if (f.endsWith('.json')) parts.push(JSON.parse(readFileSync(f, 'utf8')) as GateResult);
+    for (const art of readdirSync(dir, { withFileTypes: true })) {
+      if (!art.isDirectory() || !isGraduationArtifact(art.name)) continue;
+      for (const f of walk(join(dir, art.name))) {
+        if (!f.endsWith('.json') || lstatSync(f).size > MAX_RESULT_BYTES) continue;
+        const res = parseGateResultFile(readFileSync(f, 'utf8'));
+        if (res) parts.push(res);
+        else console.log(`::warning title=graduation::run ${row.databaseId}: ${art.name}: a gate-result file does not match the schema; not read`);
+      }
+    }
     if (parts.length === 0) {
       if (row.conclusion === 'failure') history.push({ runId: row.databaseId, legs: [] });
       continue;

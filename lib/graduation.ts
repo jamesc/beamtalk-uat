@@ -7,9 +7,11 @@
  * gate stricter, so the bot needs no owner review for it. Demotion is weakening
  * (CLAUDE.md rule 2) and is never done here.
  */
+import { z } from 'zod';
 import type { TargetName } from '../schemas/index.ts';
 import { TargetName as TargetNameSchema } from '../schemas/index.ts';
-import type { GateResult, Outcome } from './gate-result.ts';
+import { FAILURE_CLASSES } from './classify.ts';
+import { parseLegResultArtifact, type GateResult, type Outcome } from './gate-result.ts';
 import { gatesOn, parseTargets, statusOn } from './targets.ts';
 
 export const GRADUATION_STREAK = 10;
@@ -139,4 +141,48 @@ export function mergeLegs(parts: GateResult[]): GateResult[] {
     if (p.verdict === 'fail') cur.verdict = 'fail';
   }
   return [...merged.values()];
+}
+
+/**
+ * The `gate-result-*` artifacts graduation reads (BT-5380): only the names the trusted jobs
+ * upload. A gate leg's own (`gate-result-<target>-otp<role>-<shard>-<attempt>`, gate.yml), and
+ * the report jobs' (`gate-result-j9`, report.yml; `gate-result-perf`, perf.yml), which compute
+ * the isolated legs' results from their data. Any other name, which a job running third-party
+ * code could upload with the run's Actions token on a target without the dedicated user, is not
+ * read.
+ */
+export function isGraduationArtifact(name: string): boolean {
+  return parseLegResultArtifact(name) !== null || name === 'gate-result-j9' || name === 'gate-result-perf';
+}
+
+/**
+ * One gate-result file, as data (BT-5380): every field graduation reads, typed. A file that does
+ * not match is not a result: the night has no green from it.
+ */
+export const GateResultFile = z.object({
+  target: TargetNameSchema,
+  otp: z.enum(['min', 'max']),
+  verdict: z.enum(['pass', 'fail']),
+  blocking_failures: z.array(z.string()),
+  incubating_failures: z.array(z.string()),
+  advisory_failures: z.array(z.string()).default([]),
+  unlisted: z.array(z.string()),
+  blocking_not_run: z.array(z.string()).default([]),
+  errors: z.array(z.string()),
+  global_timeout: z.boolean().default(false),
+  not_started: z.array(z.string()).default([]),
+  results: z.record(z.string(), z.enum(['passed', 'failed', 'skipped'])),
+  failure_classes: z.record(z.string(), z.enum(FAILURE_CLASSES)).optional(),
+});
+
+/** Parse one gate-result file's text; `undefined` unless it is JSON that matches the schema. */
+export function parseGateResultFile(text: string): GateResult | undefined {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const r = GateResultFile.safeParse(json);
+  return r.success ? r.data : undefined;
 }

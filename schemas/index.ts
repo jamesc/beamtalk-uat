@@ -10,3 +10,4 @@ export * from './workspace.ts';
 export * from './lockfile.ts';
 export * from './mcp.ts';
 export * from './bench.ts';
+export * from './playwright-report.ts';

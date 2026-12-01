@@ -19,9 +19,11 @@
 # samples against THIS checkout's bench/thresholds.toml. Report-only until calibration
 # (BT-5321b): with no thresholds every gate is `report-only`.
 #
-# Residual risk as for j9.yml (BT-5380): registry code runs as the runner user, so it can
-# tamper with the steps after it on that VM; nothing downstream trusts an artifact from
-# there beyond its content as data.
+# BT-5380, as in j9.yml: ON LINUX the install, the baseline and the suite run as `uat-thirdparty`
+# (no sudo, no groups, its own copy of the workspace, an allowlisted environment), and only the
+# report files are copied back (scripts/thirdparty-user.ts). MACOS AND WINDOWS legs still run as
+# the runner user (Linux-only for now): the report job reads their artifacts as Zod-checked data
+# and never executes them, and graduate.yml reads only `gate-result-perf` from this workflow.
 #
 # Called by gate.yml (nightly, release candidates, the weekly run; never edge) and by ci.yml's
 # "Perf suite vs edge" check on PRs that change the perf code.
@@ -130,6 +132,12 @@ jobs:
         shell: bash
         run: npx tsx scripts/prepare-baseline.ts
 
+      # BT-5380: Linux only for now; macOS and Windows run the next step as the runner user.
+      - name: Create the unprivileged third-party user (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: npx tsx scripts/thirdparty-user.ts setup
+
       # Playwright's exit code is not the result: the report job decides. One worker, so the
       # measurements never contend with each other. The tag comes from the resolve job
       # (trusted), via the environment, never inline.
@@ -139,8 +147,21 @@ jobs:
           SUITE_GREP: ${{ matrix.grep }}
         run: |
           case "$SUITE_GREP" in @perf) ;; *) echo "::error::unexpected perf grep '$SUITE_GREP'"; exit 1 ;; esac
-          npx playwright test --project=bench --grep "$SUITE_GREP" --workers=1 --trace off --global-timeout=9000000 \
+          # BT-5380: on Linux, as uat-thirdparty in its own copy (installed there, for its paths).
+          as=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            as=(npx tsx scripts/thirdparty-user.ts run --)
+            "${as[@]}" npm run install-toolchain
+            "${as[@]}" npx tsx scripts/prepare-baseline.ts
+          fi
+          "${as[@]}" npx playwright test --project=bench --grep "$SUITE_GREP" --workers=1 --trace off --global-timeout=9000000 \
             || echo "playwright exited $? -- the report job decides"
+
+      # BT-5380: kill whatever it left, lock it, and copy back only the report files.
+      - name: Stop the third-party user and collect its report files (Linux)
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: npx tsx scripts/thirdparty-user.ts collect
 
       - name: Upload JUnit, report and records (data for the report job)
         if: always()
