@@ -286,7 +286,8 @@ if its fix is in the candidate (BT-5599): the fix is the merge commit of the iss
 jamesc/beamtalk PR (else the commit a comment names), checked with GitHub's
 `compare/{fix}...{candidate}` (`ahead`/`identical`) against the payload's `sha`. A fix that is
 not in the candidate, or cannot be found, gets a comment on the Done issue and nothing is
-filed. `--dry-run` prints the decision
+filed, except that an unknown fix on an issue completed more than 3 days before the candidate's
+commit date is taken to be in it and filed (governor's decision on #72). `--dry-run` prints the decision
 for each red. Reds from your own local runs, and
 anything the gate cannot see, are still yours to file as below.
 

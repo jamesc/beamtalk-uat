@@ -91,7 +91,12 @@ class FakeGitHub implements CommitLookup {
   constructor(
     private merges: Record<number, string | null> = {},
     private ancestry: Record<string, boolean | null> = {},
+    private dates: Record<string, string> = {},
   ) {}
+  async commitDate(repo: string, ref: string) {
+    this.calls.push(`commit ${repo}@${ref}`);
+    return this.dates[ref] ?? null;
+  }
   async mergeCommit(repo: string, pr: number) {
     this.calls.push(`pull ${repo}#${pr}`);
     return this.merges[pr] ?? null;
@@ -439,4 +444,58 @@ test('the Linear query leaves triage\'s own comments out server-side', async () 
   const f = (async (_u: string, init: RequestInit) => (bodies.push(String(init.body)), new Response(JSON.stringify({ data: { issue: null } }), { status: 200 }))) as unknown as typeof fetch;
   expect(await linearClient('k', f).fixEvidence!('BT-1')).toEqual({ links: [], comments: [] });
   expect(bodies[0]).toMatch(/notContains:\\?"uat-run-\\?"/);
+});
+
+// ───────────────────────────── governor's decision on #72 ─────────────────────────────
+// A fix commit that cannot be found, on a Done issue completed more than 3 days before the
+// candidate was built, is taken to be in the candidate: file the regression. Recent: comment.
+
+test('fix commit unknown, issue closed more than 3 days before the candidate was built: file the regression, saying so', async () => {
+  const linear = new FakeLinear();
+  const done = linear.seed('BT-5395', 'completed', { comments: ['closing'] }, { completedAt: '2026-11-01T10:00:00.000Z' });
+  const gh = new FakeGitHub({}, {}, { [CANDIDATE]: '2026-11-20T09:00:00Z' });
+  expect(await run(redsOn(), linear, ctx(gh))).toMatchObject([{ kind: 'created' }]);
+  expect(linear.created[0]!.description).toContain('fix commit unknown; issue closed 2026-11-01');
+  expect(linear.created[0]!.description).toMatch(/Regression.*BT-5395 \(Done\)/);
+  expect(done.comments).toHaveLength(0);
+  expect(gh.calls).toEqual([`commit jamesc/beamtalk@${CANDIDATE}`]);
+});
+
+test('fix commit unknown, issue closed within 3 days of the candidate build (or dates unknown): comment only', async () => {
+  for (const [label, completedAt, built] of [
+    ['closed 2 days before', '2026-11-18T10:00:00.000Z', '2026-11-20T09:00:00Z'],
+    ['closed after the build', '2026-11-21T10:00:00.000Z', '2026-11-20T09:00:00Z'],
+    ['no completedAt', undefined, '2026-11-20T09:00:00Z'],
+    ['no commit date', '2026-11-01T10:00:00.000Z', undefined],
+  ] as const) {
+    const linear = new FakeLinear();
+    const done = linear.seed('BT-5395', 'completed', {}, completedAt ? { completedAt } : {});
+    const gh = new FakeGitHub({}, {}, built ? { [CANDIDATE]: built } : {});
+    expect(await run(redsOn(), linear, ctx(gh)), label).toMatchObject([{ kind: 'commented' }]);
+    expect(linear.created, label).toHaveLength(0);
+    expect(done.comments[0], label).toContain('fix commit unknown');
+  }
+});
+
+test('a KNOWN fix not in the candidate is never filed, however old the issue', async () => {
+  const linear = new FakeLinear();
+  linear.seed('BT-5395', 'completed', { links: [PR] }, { completedAt: '2026-01-01T00:00:00.000Z' });
+  const gh = new FakeGitHub({ 5937: FIXSHA }, { [`${FIXSHA}...${CANDIDATE}`]: false }, { [CANDIDATE]: '2026-11-20T09:00:00Z' });
+  expect(await run(redsOn(), linear, ctx(gh))).toMatchObject([{ kind: 'commented' }]);
+  expect(linear.created).toHaveLength(0);
+});
+
+test('the real clients: Linear reads completedAt, GitHub reads the candidate commit date', async () => {
+  const bodies: string[] = [];
+  const lf = (async (_u: string, init: RequestInit) => {
+    bodies.push(String(init.body));
+    return new Response(JSON.stringify({ data: { issue: { id: 'u', identifier: 'BT-5395', url: 'x', completedAt: '2026-11-01T10:00:00.000Z', state: { type: 'completed', name: 'Done' }, relations: { nodes: [] } } } }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const st = await linearClient('k', lf).getIssue!('BT-5395');
+  expect(bodies[0]).toContain('completedAt');
+  expect(st?.issue.completedAt).toBe('2026-11-01T10:00:00.000Z');
+  const urls: string[] = [];
+  const gf = (async (u: string) => (urls.push(u), new Response(JSON.stringify({ commit: { committer: { date: '2026-11-20T09:00:00Z' } } }), { status: 200 }))) as unknown as typeof fetch;
+  expect(await commitLookup(undefined, gf).commitDate!('jamesc/beamtalk', CANDIDATE)).toBe('2026-11-20T09:00:00Z');
+  expect(urls).toEqual([`https://api.github.com/repos/jamesc/beamtalk/commits/${CANDIDATE}`]);
 });

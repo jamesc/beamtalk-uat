@@ -76,5 +76,10 @@ export function commitLookup(token: string | undefined, fetchImpl: typeof fetch 
       if (s === 'behind' || s === 'diverged') return false;
       return null;
     },
+    async commitDate(repo, ref) {
+      if (!repoOk(repo) || !REF.test(ref)) return null;
+      const r = await get<{ commit?: { committer?: { date?: string } } }>(`${repo}/commits/${ref}`);
+      return r.body?.commit?.committer?.date ?? null;
+    },
   };
 }

@@ -226,7 +226,16 @@ export interface CommitLookup {
    * null when GitHub cannot tell (an unknown commit).
    */
   contains(repo: string, fix: string, candidate: string): Promise<boolean | null>;
+  /** When `ref` was committed (ISO 8601): the candidate's build date. Null when unknown. */
+  commitDate?(repo: string, ref: string): Promise<string | null>;
 }
+
+/**
+ * Governor's decision on #72 (BT-5599): a Done issue whose fix commit is unknown but which was
+ * completed more than this many days before the candidate was built is taken to be fixed in
+ * the candidate, so its red is a regression and is filed. Unknown and more recent: comment only.
+ */
+export const UNKNOWN_FIX_GRACE_DAYS = 3;
 
 /** A new Bug's Linear priority: the run's floor, at most 3; `security` is always 2. */
 export function priorityFor(red: Pick<Red, 'cls'>, ctx: Pick<RunContext, 'priority'>): number {
@@ -270,6 +279,8 @@ export interface LinearIssue {
   description?: string;
   /** Linear workflow state type, when known (`backlog`, `started`, `completed`, `canceled`, `duplicate`, ...). */
   stateType?: string;
+  /** When it was completed (ISO 8601), for a Done issue whose fix commit is unknown (BT-5599). */
+  completedAt?: string | null;
 }
 /** An issue looked up by identifier: its state and, for a Duplicate, the issue it duplicates. */
 export interface IssueState {
@@ -575,18 +586,43 @@ async function pendingFixes(
   const fixedIn: string[] = [];
   const candidate = candidateCommit(ctx.toolchain?.(red.target));
   const repo = ctx.releaseRepo ?? 'jamesc/beamtalk';
+  /**
+   * A fix commit that cannot be found counts as in the candidate when the issue was completed
+   * more than UNKNOWN_FIX_GRACE_DAYS before the candidate's commit date (governor, #72).
+   */
+  const oldEnough = async (issue: LinearIssue): Promise<string | null> => {
+    const commits = ctx.commits;
+    if (!issue.completedAt || !candidate || !commits?.commitDate) return null;
+    const closed = Date.parse(issue.completedAt);
+    let built: string | null = null;
+    try {
+      built = await memo(commits, `date\u0000${candidate}`, () => commits.commitDate!(repo, candidate));
+    } catch {
+      return null;
+    }
+    const at = built ? Date.parse(built) : NaN;
+    if (Number.isNaN(closed) || Number.isNaN(at) || at - closed <= UNKNOWN_FIX_GRACE_DAYS * 86_400_000) return null;
+    return `${issue.identifier}: fix commit unknown; issue closed ${issue.completedAt.slice(0, 10)}, more than ${UNKNOWN_FIX_GRACE_DAYS} days before the candidate ${candidate} was built (${built!.slice(0, 10)})`;
+  };
+  const unknownFix = async (p: PendingFix): Promise<void> => {
+    const stale = p.reason === 'fix commit unknown' ? await oldEnough(p.issue) : null;
+    if (stale) fixedIn.push(stale);
+    else pending.push(p);
+  };
   for (const d of done) {
     const at = { issue: d.issue, from: d.from };
     if (!ctx.commits || !tracker.fixEvidence) {
       pending.push({ ...at, reason: 'fix commit unknown', note: 'no GitHub or Linear lookup available' });
       continue;
     }
+    let found = false;
     try {
       const commits = ctx.commits;
       // fix evidence comes from this tracker, merge commits from this GitHub: cached per tracker
       const fix = await memo(tracker, `fix\u0000${repo}\u0000${d.issue.identifier}`, async () => fixCommits(await tracker.fixEvidence!(d.issue.identifier), repo, commits));
+      found = true;
       if (!fix.commits.length) {
-        pending.push({ ...at, reason: 'fix commit unknown', note: fix.note });
+        await unknownFix({ ...at, reason: 'fix commit unknown', note: fix.note });
         continue;
       }
       if (!candidate) {
@@ -596,10 +632,13 @@ async function pendingFixes(
       const inside = await Promise.all(fix.commits.map((c) => memo(commits, `in\u0000${c}\u0000${candidate}`, () => commits.contains(repo, c, candidate))));
       if (inside.every((x) => x === true)) fixedIn.push(`${d.issue.identifier}: fix ${fix.commits.join(', ')} (${fix.note}) is in the candidate ${candidate}`);
       else if (inside.some((x) => x === false)) pending.push({ ...at, reason: 'fix not in candidate', fix: fix.commits, candidate, note: fix.note });
-      else pending.push({ ...at, reason: 'fix commit unknown', fix: fix.commits, candidate, note: `${fix.note}; GitHub does not know the commit` });
+      else await unknownFix({ ...at, reason: 'fix commit unknown', fix: fix.commits, candidate, note: `${fix.note}; GitHub does not know the commit` });
     } catch (e) {
-      // An outage is not evidence of a regression: unknown, so comment and file nothing.
-      pending.push({ ...at, reason: 'fix commit unknown', candidate: candidate ?? undefined, note: `lookup failed: ${(e as Error).message}` });
+      // An outage is not evidence of a regression: unknown, so comment and file nothing
+      // (unless the issue is old enough, below).
+      const p: PendingFix = { ...at, reason: 'fix commit unknown', candidate: candidate ?? undefined, note: `lookup failed: ${(e as Error).message}` };
+      if (found) pending.push(p);
+      else await unknownFix(p);
     }
   }
   return { pending, fixedIn };

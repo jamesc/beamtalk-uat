@@ -58,11 +58,11 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
     // BT-5449: a linked issue's state, and for a Duplicate the issue it duplicates (the
     // `duplicate` relation this issue holds points at the canonical one).
     async getIssue(identifier): Promise<IssueState | null> {
-      type Row = { id: string; identifier: string; url: string; state: { type: string; name: string }; relations: { nodes: Array<{ type: string; relatedIssue: { identifier: string } | null }> } };
+      type Row = { id: string; identifier: string; url: string; completedAt?: string | null; state: { type: string; name: string }; relations: { nodes: Array<{ type: string; relatedIssue: { identifier: string } | null }> } };
       let r: { issue: Row | null };
       try {
         r = await gql<{ issue: Row | null }>(
-          `query($id:String!){issue(id:$id){id identifier url state{type name} relations{nodes{type relatedIssue{identifier}}}}}`,
+          `query($id:String!){issue(id:$id){id identifier url completedAt state{type name} relations{nodes{type relatedIssue{identifier}}}}}`,
           { id: identifier },
         );
       } catch (e) {
