@@ -615,12 +615,10 @@ async function pendingFixes(
       pending.push({ ...at, reason: 'fix commit unknown', note: 'no GitHub or Linear lookup available' });
       continue;
     }
-    let found = false;
     try {
       const commits = ctx.commits;
       // fix evidence comes from this tracker, merge commits from this GitHub: cached per tracker
       const fix = await memo(tracker, `fix\u0000${repo}\u0000${d.issue.identifier}`, async () => fixCommits(await tracker.fixEvidence!(d.issue.identifier), repo, commits));
-      found = true;
       if (!fix.commits.length) {
         await unknownFix({ ...at, reason: 'fix commit unknown', note: fix.note });
         continue;
@@ -634,11 +632,9 @@ async function pendingFixes(
       else if (inside.some((x) => x === false)) pending.push({ ...at, reason: 'fix not in candidate', fix: fix.commits, candidate, note: fix.note });
       else await unknownFix({ ...at, reason: 'fix commit unknown', fix: fix.commits, candidate, note: `${fix.note}; GitHub does not know the commit` });
     } catch (e) {
-      // An outage is not evidence of a regression: unknown, so comment and file nothing
-      // (unless the issue is old enough, below).
-      const p: PendingFix = { ...at, reason: 'fix commit unknown', candidate: candidate ?? undefined, note: `lookup failed: ${(e as Error).message}` };
-      if (found) pending.push(p);
-      else await unknownFix(p);
+      // An outage is not evidence of a regression: unknown, so comment and file nothing,
+      // unless the issue is old enough (unknownFix), whichever lookup failed (#72 review).
+      await unknownFix({ ...at, reason: 'fix commit unknown', candidate: candidate ?? undefined, note: `lookup failed: ${(e as Error).message}` });
     }
   }
   return { pending, fixedIn };

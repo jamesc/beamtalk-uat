@@ -499,3 +499,16 @@ test('the real clients: Linear reads completedAt, GitHub reads the candidate com
   expect(await commitLookup(undefined, gf).commitDate!('jamesc/beamtalk', CANDIDATE)).toBe('2026-11-20T09:00:00Z');
   expect(urls).toEqual([`https://api.github.com/repos/jamesc/beamtalk/commits/${CANDIDATE}`]);
 });
+
+test('the grace period applies whichever lookup fails: a KNOWN fix whose ancestry check throws, on an old issue, files; on a recent one, comments', async () => {
+  for (const [completedAt, kind] of [['2026-11-01T10:00:00.000Z', 'created'], ['2026-11-19T10:00:00.000Z', 'commented']] as const) {
+    const linear = new FakeLinear();
+    linear.seed('BT-5395', 'completed', { links: [PR] }, { completedAt });
+    const outage: CommitLookup = {
+      mergeCommit: async () => FIXSHA,
+      contains: async () => { throw new Error('GitHub HTTP 503'); },
+      commitDate: async () => '2026-11-20T09:00:00Z',
+    };
+    expect(await run(redsOn(), linear, ctx(outage)), completedAt).toMatchObject([{ kind }]);
+  }
+});
