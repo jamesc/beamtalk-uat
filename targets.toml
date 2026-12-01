@@ -238,7 +238,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5526"]
 
 [[test]]
 id = "cli/build.test.ts::build compiles to BEAM bytecode under _build and reports progress on stderr only"
@@ -394,7 +394,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5530"]
 
 [[test]]
 id = "cli/lint.test.ts::lint --format json emits Zod-valid records on stdout and exits 1 on findings"
@@ -552,7 +552,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5533"]
 
 [[test]]
 id = "cli/type-coverage.test.ts::type-coverage --format json is one Zod-valid document that agrees with the text report"
@@ -599,7 +599,7 @@ blocking_set = "phase2"
 # `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
 # decision (2026-11-30, see BT-5305).
 status_by_target = { windows-x86_64 = "incubating" }
-issues = ["BT-5376"]
+issues = ["BT-5376", "BT-5550"]
 
 [[test]]
 id = "journeys/j6-interim.test.ts::lsp/completion: completion offers self"
@@ -634,7 +634,7 @@ otp = ["min", "max"]
 # `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
 # decision (2026-11-30, see BT-5305).
 status_by_target = { windows-x86_64 = "incubating" }
-issues = ["BT-5376"]
+issues = ["BT-5376", "BT-5552"]
 
 [[test]]
 id = "journeys/j6-interim.test.ts::mcp_project_eval: the workspace loaded the project sources"
@@ -645,7 +645,7 @@ otp = ["min", "max"]
 # `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
 # decision (2026-11-30, see BT-5305).
 status_by_target = { windows-x86_64 = "incubating" }
-issues = ["BT-5376"]
+issues = ["BT-5376", "BT-5553"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: install.sh installs the candidate, doctor is healthy, --uninstall removes it"
@@ -672,7 +672,7 @@ id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a sup
 # also checks the erl on PATH is the documented install's: the documented asdf steps select no version
 # and put no shims on PATH (BT-5513). The apt route is not tested: BT-5374.
 status = "incubating"
-issues = ["BT-5513"]
+issues = ["BT-5513", "BT-5587"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # ── J4 Releases (BT-5311, ADR 0154 § 6) ──────────────────────────────────
@@ -717,6 +717,7 @@ otp = ["min", "max"]
 blocking_set = "phase2"
 blocking_set_targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 status_by_target = { windows-x86_64 = "incubating" }
+issues = ["BT-5551"]
 
 # BT-5406's permanent regression test (rule 4), found while developing BT-5319: `ping`
 # answers before the release's own classes are loaded. Red until BT-5406 ships. A J4 test, so
@@ -730,7 +731,7 @@ blocking_set_targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-5406 regression: an operator's start; until ping; rpc must not see Unknown class"]
-issues = ["BT-5406"]
+issues = ["BT-5406", "BT-5539"]
 
 # Permanent regression test for BT-5283 / BT-5290 with a fixture uat owns (J9 also
 # covers it on mint, but mint can move on).
@@ -781,6 +782,7 @@ status = "advisory"
 advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking, and a new warning never blocks"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5519"]
 
 # ── J5 Two-node cluster (BT-5324, ADR 0154 § 6) ───────────────────────────
 # Two deploys of fixtures/farm_cluster: connect, named send, a class reference over the wire,
@@ -794,7 +796,7 @@ otp = ["min", "max"]
 # Red until BT-5406 (BT-5408 is the same window): `rpc` to the release's own class answers
 # "Unknown class" for about 0.7 s after the first pong. It is a soft check after each node
 # starts, so the cluster steps still run and report.
-issues = ["BT-5406", "BT-5408"]
+issues = ["BT-5406", "BT-5408", "BT-5540"]
 
 # ── J8 Upgrade path (BT-5324, ADR 0154 § 6) ───────────────────────────────
 # The previous release installed with the documented installer, a project (with a git
@@ -808,6 +810,7 @@ id = "journeys/j8-upgrade.test.ts::J8: upgrade from the previous release: same p
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5557"]
 
 # ── J3 registry packages (BT-5317, ADR 0154 § 5, § 6) ─────────────────────
 # Run only in the isolated [[j3.leg]] jobs above (linux, min-major), never in a gate leg.
@@ -891,7 +894,7 @@ id = "cli/check.test.ts::check -v keeps stdout empty, logging to stderr (BT-5371
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5527"]
 
 [[test]]
 id = "cli/check.test.ts::check accepts -v and -vv, and --help prints usage on stdout"
@@ -928,6 +931,7 @@ id = "cli/clean.test.ts::clean --all removes the whole _build directory, never s
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5561"]
 
 [[test]]
 id = "cli/clean.test.ts::clean --deps also removes fetched dependency artifacts"
@@ -1042,6 +1046,7 @@ id = "cli/release.test.ts::release --output refuses a non-empty directory it did
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5544"]
 
 [[test]]
 id = "cli/release.test.ts::release --upgrade-from a missing path exits 1 with the reason on stderr"
@@ -1123,12 +1128,14 @@ id = "cli/repl.test.ts::repl --ephemeral stops its detached workspace when the s
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5563"]
 
 [[test]]
 id = "cli/repl.test.ts::repl --foreground evaluates an expression, exits 0 on Ctrl+D, and leaves no node behind"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5562"]
 
 [[test]]
 id = "cli/repl.test.ts::repl --help prints usage and every documented option on stdout"
@@ -1153,6 +1160,7 @@ id = "cli/run.test.ts::run . starts the application as a workspace and returns 0
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5565"]
 
 [[test]]
 id = "cli/run.test.ts::run Class main: delivers the program arguments as a List(String)"
@@ -1165,6 +1173,7 @@ id = "cli/run.test.ts::run Class selector runs the program: output on stdout, pr
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5564"]
 
 [[test]]
 id = "cli/run.test.ts::run accepts -v and -vv, and --help prints usage on stdout"
@@ -1195,18 +1204,21 @@ id = "cli/workspace/attach.test.ts::workspace attach connects to the running wor
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5566"]
 
 [[test]]
 id = "cli/workspace/attach.test.ts::workspace attach to an unknown or stopped workspace exits 1 and does not start one"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5567"]
 
 [[test]]
 id = "cli/workspace/create.test.ts::workspace create --background starts the node and reports its port"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5569"]
 
 [[test]]
 id = "cli/workspace/create.test.ts::workspace create accepts -v and -vv, and --help prints usage on stdout"
@@ -1219,12 +1231,14 @@ id = "cli/workspace/create.test.ts::workspace create registers a stopped workspa
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5568"]
 
 [[test]]
 id = "cli/workspace/create.test.ts::workspace create rejects a bad name with exit 1, and a missing name with exit 2"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5570"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list --format json -v keeps stdout machine-readable (BT-5371)"
@@ -1239,12 +1253,14 @@ id = "cli/workspace/list.test.ts::workspace list --format json emits Zod-valid r
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5573"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5574"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list rejects an unknown --format with exit 2 and a usage error on stderr"
@@ -1258,25 +1274,28 @@ id = "cli/workspace/list.test.ts::workspace list rejects an unknown --status wit
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5395"]
+issues = ["BT-5395", "BT-5518"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list shows running and stopped workspaces, with counts, and filters by --status and --project"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5572"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list with none says so on stdout and exits 0; --format json is an empty array"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5571"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --follow streams until it is stopped, and --level rejects an unknown level"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5498", "BT-5577"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --level error drops lower-severity lines without --log-format (BT-5392)"
@@ -1284,13 +1303,14 @@ id = "cli/workspace/logs.test.ts::workspace logs --level error drops lower-sever
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5392"]
+issues = ["BT-5392", "BT-5534"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --path prints the log file path, and the file exists"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5575"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs accepts -v and -vv, and --help prints usage on stdout"
@@ -1303,12 +1323,14 @@ id = "cli/workspace/logs.test.ts::workspace logs prints the workspace log on std
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5507"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs with a --log-format json --level filter drops lower-severity lines"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5576"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs with no workspace for the directory, or an unknown name, exits 1 with the reason on stderr"
@@ -1321,12 +1343,14 @@ id = "cli/workspace/prune.test.ts::workspace prune --dry-run lists stopped works
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5579"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune --project only prunes workspaces whose project matches"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5581"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune accepts -v and -vv, and --help prints usage on stdout"
@@ -1339,12 +1363,14 @@ id = "cli/workspace/prune.test.ts::workspace prune removes stopped workspaces' s
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5580"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune with nothing stopped says so on stdout and exits 0"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5578"]
 
 [[test]]
 id = "cli/workspace/status.test.ts::workspace status accepts -v and -vv, and --help prints usage on stdout"
@@ -1357,6 +1383,7 @@ id = "cli/workspace/status.test.ts::workspace status of a running workspace prin
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5582"]
 
 [[test]]
 id = "cli/workspace/status.test.ts::workspace status of a stopped workspace says so, without a node, port or PID"
@@ -1375,6 +1402,7 @@ id = "cli/workspace/stop.test.ts::workspace stop --force stops without a gracefu
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5585"]
 
 [[test]]
 id = "cli/workspace/stop.test.ts::workspace stop accepts -v and -vv, and --help prints usage on stdout"
@@ -1393,12 +1421,14 @@ id = "cli/workspace/stop.test.ts::workspace stop stops a running workspace, repo
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5583"]
 
 [[test]]
 id = "cli/workspace/stop.test.ts::workspace stop with no name stops the current project's workspace"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5584"]
 
 [[test]]
 id = "cli/workspace/transcript.test.ts::workspace transcript accepts -v and -vv, and --help prints usage on stdout"
@@ -1417,6 +1447,7 @@ id = "cli/workspace/transcript.test.ts::workspace transcript stays connected to 
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5548"]
 
 # ── J10 Workspaces lifecycle (BT-5318, ADR 0154 § 6) ─────────────────────
 # New tests land incubating (BT-5314).
@@ -1427,7 +1458,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5401 (a crashed workspace reads the same as a stopped one). BT-5397 was the
 # contract: shared bindings are `Workspace bind:as:`, `:=` is session-local (ADR 0081).
-issues = ["BT-5401"]
+issues = ["BT-5401", "BT-5537"]
 
 [[test]]
 id = "journeys/j10-workspaces.test.ts::J10: workspace create works straight after workspace stop"
@@ -1435,7 +1466,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5398: stop returns before the node is gone, so an immediate create fails.
-issues = ["BT-5398"]
+issues = ["BT-5398", "BT-5538"]
 
 # ── J2 escript step (BT-5318, ADR 0099) ───────────────────────────────────
 [[test]]
@@ -1466,18 +1497,21 @@ id = "journeys/j1-install.test.ts::J1: a --prefix without write permission fails
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5549"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: with two OTPs on PATH, doctor names the one in use"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5535"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: OTP 27 on PATH gives a structured error from doctor and build"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5536"]
 
 # ── J6 Live development (BT-5322, ADR 0154 § 6) ───────────────────────────
 # New tests land incubating (BT-5314). They will absorb journeys/j6-interim.test.ts, which
@@ -1488,6 +1522,7 @@ id = "journeys/j6-live-dev.test.ts::J6: REPL :sync hot-reloads an edited class i
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5554"]
 
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: an agent evaluates, saves a method, tests it and flushes it to disk over MCP (official SDK)"
@@ -1496,7 +1531,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Expected red on windows-x86_64 until BT-5376: `beamtalk-mcp --start` does not return to a
 # caller that pipes its output (as for j6-interim's MCP tests).
-issues = ["BT-5376"]
+issues = ["BT-5376", "BT-5555"]
 
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: the MCP test tool returns its results as structured content"
@@ -1504,7 +1539,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5410: `test` puts its JSON in the text content only.
-issues = ["BT-5410", "BT-5376"]
+issues = ["BT-5410", "BT-5376", "BT-5594"]
 
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: MCP test on a test file that does not exist is an error, not a green run of nothing"
@@ -1512,13 +1547,14 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5412: a missing test file answers a green run of 0 tests.
-issues = ["BT-5412", "BT-5376"]
+issues = ["BT-5412", "BT-5376", "BT-5595"]
 
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: the LSP in workspace mode reports a type error, hovers, completes, outlines and goes to a dependency's definition"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5556"]
 
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: the LSP without a workspace (AST mode) hovers, completes, outlines and goes to a definition in the project"
@@ -1532,7 +1568,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5413: it exits only when its stdin closes.
-issues = ["BT-5413"]
+issues = ["BT-5413", "BT-5596"]
 
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
 # The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel
@@ -1590,7 +1626,7 @@ id = "cli/deps/add.test.ts::deps add refuses a name that differs from the packag
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5399"]
+issues = ["BT-5399", "BT-5528"]
 
 [[test]]
 id = "cli/deps/add.test.ts::deps add rejects flag combinations that make no sense with exit 2, and a missing manifest with exit 1"
@@ -1694,7 +1730,7 @@ id = "cli/generate/stubs.test.ts::generate stubs -v keeps stdout empty, logging 
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5529"]
 
 [[test]]
 id = "cli/generate/stubs.test.ts::generate stubs accepts -v and -vv, and --help prints usage on stdout"
@@ -1768,7 +1804,7 @@ id = "cli/registry/site.test.ts::registry site on a directory that is not an ind
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5400"]
+issues = ["BT-5400", "BT-5531"]
 
 [[test]]
 id = "cli/registry/site.test.ts::registry site on an empty index renders a site for 0 packages; rendering twice gives the same files"
@@ -1812,7 +1848,7 @@ id = "cli/test.test.ts::test -v keeps tracing off stdout, which carries only the
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5371"]
+issues = ["BT-5371", "BT-5532"]
 
 [[test]]
 id = "cli/test.test.ts::test accepts -v and -vv, and --help prints usage on stdout"
@@ -1878,7 +1914,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5422: bin/server reads metadata.json, which names the node ~2s after `run .` returns.
-issues = ["BT-5422"]
+issues = ["BT-5422", "BT-5541"]
 
 [[test.exclude]]
 target = "windows-x86_64"
@@ -1904,6 +1940,7 @@ status = "incubating"
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5545"]
 
 [[test]]
 id = "adversarial/path-traversal.test.ts::an index entry whose name or tag is a path (.. or absolute) is refused, and nothing lands outside the project"
@@ -1919,7 +1956,7 @@ isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: the consumer builds the outside package (BT-5402).
-issues = ["BT-5402"]
+issues = ["BT-5402", "BT-5522"]
 
 [[test]]
 id = "adversarial/path-traversal.test.ts::deps add --path refuses a directory whose package has another name (BT-5403)"
@@ -1929,7 +1966,7 @@ targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-5403 regression: deps add must apply build's package-name check"]
 # Red on 0.6.0-edge+4ca00b3: deps add accepts it, build then fails (BT-5403).
-issues = ["BT-5403"]
+issues = ["BT-5403", "BT-5523"]
 
 [[test]]
 id = "adversarial/path-traversal.test.ts::deps add --path refuses what is not a package (/, ~, an ancestor, itself), and building never writes outside the project"
@@ -1937,6 +1974,7 @@ status = "incubating"
 isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5524"]
 
 [[test]]
 id = "adversarial/path-traversal.test.ts::--upgrade-from a release tarball with ../, absolute or symlinked members is refused, and nothing lands outside"
@@ -1951,6 +1989,7 @@ status = "incubating"
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5546"]
 
 [[test]]
 id = "adversarial/injection.test.ts::launcher rpc and eval pass shell and cmd.exe metacharacters through verbatim and run nothing"
@@ -1959,6 +1998,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["bin/<name> on POSIX, bin/<name>.cmd on Windows: the toolchain's launcher, the harness passes the argument through unchanged (lib/release.ts launcherCommand)"]
+issues = ["BT-5560"]
 
 [[test]]
 id = "adversarial/injection.test.ts::project names with ;, spaces or quotes are refused by new, build and release, and run nothing"
@@ -1970,7 +2010,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/injection.test.ts::registry git URLs with ext:: or --upload-pack are refused, from the index, the registry setting and the CLI, and run nothing"
 status = "incubating"
-issues = ["BT-5425"]
+issues = ["BT-5425", "BT-5520"]
 isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -1982,7 +2022,7 @@ isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: only --rev is checked; tags and branches reach git (BT-5405).
-issues = ["BT-5405"]
+issues = ["BT-5405", "BT-5521"]
 
 # ── User-level perf (BT-5321): tests/bench/perf.test.ts, one per benchmark ──
 
@@ -2049,7 +2089,7 @@ id = "bench/perf.test.ts::cluster.send: 1000 sync sends to an actor on another n
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5408"]
+issues = ["BT-5408", "BT-5547"]
 
 [[test]]
 id = "bench/perf.test.ts::registry.resolve.cold: deps add buccaneer with an empty cache"
@@ -2108,7 +2148,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red (intermittently: it depends where the SIGTERM lands) on 0.6.0-edge+4ca00b3: an interrupted
 # flush can leave <file>.bt-staging.*.tmp in src/ (BT-5409).
-issues = ["BT-5409"]
+issues = ["BT-5409", "BT-5543"]
 
 [[test]]
 id = "adversarial/locks.test.ts::a SIGKILLed build lock holder: the next build proceeds within 5 s"
@@ -2138,6 +2178,7 @@ isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["0.6.0-edge+4ca00b3's LSP does not read the registry; it runs beside the CLI and MCP refreshes"]
+issues = ["BT-5525"]
 
 # BT-5411's permanent regression test (rule 4): PATH precedence. Red on 0.6.0-edge+4ca00b3 when
 # another beamtalk is first on PATH (the test puts a decoy there).
@@ -2147,7 +2188,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-5411 regression: a beamtalk earlier on PATH must not be the one beamtalk-mcp --start runs"]
-issues = ["BT-5411"]
+issues = ["BT-5411", "BT-5598"]
 
 [[test]]
 id = "adversarial/concurrency.test.ts:::sync while 4 senders drive 10k msg/s: no message lost, no crash, every reply from the old or the new method"
@@ -2156,6 +2197,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["fixtures/counter_load: LiveCounter bump answers #v1, rewritten to #v2 and synced mid-load"]
+issues = ["BT-5484", "BT-5558"]
 
 [[test]]
 id = "adversarial/concurrency.test.ts::five MCP sessions save_method one class at once: every save lands, and the flush output holds them all and compiles"
@@ -2163,7 +2205,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: ~1 in 4 concurrent saves fail "not_purged" and are lost (BT-5415).
-issues = ["BT-5415"]
+issues = ["BT-5415", "BT-5542"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::100 MB to Transcript: a bounded, explained error, and the workspace keeps answering"
@@ -2178,6 +2220,7 @@ id = "adversarial/exhaustion.test.ts::a 50 MB MCP result: a bounded, explained e
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5559"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::recursion 100 million deep: a bounded, explained error, and the workspace keeps answering"
@@ -2194,7 +2237,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: structured, but no hint (BT-5416).
-issues = ["BT-5416"]
+issues = ["BT-5416", "BT-5591"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt .beam in _build: the next build notices and rebuilds it, or refuses with a hint"
@@ -2203,7 +2246,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: build keeps the corrupt .beam (BT-5417).
-issues = ["BT-5417"]
+issues = ["BT-5417", "BT-5592"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt workspace metadata.json: workspace commands recover or give a structured error with a hint"
@@ -2211,7 +2254,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: structured, but no hint (BT-5416).
-issues = ["BT-5416"]
+issues = ["BT-5416", "BT-5597"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a read-only project: build gives a structured error with a hint, and changes nothing"
@@ -2220,7 +2263,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["POSIX: chmod -R a-w; Windows: icacls deny write to Everyone. Cannot be set up as root (CI runners are not root)."]
-issues = ["BT-5447"]
+issues = ["BT-5447", "BT-5593"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt registry cache: deps update recovers it or gives a structured error with a hint"
