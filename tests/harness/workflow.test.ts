@@ -284,6 +284,8 @@ test('edge-hourly counts only markers uploaded by its own runs on main (BT-5380)
   expect(y).toContain("--jq '[.artifacts[] | select(.expired | not) | .workflow_run.id]' | from_edge_hourly)\"");
   expect(y).toMatch(/startswith\(\\"\$\{MARKER\}-attempt-\\"\)\)\) \| \.workflow_run\.id\]" \| from_edge_hourly\)"/);
   expect(y).not.toMatch(/\| length'\)"\n\s+if \[ "\$n" != "0" \]/);
+  // One run lookup per distinct run id, not one per artifact.
+  expect(y).toContain('for id in $(sort -u <<<"$ids"); do');
 });
 
 test('CLAUDE.md says the dedicated third-party user is Linux-only for now (BT-5380)', () => {

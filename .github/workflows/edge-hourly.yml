@@ -110,11 +110,15 @@ jobs:
           # a run's Actions token can upload an artifact by name, and a macOS or Windows J9 leg of
           # another workflow's run still runs third-party code as the runner user.
           edge_wf="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/edge-hourly.yml" --jq .id)"
+          # One run lookup per distinct run id (markers of one run share it), not one per artifact.
           from_edge_hourly() {
-            local n=0 id
-            for id in $(jq -r '.[]'); do
-              [ "$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}" --jq '"\(.workflow_id) \(.head_branch)"')" = "${edge_wf} main" ] && n=$((n + 1))
+            local n=0 id ids
+            ids="$(jq -r '.[]')"
+            declare -A ours=()
+            for id in $(sort -u <<<"$ids"); do
+              [ "$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}" --jq '"\(.workflow_id) \(.head_branch)"')" = "${edge_wf} main" ] && ours[$id]=1
             done
+            for id in $ids; do [ -n "${ours[$id]:-}" ] && n=$((n + 1)); done
             echo "$n"
           }
           n="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${MARKER}&per_page=5" --jq '[.artifacts[] | select(.expired | not) | .workflow_run.id]' | from_edge_hourly)"
