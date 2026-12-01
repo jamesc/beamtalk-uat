@@ -69,8 +69,9 @@ test('workspace logs --follow streams until it is stopped, and --level rejects a
   await withRunningWorkspace(uat, hot, async ({ dir, env }) => {
     await uat.step('--level bogus', async () => {
       const r = await uat.bt(['workspace', 'logs', hot, '--level', 'bogus'], { cwd: dir, env });
-      expect(r.code).toBe(1);
-      expect(r.stderr).toContain("Unknown log level 'bogus'");
+      // A usage error, as for any bad flag value: exit 2, the reason on stderr (owner, BT-5642 #3).
+      expect(r.code).toBe(2);
+      expect(r.stderr).toMatch(/invalid value 'bogus' for '--level/);
       expect(r.stdout).toBe('');
     });
     const proc = await uat.spawn(uat.toolchain.bin, ['workspace', 'logs', hot, '--follow'], { cwd: dir, env, label: 'workspace logs --follow' });
