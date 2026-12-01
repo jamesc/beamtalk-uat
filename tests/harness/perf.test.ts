@@ -573,7 +573,8 @@ test('each benchmark\'s measure step is sized from its own per-command budgets',
   for (const b of BENCHMARKS) {
     expect(SAMPLE_BUDGET_MS[b], b).toBeGreaterThan(0);
     // every run of both sides at its full budget fits, so a slow healthy runner is not cut off
-    expect(measureBudgetMs(b, 2), b).toBeGreaterThan(runs * 2 * SAMPLE_BUDGET_MS[b]);
+    // (up to the cap: the guard must fire inside perf.yml's 150 min --global-timeout)
+    expect(measureBudgetMs(b, 2), b).toBeGreaterThan(Math.min(runs * 2 * SAMPLE_BUDGET_MS[b], 99 * 60_000));
     expect(measureBudgetMs(b, 1), b).toBeLessThan(measureBudgetMs(b, 2));
     expect(MEASURE_STEP.timeoutMs, b).toBeGreaterThanOrEqual(measureBudgetMs(b, 2));
   }
@@ -583,6 +584,9 @@ test('each benchmark\'s measure step is sized from its own per-command budgets',
   // lifecycle runs new (60 s) + build + test (290 s each) per sample
   expect(SAMPLE_BUDGET_MS['lifecycle.new_build_test']).toBeGreaterThanOrEqual((60 + 290 + 290) * 1000);
   expect(BENCH_TEST_TIMEOUT_MS).toBeGreaterThan(2 * SETUP_STEP.timeoutMs + MEASURE_STEP.timeoutMs + 2 * TEARDOWN_STEP.timeoutMs);
+  // every guard fires before perf.yml's --global-timeout (150 min), so a hang is named, not a bare abort
+  expect(BENCH_TEST_TIMEOUT_MS).toBeLessThan(150 * 60_000);
+  expect(MEASURE_STEP.timeoutMs).toBeLessThanOrEqual(100 * 60_000);
 
   // runBenchmark hands the step its benchmark's own budget (1 side without a baseline)
   const { uat, done } = await fakeUat();

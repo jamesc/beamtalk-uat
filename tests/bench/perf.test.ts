@@ -117,6 +117,7 @@ const stopWorkspace = async (side: Side, dir: string) => {
   // Only this side's own workspaces count: another one on the epmd (the other side's, or a
   // local run's next to this one) is neither waited for nor mistaken for a leftover.
   const own = await side.workspaceIds(dir);
+  if (own.length === 0) await side.uat.transcript.write(`[${side.role}] workspace list gave no ids: the epmd wait is unscoped\n`);
   const before = await side.workspaceRegistrations(own);
   const r = await side.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: 120_000 });
   const left = await side.processesGone(15);

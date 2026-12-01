@@ -104,7 +104,6 @@ export async function run(cmd: string, args: string[], opts: RunOptions = {}): P
   return res;
 }
 
-/** A long-lived child process with readiness helpers. Obtain via {@link Proc.spawn}. */
 /**
  * What the teardown sweep needs of a process a test started: {@link Proc} is one, and so is
  * a `StdioRpc` server (lib/rpc.ts), once the test puts it in `uat.procs`.
@@ -118,6 +117,7 @@ export interface Tracked {
   stop(): Promise<void>;
 }
 
+/** A long-lived child process with readiness helpers. Obtain via {@link Proc.spawn}. */
 export class Proc {
   stdout = '';
   stderr = '';

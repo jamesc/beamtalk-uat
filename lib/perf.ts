@@ -260,14 +260,19 @@ export const SAMPLE_BUDGET_MS: Record<Benchmark, number> = {
   'lsp.definition': 30_000,
 };
 const MEASURE_SLACK_MS = 60_000;
+/**
+ * No measure step is allowed longer than this, so the hang guard always fires inside perf.yml's
+ * `--global-timeout` (150 min) with room for the set-ups, tear-downs and the upload.
+ */
+const MEASURE_CAP_MS = 100 * 60_000;
 
 /**
  * The hang guard of one benchmark's measurement: every warmup and measured run of each
- * toolchain at its full per-command budget, plus a minute. A slow but healthy runner is
+ * toolchain at its full per-command budget, plus a minute, up to {@link MEASURE_CAP_MS}. A slow but healthy runner is
  * never cut off; a step that really hangs is named after at most this long.
  */
 export function measureBudgetMs(benchmark: Benchmark, sides: 1 | 2): number {
-  return (WARMUP_RUNS + MEASURED_RUNS) * sides * SAMPLE_BUDGET_MS[benchmark] + MEASURE_SLACK_MS;
+  return Math.min(MEASURE_CAP_MS, (WARMUP_RUNS + MEASURED_RUNS) * sides * SAMPLE_BUDGET_MS[benchmark] + MEASURE_SLACK_MS);
 }
 
 /** The longest {@link measureBudgetMs}: what the test's own timeout must cover. */
