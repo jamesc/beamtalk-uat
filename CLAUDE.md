@@ -46,7 +46,8 @@ meant to compound. Making it weaker does, and it is enforced (next section).
   `tests/**` and `lib/**` and fails, pending an APPROVED review from the owner (a
   user, not an App) on the head SHA, if a PR deletes a line with `expect(` or
   `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or
-  changes the constants in `lib/bench.ts`. A determined refactor can evade it. Do not
+  changes the constants in `lib/bench.ts` or `lib/triage.ts` (triage's filing policy, such as
+  `UNKNOWN_FIX_GRACE_DAYS`, BT-5630). A determined refactor can evade it. Do not
   restructure code to dodge it. If it fires on a legitimate change, say so in the PR
   and let the owner decide.
 - **The Claude review (`Claude BeamTalk Review`, required).**

@@ -553,11 +553,14 @@ export async function fixCommits(ev: FixEvidence, repo: string, commits: CommitL
     if (sha && !merged.includes(sha)) (merged.push(sha), prs.push(`${repo}#${m[1]}`));
   }
   if (merged.length) return { commits: merged, note: prs.join(', ') };
-  const named = /\b(?:squash(?:ed)?(?:\s+(?:as|to))?|merged\s+as|landed\s+as|fixed\s+(?:in|by)(?:\s+commit)?)[\s:`(]*([0-9a-f]{7,40})\b/i;
+  const named = /\b(?:squash(?:ed)?(?:\s+(?:as|to))?|merged\s+as|landed\s+as|fixed\s+(?:in|by)(?:\s+commit)?)[\s:`(]*([0-9a-f]{7,40})\b/gi;
+  // BT-5630: "not fixed by <sha>" / "isn't fixed in <sha>" denies the fix: never read it as one.
+  const negated = (c: string, at: number): boolean => /\b(?:not|isn't|wasn't|aren't|never|no longer)\s+(?:\w+\s+){0,2}$/i.test(c.slice(Math.max(0, at - 40), at));
   for (const c of ev.comments) {
     if (c.includes('uat-run-')) continue;
-    const m = url.exec(c) ?? named.exec(c);
-    if (m) return { commits: [m[1]!], note: 'a comment' };
+    const u = url.exec(c);
+    if (u && !negated(c, u.index)) return { commits: [u[1]!], note: 'a comment' };
+    for (const m of c.matchAll(named)) if (!negated(c, m.index)) return { commits: [m[1]!], note: 'a comment' };
   }
   return { commits: [], note: 'no merged PR attached, no commit named in a comment' };
 }
