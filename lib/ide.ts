@@ -209,11 +209,6 @@ export async function docker(uat: Uat, args: string[], timeoutMs = 60_000) {
   return uat.run('docker', args, { timeoutMs });
 }
 
-/**
- * The candidate image against the installed workspace on this host: `--network host` so the
- * distribution link stays on loopback, bound to 127.0.0.1 with no OIDC, nothing published.
- * The cookie goes in through an env file, never argv (it is a secret; argv shows in `ps`).
- */
 /** The IDE container's name for this test (attributable, and known before it starts, for cleanup). */
 export const ideContainerName = (uat: Uat): string => `${uat.env.id}-j7-ide`;
 
@@ -233,6 +228,11 @@ export function ideImageEnvLines(opts: { secretKeyBase: string; port: number; no
   ];
 }
 
+/**
+ * The candidate image against the installed workspace on this host: `--network host` so the
+ * distribution link stays on loopback, bound to 127.0.0.1 with no OIDC, nothing published.
+ * The cookie goes in through an env file, never argv (it is a secret; argv shows in `ps`).
+ */
 export async function startIdeImage(
   uat: Uat,
   image: string,

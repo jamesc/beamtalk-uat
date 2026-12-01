@@ -91,11 +91,21 @@ async function startWorkspace(uat: Uat): Promise<Workspace> {
     expect(ids, 'workspace list --project names exactly one workspace for the project').toHaveLength(1);
     return { dir, id: ids[0]! };
   }, SLOW).then(async (ws) => {
-    await uat.step('the workspace node registered on this test\'s private epmd, not the shared one (BT-5396)', async () => {
-      const where = await workspaceRegistrations(uat, [ws.id]);
-      expect.soft(where.private, 'registered on the private epmd').toHaveLength(1);
-      expect.soft(where.shared, 'registered on the shared epmd').toEqual([]);
-    });
+    // Hard checks (the node must be where the IDE looks): a failure stops the workspace here,
+    // as the caller's `finally` never gets the handle.
+    try {
+      await uat.step('the workspace node registered on this test\'s private epmd, not the shared one (BT-5396)', async () => {
+        const own = `beamtalk_workspace_${ws.id}`;
+        // `run .` can return before the node registers: wait for the private registration.
+        await expect
+          .poll(async () => (await workspaceRegistrations(uat, [ws.id])).private, { timeout: 30_000, message: `${own} never registered on the private epmd` })
+          .toEqual([expect.stringContaining(own)]);
+        expect((await workspaceRegistrations(uat, [ws.id])).shared, 'registered on the shared epmd').toEqual([]);
+      }, { timeoutMs: 60_000 });
+    } catch (e) {
+      await stopWorkspace(uat, ws).catch(() => {});
+      throw e;
+    }
     return ws;
   });
 }
