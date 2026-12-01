@@ -284,7 +284,9 @@ export async function supersededInstaller(
   publishedSha256: string,
   url: string,
   tmp: string,
-  limits: { archive: number } = SUPERSEDED_FETCH_MS,
+  // install.sh is small, and this runs in the same step as getInstaller's two fetches: the
+  // same bound as one of them keeps the step's worst case (12 + 12 + 12 s) inside its guard.
+  limits: { archive: number } = { archive: RELEASE_FETCH.fetchMs },
 ): Promise<string | undefined> {
   try {
     if (!isRollingTag(tag)) return undefined;
