@@ -20,11 +20,13 @@ import type { TargetName } from '../schemas/index.ts';
 const exec = promisify(execFile);
 
 /** The OTP major of the `erl` on PATH (or of `env.PATH`), e.g. 28. */
-export async function detectOtpMajor(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function detectOtpMajor(env: NodeJS.ProcessEnv = process.env, opts: { cwd?: string } = {}): Promise<number> {
+  // `cwd` matters behind a version manager's shims: asdf and mise pick the version from the
+  // nearest .tool-versions above the working directory (BT-5636).
   const { stdout } = await exec(
     'erl',
     ['-noshell', '-eval', 'io:format("~s",[erlang:system_info(otp_release)]),halt().'],
-    { env, timeout: 60_000 },
+    { env, timeout: 60_000, ...(opts.cwd ? { cwd: opts.cwd } : {}) },
   );
   const major = Number.parseInt(stdout.trim(), 10);
   if (!Number.isInteger(major)) throw new Error(`could not parse OTP release from ${JSON.stringify(stdout)}`);

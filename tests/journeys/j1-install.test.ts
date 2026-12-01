@@ -179,7 +179,15 @@ test('J1: the documented OTP install provides a supported erl', { tag: ['@max-ot
     });
   }
   await uat.step(`erl reports OTP ${major}`, async () => {
-    expect(await detectOtpMajor(uat.env.childEnv())).toBe(major);
+    // From the sandbox's work dir, as a user's shell would be: run from the repo, the shims
+    // would take the repo's own .tool-versions instead of the version `asdf set -u` chose.
+    // No beamtalk runs here: a red is the documented install not giving that erl (`docs`).
+    try {
+      expect(await detectOtpMajor(uat.env.childEnv(), { cwd: uat.env.work })).toBe(major);
+    } catch (e) {
+      annotateFailureClass(test.info(), 'docs');
+      throw e;
+    }
   });
   // The runner already has an OTP of this major (setup-beam), so the step above alone cannot
   // tell the documented install from it: the erl a user's PATH finds must be the documented

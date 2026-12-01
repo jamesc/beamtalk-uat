@@ -217,10 +217,38 @@ test('J1 applies the documented PATH before its erl checks, which are unchanged 
   const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
   const documented = /test\('J1: the documented OTP install provides a supported erl'[\s\S]*?\n\}\);/.exec(src)?.[0] ?? '';
   const apply = documented.indexOf('uat.env.addToPath(...(await resolveDocumentedPath(pathEntries,');
-  const reports = documented.indexOf('expect(await detectOtpMajor(uat.env.childEnv())).toBe(major);');
+  const reports = documented.indexOf('expect(await detectOtpMajor(uat.env.childEnv(), { cwd: uat.env.work })).toBe(major);');
   const onPath = documented.indexOf("expect(ok, `erl on PATH is ${erl ?? 'missing'}; the documented install puts it under ${roots.join(' or ')}`).toBe(true);");
   expect(apply).toBeGreaterThan(0);
   expect(reports).toBeGreaterThan(apply);
   expect(onPath).toBeGreaterThan(reports);
   expect(documented).toContain('const pathEntries = documentedPath(target, major, uat.env.home, uat.env.childEnv());');
+});
+
+test('detectOtpMajor runs erl from the given cwd, so a version manager reads that dir\'s .tool-versions (BT-5636)', async () => {
+  // A fake `erl` that reports a release from the nearest marker above its cwd, as asdf's shim
+  // resolves .tool-versions. POSIX shell only: the shim semantics are what is under test.
+  const { detectOtpMajor } = await import('../../lib/otp.ts');
+  const { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { delimiter } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'btuat-cwd-'));
+  try {
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    const erl = join(bin, 'erl');
+    writeFileSync(erl, '#!/bin/sh\nif [ -f pinned ]; then cat pinned; else printf 28; fi\n');
+    chmodSync(erl, 0o755);
+    const repo = join(root, 'repo');
+    const home = join(root, 'home');
+    mkdirSync(repo);
+    mkdirSync(home);
+    writeFileSync(join(repo, 'pinned'), '27');
+    const env = { ...process.env, PATH: [bin, process.env.PATH ?? ''].join(delimiter) };
+    if (process.platform === 'win32') return; // a sh script cannot stand in for erl.exe there
+    expect(await detectOtpMajor(env, { cwd: repo })).toBe(27);
+    expect(await detectOtpMajor(env, { cwd: home })).toBe(28);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
