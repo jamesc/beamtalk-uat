@@ -672,7 +672,7 @@ id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a sup
 # also checks the erl on PATH is the documented install's: the documented asdf steps select no version
 # and put no shims on PATH (BT-5513). The apt route is not tested: BT-5374.
 status = "incubating"
-issues = ["BT-5513"]
+issues = ["BT-5513", "BT-5631"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # ── J4 Releases (BT-5311, ADR 0154 § 6) ──────────────────────────────────
@@ -1258,7 +1258,7 @@ id = "cli/workspace/list.test.ts::workspace list rejects an unknown --status wit
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5395"]
+issues = ["BT-5395", "BT-5625", "BT-5633"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list shows running and stopped workspaces, with counts, and filters by --status and --project"
@@ -1277,6 +1277,7 @@ id = "cli/workspace/logs.test.ts::workspace logs --follow streams until it is st
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5498", "BT-5624"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --level error drops lower-severity lines without --log-format (BT-5392)"
@@ -1427,7 +1428,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5401 (a crashed workspace reads the same as a stopped one). BT-5397 was the
 # contract: shared bindings are `Workspace bind:as:`, `:=` is session-local (ADR 0081).
-issues = ["BT-5401"]
+issues = ["BT-5401", "BT-5632"]
 
 [[test]]
 id = "journeys/j10-workspaces.test.ts::J10: workspace create works straight after workspace stop"
@@ -1532,7 +1533,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5413: it exits only when its stdin closes.
-issues = ["BT-5413"]
+issues = ["BT-5413", "BT-5612"]
 
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
 # The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel
@@ -2108,7 +2109,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red (intermittently: it depends where the SIGTERM lands) on 0.6.0-edge+4ca00b3: an interrupted
 # flush can leave <file>.bt-staging.*.tmp in src/ (BT-5409).
-issues = ["BT-5409"]
+issues = ["BT-5409", "BT-5616"]
 
 [[test]]
 id = "adversarial/locks.test.ts::a SIGKILLed build lock holder: the next build proceeds within 5 s"
@@ -2156,6 +2157,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["fixtures/counter_load: LiveCounter bump answers #v1, rewritten to #v2 and synced mid-load"]
+issues = ["BT-5484"]
 
 [[test]]
 id = "adversarial/concurrency.test.ts::five MCP sessions save_method one class at once: every save lands, and the flush output holds them all and compiles"
@@ -2194,7 +2196,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: structured, but no hint (BT-5416).
-issues = ["BT-5416"]
+issues = ["BT-5416", "BT-5614", "BT-5634"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt .beam in _build: the next build notices and rebuilds it, or refuses with a hint"
@@ -2211,7 +2213,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: structured, but no hint (BT-5416).
-issues = ["BT-5416"]
+issues = ["BT-5416", "BT-5602"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a read-only project: build gives a structured error with a hint, and changes nothing"
@@ -2220,7 +2222,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["POSIX: chmod -R a-w; Windows: icacls deny write to Everyone. Cannot be set up as root (CI runners are not root)."]
-issues = ["BT-5447"]
+issues = ["BT-5447", "BT-5603", "BT-5635"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt registry cache: deps update recovers it or gives a structured error with a hint"
