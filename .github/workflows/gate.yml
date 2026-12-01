@@ -225,6 +225,36 @@ jobs:
           version-type: loose
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # J1's OTP edge cases (BT-5318) need a second, unsupported OTP that is NOT on PATH:
+      # the same builds setup-beam uses, pinned and hash-checked (lib/otp.ts SECOND_OTP),
+      # exported as BEAMTALK_UAT_OTP27_BIN (BT-5450). It is a fixture, not the install under
+      # test. A failure does not end the leg: the tests then class their own red `infra`.
+      - name: Provision a second OTP (27), off PATH, for J1
+        continue-on-error: true
+        shell: bash
+        run: npx tsx scripts/provision-otp.ts 27 "$RUNNER_TEMP/otp27"
+
+      # J1's documented OTP install on Linux is asdf (docs/beamtalk-installation.md), which a
+      # stock runner does not have. Install it as asdf-vm.com documents (the release binary,
+      # pinned and hash-checked), with the asdf-erlang plugin's build dependencies (BT-5450).
+      - name: Install asdf, for J1's documented OTP install (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        shell: bash
+        env:
+          ASDF_VERSION: v0.19.0
+          ASDF_SHA256: f6aa14de1348c9a85f3095f79792a5cd04305c466e6458c69a36a1621cd729ef
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential autoconf m4 libncurses-dev libssl-dev
+          curl -fsSL -o "$RUNNER_TEMP/asdf.tar.gz" "https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-amd64.tar.gz"
+          echo "${ASDF_SHA256}  $RUNNER_TEMP/asdf.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/asdf-bin"
+          tar xzf "$RUNNER_TEMP/asdf.tar.gz" -C "$RUNNER_TEMP/asdf-bin" asdf
+          "$RUNNER_TEMP/asdf-bin/asdf" version
+          echo "$RUNNER_TEMP/asdf-bin" >> "$GITHUB_PATH"
+
       - name: Install the toolchain from the artifact
         shell: bash
         run: npm run install-toolchain

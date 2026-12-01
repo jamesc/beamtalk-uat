@@ -1,6 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { assertOtpMajor, documentedInstall } from '../../lib/otp.ts';
 
 test('a leg whose erl is the wrong OTP major fails fast', () => {
@@ -63,4 +65,111 @@ test('otpBinCandidates finds a versioned OTP under a version manager, newest fir
   expect(got).toEqual([join(root, '27.3.4.20', 'bin'), join(root, '27.3.4.9', 'bin')]);
   expect(otpBinCandidates(29, { home, env: {}, platform: 'linux' }).filter((d) => d.startsWith(home))).toEqual([]);
   expect(otpBinCandidates(27, { home, env: { BEAMTALK_UAT_OTP27_BIN: root }, platform: 'linux' })[0]).toBe(root);
+});
+
+// ── BT-5450: J1's second OTP is provisioned, and provisioning reds are `infra` ──────────
+
+test('provisioning() classes a failed provisioning step infra and rethrows it unchanged (BT-5450)', async () => {
+  const { provisioning } = await import('../../lib/classify.ts');
+  const { classify } = await import('../../lib/classify.ts');
+  const ok = { annotations: [] as { type: string; description?: string }[] };
+  expect(await provisioning(ok, async () => 'bin')).toBe('bin');
+  expect(classify(ok.annotations)).toBe('toolchain'); // nothing failed: no class added
+
+  const boom = new Error('spawn asdf ENOENT');
+  const thrown = { annotations: [] as { type: string; description?: string }[] };
+  await expect(provisioning(thrown, () => Promise.reject(boom))).rejects.toBe(boom);
+  expect(classify(thrown.annotations)).toBe('infra');
+
+  // A failing assertion inside (a non-zero exit from `brew install`) is still the red, classed infra.
+  const asserted = { annotations: [] as { type: string; description?: string }[] };
+  await expect(provisioning(asserted, () => expect(1, 'brew install erlang@27').toBe(0))).rejects.toThrow(/brew install erlang@27/);
+  expect(classify(asserted.annotations)).toBe('infra');
+});
+
+test('every target has a pinned, hash-checked OTP 27 build for J1, laid out off PATH (BT-5450)', async () => {
+  const { SECOND_OTP, otpBuildSteps } = await import('../../lib/otp.ts');
+  const { TargetName } = await import('../../schemas/manifest.ts');
+  for (const target of TargetName.options) {
+    const b = SECOND_OTP[27]?.[target];
+    expect(b, target).toBeDefined();
+    expect(b!.version, target).toMatch(/^27\.\d+(\.\d+)*$/);
+    expect(b!.url, target).toMatch(/^https:\/\/(builds\.hex\.pm|github\.com\/(erlef\/otp_builds|erlang\/otp)\/releases\/download)\//);
+    expect(b!.url, target).toContain(b!.version);
+    expect(b!.sha256, target).toMatch(/^[0-9a-f]{64}$/);
+  }
+  const dir = '/r/otp27';
+  const hex = otpBuildSteps(SECOND_OTP[27]!['linux-x86_64'], '/r/a.tar.gz', dir);
+  expect(hex.map((s) => [s.cmd, ...s.args].join(' '))).toEqual([
+    `tar xzf /r/a.tar.gz --strip-components=1 -C ${dir}`,
+    `${join(dir, 'Install')} -minimal ${dir}`,
+  ]);
+  const mac = otpBuildSteps(SECOND_OTP[27]!['macos-arm64'], '/r/a.tar.gz', dir);
+  expect(mac.map((s) => [s.cmd, ...s.args].join(' '))).toEqual([`tar xzf /r/a.tar.gz -C ${dir}`]);
+  const win = otpBuildSteps(SECOND_OTP[27]!['windows-x86_64'], 'C:\\r\\otp.exe', 'C:\\r\\otp27');
+  expect(win).toEqual([expect.objectContaining({ cmd: 'C:\\r\\otp.exe', args: ['/S', '/D=C:\\r\\otp27'] })]);
+  // NSIS takes /D raw and Node would quote a spaced path, so the installer would ignore it.
+  expect(() => otpBuildSteps(SECOND_OTP[27]!['windows-x86_64'], 'C:\\r\\otp.exe', 'C:\\r\\otp 27')).toThrow(/space/);
+});
+
+test('documentedStepClass: a missing installer or a timeout is infra, a failing documented step is docs, never toolchain (BT-5450)', async () => {
+  const { documentedStepClass } = await import('../../lib/otp.ts');
+  const r = (code: number | null, stderr = '', timedOut = false) => ({ code, stderr, timedOut });
+  expect(documentedStepClass(r(0))).toBeUndefined();
+  expect(documentedStepClass(r(127, 'spawn error: spawn asdf ENOENT\n'))).toBe('infra');
+  expect(documentedStepClass(r(null, '', true))).toBe('infra');
+  expect(documentedStepClass(r(1, "Error: No available formula with the name \"erlang@27\".\n"))).toBe('docs');
+  expect(documentedStepClass(r(2, 'kerl: configure failed\n'))).toBe('docs');
+});
+
+test('J1 classes its OTP provisioning: the documented install by documentedStepClass, the second OTP infra (BT-5450)', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
+  const documented = /test\('J1: the documented OTP install provides a supported erl'[\s\S]*?\n\}\);/.exec(src)?.[0] ?? '';
+  expect(documented).toMatch(
+    /for \(const s of documentedInstall\([\s\S]*?const r = await uat\.run\(s\.cmd[^\n]*\n\s*const cls = documentedStepClass\(r\);\n\s*if \(cls\) annotateFailureClass\(test\.info\(\), cls\);\n\s*expect\(r\.code/,
+  );
+  expect(documented).not.toContain('provisioning('); // the documented install is under test: a broken one still files
+  expect(src).toMatch(/function otherOtp\(uat: Uat, major: number\): Promise<string> \{\s*return provisioning\(test\.info\(\), \(\) => findOrInstallOtp\(uat, major\)\);/);
+  // Both OTP-27 tests get their second OTP only through otherOtp.
+  expect(src.match(/otherOtp\(uat, 27\)/g)).toHaveLength(2);
+});
+
+test('documentedErlRoots / isUnderAny: the erl on PATH must be the documented install, not the runner OTP (BT-5450, BT-5513)', async () => {
+  const { documentedErlRoots, isUnderAny } = await import('../../lib/otp.ts');
+  const { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  expect(documentedErlRoots('linux-x86_64', '/h')).toEqual([join('/h', '.asdf')]);
+  expect(documentedErlRoots('linux-x86_64', '/h', { ASDF_DATA_DIR: '/d' })).toEqual(['/d']);
+  expect(documentedErlRoots('macos-arm64', '/h')).toEqual(['/opt/homebrew', '/usr/local']);
+  expect(documentedErlRoots('windows-x86_64', 'C:\\h', { ProgramFiles: 'C:\\Program Files' })[0]).toMatch(/Program Files[\\/]Erlang OTP$/);
+
+  // asdf's shim and brew's bin are under their roots; setup-beam's erl and a sibling prefix are not.
+  expect(isUnderAny('/h/.asdf/shims/erl', ['/h/.asdf'], 'linux')).toBe(true);
+  expect(isUnderAny('/opt/homebrew/bin/erl', ['/opt/homebrew', '/usr/local'], 'darwin')).toBe(true);
+  expect(isUnderAny('/home/runner/work/_temp/.setup-beam/otp/bin/erl', ['/h/.asdf'], 'linux')).toBe(false);
+  expect(isUnderAny('/h/.asdf-other/bin/erl', ['/h/.asdf'], 'linux')).toBe(false);
+  expect(isUnderAny('C:\\PROGRAM FILES\\Erlang OTP\\bin\\erl.exe', ['C:\\Program Files\\Erlang OTP'], 'win32')).toBe(true);
+  expect(isUnderAny('D:\\a\\_temp\\.setup-beam\\otp\\bin\\erl.exe', ['C:\\Program Files\\Erlang OTP'], 'win32')).toBe(false);
+
+  // A symlink on PATH that resolves into the root counts (brew links bin/erl into its Cellar).
+  if (process.platform !== 'win32') {
+    const root = mkdtempSync(join(tmpdir(), 'btuat-erlroot-'));
+    mkdirSync(join(root, 'cellar', 'bin'), { recursive: true });
+    mkdirSync(join(root, 'elsewhere'));
+    writeFileSync(join(root, 'cellar', 'bin', 'erl'), '');
+    symlinkSync(join(root, 'cellar', 'bin', 'erl'), join(root, 'elsewhere', 'erl'));
+    expect(isUnderAny(join(root, 'elsewhere', 'erl'), [join(root, 'cellar')])).toBe(true);
+  }
+});
+
+test('J1 checks the erl on PATH is the documented install, classed docs, linked to BT-5513 (BT-5450)', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
+  const documented = /test\('J1: the documented OTP install provides a supported erl'[\s\S]*?\n\}\);/.exec(src)?.[0] ?? '';
+  expect(documented).toMatch(
+    /uat\.step\('the erl on PATH is the documented install\\'s'[\s\S]*?documentedErlRoots\(target, uat\.env\.home, env\)[\s\S]*?if \(!ok\) annotateFailureClass\(test\.info\(\), 'docs'\);\s*expect\(ok, /,
+  );
+  const toml = readFileSync(join(import.meta.dirname, '..', '..', 'targets.toml'), 'utf8');
+  const entry = /id = "journeys\/j1-install\.test\.ts::J1: the documented OTP install provides a supported erl"[\s\S]*?(?=\n\[\[)/.exec(toml)?.[0] ?? '';
+  expect(entry).toMatch(/^status = "incubating"$/m);
+  expect(entry).toMatch(/^issues = \["BT-5513"\]$/m);
 });

@@ -668,8 +668,11 @@ blocking_set = "phase2"
 [[test]]
 id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a supported erl"
 # Incubating: the documented OTP install (brew / erlang.org installer / asdf) cannot be verified from the
-# development sandbox, and a stock Linux runner has no asdf. The apt route is not tested: BT-5374.
+# development sandbox. gate.yml installs asdf on Linux as asdf-vm.com documents it (BT-5450). The test
+# also checks the erl on PATH is the documented install's: the documented asdf steps select no version
+# and put no shims on PATH (BT-5513). The apt route is not tested: BT-5374.
 status = "incubating"
+issues = ["BT-5513"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # ── J4 Releases (BT-5311, ADR 0154 § 6) ──────────────────────────────────
@@ -1443,7 +1446,8 @@ otp = ["min", "max"]
 
 # ── J1 install edge cases (BT-5318) ───────────────────────────────────────
 # The OTP 27 tests find an installed OTP 27 (mise, asdf, brew, BEAMTALK_UAT_OTP27_BIN) or
-# perform the documented install for it, which a stock runner cannot yet (BT-5374).
+# perform the documented install for it. gate.yml provisions one off PATH and exports
+# BEAMTALK_UAT_OTP27_BIN (BT-5450); a provisioning red is `infra`.
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: installing twice into the same prefix leaves one healthy install"

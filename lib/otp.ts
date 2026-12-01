@@ -11,7 +11,7 @@
  *    because that install is part of what a user has.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -75,6 +75,53 @@ export function documentedInstall(target: TargetName, major: number): InstallSte
         { cmd: 'asdf', args: ['install', 'erlang', `latest:${major}`], note: `asdf install erlang latest:${major}` },
       ];
   }
+}
+
+/**
+ * The failure class of one documented-install step's result (J1, BT-5450), or undefined when
+ * it succeeded. No beamtalk runs in it, so it is never `toolchain`: the installer missing
+ * from the runner (a spawn failure) or a step cut off by its timeout is `infra`; a documented
+ * step that ran and failed is `docs` (the documented install does not work on this target).
+ */
+export function documentedStepClass(r: { code: number | null; stderr: string; timedOut: boolean }): 'infra' | 'docs' | undefined {
+  if (r.code === 0) return undefined;
+  if (r.timedOut || /^spawn error: /m.test(r.stderr)) return 'infra';
+  return 'docs';
+}
+
+/**
+ * Where the documented OTP install for a target puts the `erl` a user then runs (J1,
+ * BT-5450): asdf's data dir in `home` on Linux (its shims or installs), Homebrew's prefixes
+ * on macOS, and the erlang.org installer's default directory on Windows. setup-beam's OTP
+ * (the runner's) is under none of them, so an `erl` found there proves the documented
+ * install is the one in use.
+ */
+export function documentedErlRoots(target: TargetName, home: string, env: NodeJS.ProcessEnv = {}): string[] {
+  switch (target) {
+    case 'linux-x86_64':
+      return [env.ASDF_DATA_DIR || join(home, '.asdf')];
+    case 'macos-arm64':
+    case 'macos-x86_64':
+      return ['/opt/homebrew', '/usr/local'];
+    case 'windows-x86_64':
+      return [join(env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', 'Erlang OTP')];
+  }
+}
+
+/** Whether `file` (or, when it is a symlink, what it resolves to) lies under one of `roots`. */
+export function isUnderAny(file: string, roots: string[], platform: NodeJS.Platform = process.platform): boolean {
+  const norm = (p: string) => {
+    const r = p.replace(/[\\/]+$/, '');
+    return platform === 'win32' ? r.replace(/\//g, '\\').toLowerCase() : r;
+  };
+  const sep = platform === 'win32' ? '\\' : '/';
+  const paths = [file];
+  try {
+    paths.push(realpathSync(file));
+  } catch {
+    // a missing file is checked by its name only
+  }
+  return paths.some((f) => roots.some((r) => norm(f).startsWith(norm(r) + sep)));
 }
 
 /** The key `PATH` has in `env` (`Path` on Windows), or `PATH` when there is none yet. */
@@ -165,4 +212,73 @@ export async function findOtpBin(major: number, opts: Parameters<typeof otpBinCa
     if ((await detectOtpMajor(env).catch(() => undefined)) === major) return bin;
   }
   return undefined;
+}
+
+// ── A second, unsupported OTP for J1's edge cases (BT-5318, BT-5450) ─────────
+
+/** A prebuilt OTP, pinned by version and sha256. */
+export interface OtpBuild {
+  version: string;
+  url: string;
+  sha256: string;
+  /**
+   * How to lay it out: `hex` (builds.hex.pm tarball with a top directory, then
+   * `./Install -minimal <dir>`), `otp-builds` (erlef/otp_builds, relocatable, no top
+   * directory) or `nsis` (the erlang.org Windows installer, `/S /D=<dir>`).
+   */
+  kind: 'hex' | 'otp-builds' | 'nsis';
+}
+
+/**
+ * The second OTP J1's "two OTPs on PATH" and "OTP 27 on PATH" tests need, per target: the
+ * same builds erlef/setup-beam installs, pinned and hash-checked. The gate workflow
+ * provisions it OFF PATH (`scripts/provision-otp.ts`) and exports
+ * `BEAMTALK_UAT_OTP27_BIN`, which {@link otpBinCandidates} reads. This is a fixture, not
+ * the install under test: J1's documented install is {@link documentedInstall}.
+ */
+export const SECOND_OTP: Readonly<Record<number, Readonly<Record<TargetName, OtpBuild>>>> = {
+  27: {
+    'linux-x86_64': {
+      version: '27.3.4.9',
+      url: 'https://builds.hex.pm/builds/otp/amd64/ubuntu-24.04/OTP-27.3.4.9.tar.gz',
+      sha256: 'a9864f486e575e5e1c8e507641168bc31dbb43d7cfa8e124d5e8b67a6f6248d2',
+      kind: 'hex',
+    },
+    'macos-arm64': {
+      version: '27.3.4.9',
+      url: 'https://github.com/erlef/otp_builds/releases/download/OTP-27.3.4.9/OTP-27.3.4.9-macos-arm64.tar.gz',
+      sha256: '44315d70b8fe8fc87195eba5e6a29ba9d574b988749607fd13968fc3ad191e24',
+      kind: 'otp-builds',
+    },
+    'macos-x86_64': {
+      version: '27.3.4.9',
+      url: 'https://github.com/erlef/otp_builds/releases/download/OTP-27.3.4.9/OTP-27.3.4.9-macos-amd64.tar.gz',
+      sha256: '3e9bfb7a2647bcdb2d6b0f44b73fb7ace1651683251225e4f837683261944048',
+      kind: 'otp-builds',
+    },
+    'windows-x86_64': {
+      version: '27.3.4.9',
+      url: 'https://github.com/erlang/otp/releases/download/OTP-27.3.4.9/otp_win64_27.3.4.9.exe',
+      sha256: '218a5ce6c19f9fc3f053f4fb91c4744444e5aef4f9f60cc3a652e91fd03328d2',
+      kind: 'nsis',
+    },
+  },
+};
+
+/** The commands that lay out `archive` (a downloaded {@link OtpBuild}) in `dir`, as data. */
+export function otpBuildSteps(build: OtpBuild, archive: string, dir: string): InstallStep[] {
+  switch (build.kind) {
+    case 'hex':
+      return [
+        { cmd: 'tar', args: ['xzf', archive, '--strip-components=1', '-C', dir], note: `extract OTP ${build.version}` },
+        { cmd: join(dir, 'Install'), args: ['-minimal', dir], note: `Install -minimal (OTP ${build.version})` },
+      ];
+    case 'otp-builds':
+      return [{ cmd: 'tar', args: ['xzf', archive, '-C', dir], note: `extract OTP ${build.version}` }];
+    case 'nsis':
+      // NSIS reads /D raw (last, never quoted), and Node quotes an argument with a space, so
+      // such a directory would be ignored and the installer would pick its default: refuse it.
+      if (/\s/.test(dir)) throw new Error(`the NSIS installer cannot take a directory with a space: ${dir}`);
+      return [{ cmd: archive, args: ['/S', `/D=${dir}`], note: `erlang.org installer for OTP ${build.version} (silent)` }];
+  }
 }

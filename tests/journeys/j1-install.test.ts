@@ -22,8 +22,8 @@
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { detectOtpMajor, documentedInstall, findOtpBin, prependPath } from '../../lib/otp.ts';
-import { expect, listFiles, plain, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
+import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath } from '../../lib/otp.ts';
+import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
 import { bashExe, bashPath, exe, fetchAsset, installerFlags, IS_WIN, loadCandidate, pathWith, verifiedArchive } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
@@ -129,20 +129,35 @@ test('J1: the Windows zip plus PATH is the documented install', { tag: ['@max-ot
   });
 });
 
-// The documented OTP install per target (ADR § 1). Red until each runner can perform it
-// (the Linux route needs asdf, which a stock runner does not have); incubating in
-// targets.toml. The apt route is not tested because it cannot give a supported OTP: BT-5374.
+// The documented OTP install per target (ADR § 1); incubating in targets.toml. The Linux
+// route needs asdf, which gate.yml installs the way asdf-vm.com documents (BT-5450). No
+// beamtalk runs here, so a red is never `toolchain`: a runner without the installer is
+// `infra`, a documented step that runs and fails is `docs` (lib/otp.ts documentedStepClass).
+// The apt route is not tested because it cannot give a supported OTP: BT-5374.
 test('J1: the documented OTP install provides a supported erl', { tag: ['@max-otp', '@install'] }, async ({ uat }) => {
   const target = hostTarget();
   const major = uat.toolchain.otpMajor ?? (await detectOtpMajor());
   for (const s of documentedInstall(target, major)) {
     await uat.step(s.note, async () => {
       const r = await uat.run(s.cmd, s.args, { timeoutMs: 1_500_000 });
+      const cls = documentedStepClass(r);
+      if (cls) annotateFailureClass(test.info(), cls);
       expect(r.code, r.stdout + r.stderr).toBe(0);
     }, { timeoutMs: 1_520_000 });
   }
   await uat.step(`erl reports OTP ${major}`, async () => {
     expect(await detectOtpMajor(uat.env.childEnv())).toBe(major);
+  });
+  // The runner already has an OTP of this major (setup-beam), so the step above alone cannot
+  // tell the documented install from it: the erl a user's PATH finds must be the documented
+  // install's. A red here is the docs not leaving a usable erl on PATH (`docs`; BT-5513).
+  await uat.step('the erl on PATH is the documented install\'s', async () => {
+    const env = uat.env.childEnv();
+    const erl = findOnPath('erl', env[pathKey(env)] ?? '');
+    const roots = documentedErlRoots(target, uat.env.home, env);
+    const ok = erl !== undefined && isUnderAny(erl, roots);
+    if (!ok) annotateFailureClass(test.info(), 'docs');
+    expect(ok, `erl on PATH is ${erl ?? 'missing'}; the documented install puts it under ${roots.join(' or ')}`).toBe(true);
   });
 });
 
@@ -275,8 +290,16 @@ test('J1: a --prefix without write permission fails with a clear error', { tag: 
   }
 });
 
-/** An installed OTP of `major` that is not the one in use: found, or installed the documented way. */
-async function otherOtp(uat: Uat, major: number): Promise<string> {
+/**
+ * An installed OTP of `major` that is not the one in use: found (gate.yml provisions one and
+ * exports BEAMTALK_UAT_OTP27_BIN, BT-5450), or installed the documented way. Provisioning
+ * runs no beamtalk, so a failure here is classed `infra`, never `toolchain`.
+ */
+function otherOtp(uat: Uat, major: number): Promise<string> {
+  return provisioning(test.info(), () => findOrInstallOtp(uat, major));
+}
+
+async function findOrInstallOtp(uat: Uat, major: number): Promise<string> {
   const found = await findOtpBin(major);
   if (found) return found;
   for (const s of documentedInstall(hostTarget(), major)) {
