@@ -27,6 +27,7 @@ interface RunRow {
   displayTitle: string;
   conclusion: string;
   event: string;
+  attempt: number;
 }
 
 /** Regular files only: a symlink is never followed. */
@@ -49,7 +50,7 @@ const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 function nightlyHistory(limit: number): NightlyRun[] {
   const rows = JSON.parse(
     // 200: each nightly and release also adds a `Gate · security results` run (BT-5320).
-    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '200', '--json', 'databaseId,displayTitle,conclusion,event']),
+    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '200', '--json', 'databaseId,displayTitle,conclusion,event,attempt']),
   ) as RunRow[];
   const nightlies = rows.filter((r) => /^Gate · nightly\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion));
   const history: NightlyRun[] = [];
@@ -67,7 +68,7 @@ function nightlyHistory(limit: number): NightlyRun[] {
     // `gh run download --pattern` writes one directory per artifact, named for it.
     const parts: GateResult[] = [];
     for (const art of readdirSync(dir, { withFileTypes: true })) {
-      if (!art.isDirectory() || !isGraduationArtifact(art.name)) continue;
+      if (!art.isDirectory() || !isGraduationArtifact(art.name, row.attempt)) continue;
       for (const f of walk(join(dir, art.name))) {
         if (!f.endsWith('.json') || lstatSync(f).size > MAX_RESULT_BYTES) continue;
         const res = parseGateResultFile(readFileSync(f, 'utf8'));

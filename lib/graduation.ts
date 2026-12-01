@@ -145,14 +145,17 @@ export function mergeLegs(parts: GateResult[]): GateResult[] {
 
 /**
  * The `gate-result-*` artifacts graduation reads (BT-5380): only the names the trusted jobs
- * upload. A gate leg's own (`gate-result-<target>-otp<role>-<shard>-<attempt>`, gate.yml), and
- * the report jobs' (`gate-result-j9`, report.yml; `gate-result-perf`, perf.yml), which compute
- * the isolated legs' results from their data. Any other name, which a job running third-party
- * code could upload with the run's Actions token on a target without the dedicated user, is not
- * read.
+ * upload. A gate leg's own (`gate-result-<target>-otp<role>-<shard>-<attempt>`, gate.yml, for an
+ * attempt the run reached), and the report jobs' (`gate-result-j9`, report.yml;
+ * `gate-result-perf`, perf.yml), which compute the isolated legs' results from their data. Any
+ * other name is not read. A NAME proves nothing about who uploaded it: on macOS and Windows a
+ * job running third-party code still holds the run's Actions token and could upload one of
+ * these names too (the residual risk, CLAUDE.md "Third-party code").
  */
-export function isGraduationArtifact(name: string): boolean {
-  return parseLegResultArtifact(name) !== null || name === 'gate-result-j9' || name === 'gate-result-perf';
+export function isGraduationArtifact(name: string, runAttempts = Infinity): boolean {
+  const leg = parseLegResultArtifact(name);
+  if (leg) return leg.attempt >= 1 && leg.attempt <= runAttempts;
+  return name === 'gate-result-j9' || name === 'gate-result-perf';
 }
 
 /**

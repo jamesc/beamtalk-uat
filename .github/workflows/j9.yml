@@ -32,7 +32,8 @@
 #     for now (residual risk). Every consumer therefore treats what any of these jobs can write
 #     as untrusted data: report.yml Zod-checks the reports and records and never executes them,
 #     graduate.yml reads only the gate-result names trusted jobs upload, Zod-checked, and no job
-#     restores an OTP cache (gate.yml, fast-set.yml, post-promotion.yml).
+#     restores an OTP cache (gate.yml, fast-set.yml, post-promotion.yml). A schema checks a
+#     file's shape, not who uploaded it: on macOS and Windows that stays a residual risk.
 #
 # Called by gate.yml (nightly, release, weekly) and edge-hourly.yml.
 # An adversarial leg runs the `adversarial` project's `@adv` tests (local malicious fixtures

@@ -79,6 +79,7 @@ function setup(): void {
 }
 
 function run(argv: string[]): void {
+  if (!ws) fail('GITHUB_WORKSPACE is not set');
   if (argv.length === 0) fail('nothing to run');
   const env = childEnv(process.env, ws);
   // `env -C`: the runner cannot enter the user's HOME, so the user's process changes into its copy.
@@ -89,6 +90,12 @@ function run(argv: string[]): void {
 }
 
 function collect(): void {
+  if (!ws) fail('GITHUB_WORKSPACE is not set');
+  // setup failed before it created the user: nothing ran as it, nothing to collect.
+  if (spawnSync('id', [USER]).status !== 0) {
+    console.log(`::notice title=third-party user::${USER} was never created (setup failed first); nothing to collect`);
+    return;
+  }
   // Nothing it started may outlive this step: kill until none is left.
   for (let i = 0; ; i++) {
     sudo(['pkill', '-KILL', '-u', USER], { allowFail: true });
@@ -107,7 +114,7 @@ function collect(): void {
   const found = sudo(['find', src, '-type', 'f', '-links', '1', '-size', '-64M', '-print0'], { allowFail: true });
   let copied = 0;
   let skipped = 0;
-  const me = userInfo().username;
+  const me = userInfo(); // numeric ids: the runner's primary group need not share its name
   for (const p of (found.stdout ?? '').split('\0').filter(Boolean)) {
     const rel = p.slice(src.length + 1);
     if (!p.startsWith(`${src}/`) || !isResultFile(rel)) {
@@ -115,7 +122,7 @@ function collect(): void {
       continue;
     }
     mkdirSync(dirname(join(dest, rel)), { recursive: true });
-    sudo(['install', '-m', '0644', '-o', me, '-g', me, p, join(dest, rel)]);
+    sudo(['install', '-m', '0644', '-o', String(me.uid), '-g', String(me.gid), p, join(dest, rel)]);
     copied++;
   }
   console.log(`copied ${copied} report file(s) back from ${USER}'s run; left ${skipped} other file(s)`);

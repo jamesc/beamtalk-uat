@@ -16,7 +16,9 @@
  *     `_actions` are closed to it;
  *   - it reads only what it needs outside its HOME: the OTP and node installs on PATH. Every
  *     other entry of each directory it must traverse under the runner's HOME is closed to it
- *     (`lockdownPlan`);
+ *     (`lockdownPlan`). Only entries present at setup are closed: a file a later step creates
+ *     in a traversed directory (with o+x, not o+r) is reachable by name, so the steps between
+ *     setup and collect write nothing secret there, and collect kills the user first;
  *   - it gets an allowlisted environment (`childEnv`): never ACTIONS_*, GITHUB_TOKEN or any
  *     secret (the jobs hold none);
  *   - afterwards every process it left is killed, the account is locked, and only the leg's

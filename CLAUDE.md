@@ -201,12 +201,16 @@ decision 2026-12-01). So:
 - **So every consumer treats what these jobs can write as untrusted data:**
   - report.yml and perf.yml's report job Zod-check every report and record
     (`schemas/playwright-report.ts`, `lib/untrusted.ts`) and never execute them;
-  - graduate.yml reads only the `gate-result-*` names that trusted jobs upload, Zod-checked
-    (`isGraduationArtifact`, `GateResultFile`);
+  - graduate.yml reads only the `gate-result-*` names that trusted jobs upload, for an attempt
+    the run reached, Zod-checked (`isGraduationArtifact`, `GateResultFile`);
+  - the gate's `result` job ignores a leg result named for a later attempt than the run's;
   - edge-hourly counts only the markers its own runs uploaded;
   - no workflow restores an OTP cache.
 
-  Never add a consumer that executes, sources or trusts one of these artifacts or caches.
+  A schema proves the shape of a file, not who uploaded it. On macOS and Windows, a job running
+  third-party code could still upload a well-formed file under a trusted name. That stays a
+  residual risk until the dedicated user covers those targets. Never add a consumer that
+  executes, sources or trusts one of these artifacts or caches.
 
 **Adversarial tests that point the toolchain at a malicious registry or index entry**
 (BT-5319) are isolated the same way, one TEST at a time rather than one file:

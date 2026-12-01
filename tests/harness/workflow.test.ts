@@ -5,7 +5,10 @@
 // lose in a YAML edit and invisible until a release run.
 
 import { expect, test } from '@playwright/test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { FAST_GREP } from '../../lib/resolve.ts';
 import { GATED_PROJECTS, PERF_PROJECT, PROMOTION_PROJECT } from '../../lib/targets.ts';
@@ -287,4 +290,38 @@ test('CLAUDE.md says the dedicated third-party user is Linux-only for now (BT-53
   const md = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8');
   expect(md).toMatch(/dedicated user[^.]*Linux-only for now/);
   expect(md).toContain('scripts/thirdparty-user.ts');
+});
+
+// BT-5380: the newest-attempt rule must never pick a leg result named for an attempt the run has
+// not reached: no leg uploaded it.
+test('the gate verdict ignores a leg result named for a later attempt than the run (BT-5380)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'verdict-'));
+  try {
+    const leg = (attempt: number, red: boolean) => {
+      const d = join(dir, 'results', `gate-result-linux-x86_64-otpmin-1-${attempt}`);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, 'gate-result.json'), JSON.stringify({ target: 'linux-x86_64', otp: 'min', blocking_failures: red ? ['cli/x.test.ts::x'] : [], blocking_not_run: [], unlisted: [], errors: [] }));
+    };
+    leg(1, true);
+    leg(99, false);
+    const verdict = (attempt: string) => {
+      const out = join(dir, `out-${attempt}`);
+      writeFileSync(out, '');
+      try {
+        // From a scratch directory (the script writes verdict.json there), so tsx by its path.
+        execFileSync(process.execPath, ['--import', pathToFileURL(join(ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, join(ROOT, 'scripts', 'gate-verdict.ts')], {
+          cwd: dir,
+          env: { ...process.env, RESULTS_DIR: join(dir, 'results'), MATRIX: JSON.stringify({ include: [{ target: 'linux-x86_64', otp_role: 'min', shard: 1, shards: 1, grep: '@fast' }] }), RESOLVE: 'success', GITHUB_RUN_ATTEMPT: attempt, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: '' },
+          encoding: 'utf8',
+        });
+      } catch {
+        // the script's exit code is not what this checks
+      }
+      return /result=(\w+)/.exec(readFileSync(out, 'utf8'))?.[1];
+    };
+    expect(verdict('1')).toBe('failure');
+    expect(verdict('99')).toBe('success'); // the same files, had the run reached attempt 99
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

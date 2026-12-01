@@ -754,6 +754,10 @@ test('only the leg report files come back from the third-party user, never a lin
   expect(s).toContain("'/usr/bin/env', '-i', '-C', THIRDPARTY_WS");
   expect(s).toContain("can reach the runner's workspace");
   expect(s).toContain("can reach the runner's _actions");
+  // Numeric ids (the runner's group need not share its name); nothing to collect without the user.
+  expect(s).toContain("'-o', String(me.uid), '-g', String(me.gid)");
+  expect(s).toContain("was never created (setup failed first); nothing to collect");
+  expect(s.match(/if \(!ws\) fail\('GITHUB_WORKSPACE is not set'\);/g)?.length).toBe(3);
 });
 
 test('report data from an isolated leg is Zod-checked: a report off the schema is an error, never a green', () => {
@@ -782,6 +786,10 @@ test('report data from an isolated leg is Zod-checked: a report off the schema i
 test('graduation reads only the gate-result names trusted jobs upload, each Zod-checked', () => {
   for (const ok of ['gate-result-linux-x86_64-otpmin-1-1', 'gate-result-windows-x86_64-otpmax-3-2', 'gate-result-j9', 'gate-result-perf']) expect(isGraduationArtifact(ok), ok).toBe(true);
   for (const bad of ['gate-result-j9-forged', 'gate-result-linux-x86_64-otpmin', 'gate-result-perf-1', 'gate-result-x', 'j9-report-linux-x86_64-otpmin-1of4', 'gate-result-linux-x86_64-otpmin-1-1-x']) expect(isGraduationArtifact(bad), bad).toBe(false);
+  // A leg result named for an attempt the run never reached was not uploaded by its leg.
+  expect(isGraduationArtifact('gate-result-linux-x86_64-otpmin-1-2', 2)).toBe(true);
+  expect(isGraduationArtifact('gate-result-linux-x86_64-otpmin-1-3', 2)).toBe(false);
+  expect(isGraduationArtifact('gate-result-linux-x86_64-otpmin-1-0', 2)).toBe(false);
   const good = { target: 'linux-x86_64', otp: 'min', verdict: 'pass', blocking_failures: [], incubating_failures: [], unlisted: [], errors: [], results: { 'a::b': 'passed' }, channel: 'nightly' };
   expect(parseGateResultFile(JSON.stringify(good))?.results).toEqual({ 'a::b': 'passed' });
   for (const bad of [
@@ -793,7 +801,8 @@ test('graduation reads only the gate-result names trusted jobs upload, each Zod-
   ]) expect(parseGateResultFile(JSON.stringify(bad)), JSON.stringify(bad)).toBeUndefined();
   expect(parseGateResultFile('not json')).toBeUndefined();
   const g = readFileSync(join(ROOT, 'scripts', 'governance', 'graduate.ts'), 'utf8');
-  expect(g).toContain('if (!art.isDirectory() || !isGraduationArtifact(art.name)) continue;');
+  expect(g).toContain('if (!art.isDirectory() || !isGraduationArtifact(art.name, row.attempt)) continue;');
+  expect(g).toContain("'databaseId,displayTitle,conclusion,event,attempt'");
   expect(g).toContain('const res = parseGateResultFile(readFileSync(f, ');
   expect(g).not.toMatch(/as GateResult\)/);
   expect(g).toContain('else if (e.isFile()) yield p;');
