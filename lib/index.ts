@@ -209,7 +209,7 @@ export function reproLine(tc: ToolchainInfo, file: string, title: string, projec
     `npx playwright test ${rel} --project=${project} -g ${JSON.stringify(title)}`
   );
 }
-export { annotateDownstream, annotateFailureClass, classify, FAILURE_CLASSES, type FailureClass } from './classify.ts';
+export { annotateDownstream, annotateFailureClass, classify, FAILURE_CLASSES, provisioning, type FailureClass } from './classify.ts';
 
 export * from './project.ts';
 export { StdioRpc, type RpcResponse } from './rpc.ts';

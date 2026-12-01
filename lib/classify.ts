@@ -92,3 +92,18 @@ export function normaliseError(message: string | undefined): string {
     .replace(/\s+/g, ' ')
     .slice(0, 200);
 }
+
+/**
+ * Run `fn`, which PROVISIONS something a test needs (an OTP, a version manager) rather
+ * than exercising the toolchain, and class the test `infra` if it fails (BT-5450): a
+ * runner that cannot install a fixture is not a toolchain regression. The error is
+ * rethrown unchanged, so the red still files and the assertion inside `fn` still decides.
+ */
+export async function provisioning<T>(info: { annotations: Annotation[] }, fn: () => T | Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    annotateFailureClass(info, 'infra');
+    throw e;
+  }
+}
