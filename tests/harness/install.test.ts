@@ -108,6 +108,38 @@ test('supersededInstall: decides from the installed bytes and the release as pub
     // A version tag is final.
     serve(newer);
     expect(await supersededInstall(candidate('v0.6.0'), install('p6', 'new'), tmp('6'))).toBeUndefined();
+
+    // The sidecar is parsed as resolve parses it: an uppercase hash is the same hash,
+    // a malformed one is doubt (no class).
+    globalThis.fetch = (async (url: string) =>
+      url.endsWith('.sha256') ? new Response(`${newer.sha.toUpperCase()}  ${name}\n`) : new Response(await readFile(newer.tgz))) as typeof fetch;
+    expect(await supersededInstall(candidate('edge'), install('p7', 'new'), tmp('7'))).toMatch(/edge release moved on/);
+    globalThis.fetch = (async (url: string) =>
+      url.endsWith('.sha256') ? new Response('not a hash\n') : new Response(await readFile(newer.tgz))) as typeof fetch;
+    expect(await supersededInstall(candidate('edge'), install('p8', 'new'), tmp('8'))).toBeUndefined();
+
+    // A download slower than its bound is abandoned (no class), well inside the step's hang guard.
+    globalThis.fetch = ((url: string, init?: RequestInit) =>
+      url.endsWith('.sha256')
+        ? Promise.resolve(new Response(`${newer.sha}  ${name}\n`))
+        : new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))) as typeof fetch;
+    const t0 = Date.now();
+    expect(await supersededInstall(candidate('edge'), install('p9', 'new'), tmp('9'), { sidecar: 200, archive: 200 })).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(5_000);
+
+    // A stray top-level entry next to the archive's directory (macOS AppleDouble) is not taken for it.
+    serve(newer);
+    const stray = await (async () => {
+      const src = join(root, 'stray');
+      mkdirSync(join(src, 'beamtalk-edge', 'bin'), { recursive: true });
+      for (const b of ['beamtalk', 'beamtalk-lsp', 'beamtalk-mcp']) writeFileSync(join(src, 'beamtalk-edge', 'bin', exe(b)), `${b}:new`);
+      writeFileSync(join(src, '._beamtalk-edge'), 'appledouble');
+      const tgz = join(root, 'stray.tar.gz');
+      execFileSync('tar', ['-czf', tgz, '-C', src, '._beamtalk-edge', 'beamtalk-edge']);
+      return { tgz, sha: (await sha256File(tgz)).sha256 };
+    })();
+    serve(stray);
+    expect(await supersededInstall(candidate('edge'), install('p10', 'new'), tmp('10'))).toMatch(/edge release moved on/);
   } finally {
     globalThis.fetch = realFetch;
   }

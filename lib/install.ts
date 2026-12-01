@@ -11,6 +11,7 @@ import { basename, delimiter, join } from 'node:path';
 import { Manifest, type TargetName } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
 import type { Uat } from './index.ts';
+import { sidecarHash } from './resolve.ts';
 import { extractArchive, uatDir } from './toolchain.ts';
 
 // ── Running install.sh the way a user does, on every target (J1, J8) ──────────
@@ -147,7 +148,8 @@ const INSTALLED_BINS = ['beamtalk', 'beamtalk-lsp', 'beamtalk-mcp'] as const;
 /** Whether the binaries under `prefix/bin` are byte for byte those in `archive`. */
 async function binsMatch(archive: string, prefix: string, out: string): Promise<boolean> {
   await extractArchive(archive, out);
-  const top = (await readdir(out))[0];
+  // The archive's one top directory with a bin/ (not a stray entry such as macOS `._x`).
+  const top = (await readdir(out)).sort().find((e) => existsSync(join(out, e, 'bin', exe('beamtalk'))));
   if (!top) return false;
   for (const bin of INSTALLED_BINS) {
     const installed = join(prefix, 'bin', exe(bin));
@@ -158,23 +160,42 @@ async function binsMatch(archive: string, prefix: string, out: string): Promise<
   return true;
 }
 
+/** Bounds for the downloads below: they run inside a step's hang guard (60 s by default). */
+export const SUPERSEDED_FETCH_MS = { sidecar: 10_000, archive: 30_000 } as const;
+
+/** GET `url` to `dest`, aborted after `ms`. */
+async function fetchWithin(url: string, dest: string, ms: number): Promise<void> {
+  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(ms) });
+  if (!res.ok) throw new Error(`GET ${url}: ${res.status}`);
+  await writeFile(dest, Buffer.from(await res.arrayBuffer()));
+}
+
 /**
  * If J1's install under `prefix` differs from the verified candidate, gather what
  * {@link supersededReason} needs (the published sha256 and asset, now) and return its
- * verdict. Undefined when the install matches the candidate, or on any doubt. Never throws.
+ * verdict. Undefined when the install matches the candidate, or on any doubt (a download
+ * that fails or is slower than {@link SUPERSEDED_FETCH_MS}). Never throws. It reads the
+ * release as published after install.sh ran: if the release moved twice in between, the
+ * install matches neither build and the red keeps its default class (the safe direction).
+ * The published sha256 is the asset's `.sha256` sidecar, which install.sh itself requires.
  */
-export async function supersededInstall(c: Candidate, prefix: string, tmp: string): Promise<string | undefined> {
+export async function supersededInstall(
+  c: Candidate,
+  prefix: string,
+  tmp: string,
+  limits: { sidecar: number; archive: number } = SUPERSEDED_FETCH_MS,
+): Promise<string | undefined> {
   try {
     if (!isRollingTag(c.tag)) return undefined;
     if (await binsMatch(c.archive, prefix, join(tmp, 'superseded-candidate'))) return undefined;
     const m: InstallMismatch = { tag: c.tag, candidateSha256: c.archiveSha256 };
     const url = `${RELEASES}/download/${c.tag}/${basename(c.archive)}`;
     const sums = join(tmp, 'superseded-published.sha256');
-    await fetchAsset(`${url}.sha256`, sums);
-    m.publishedSha256 = (await readFile(sums, 'utf8')).trim().split(/\s+/)[0];
+    await fetchWithin(`${url}.sha256`, sums, limits.sidecar);
+    m.publishedSha256 = sidecarHash(await readFile(sums, 'utf8'));
     if (!m.publishedSha256 || m.publishedSha256 === c.archiveSha256) return supersededReason(m);
     const now = join(tmp, `superseded-${basename(c.archive)}`);
-    await fetchAsset(url, now);
+    await fetchWithin(url, now, limits.archive);
     m.downloadedSha256 = (await sha256File(now)).sha256;
     if (m.downloadedSha256 === m.publishedSha256) m.installedMatchesPublished = await binsMatch(now, prefix, join(tmp, 'superseded-published'));
     return supersededReason(m);
