@@ -31,9 +31,17 @@
 #            downloads and verifies. perf.yml's trusted report job recomputes every gate from
 #            the raw samples; a blocking perf red (a breach, once graduated) fails `result`.
 #            Report-only until bench/thresholds.toml is calibrated (BT-5321b).
+#   security-dispatch   (BT-5320, ADR § 7) for a release or nightly `beamtalk-artifact` payload,
+#            starts the PRIVATE security run: repository_dispatch `beamtalk-artifact` (the same
+#            payload) to jamesc/beamtalk-uat-security. Skips cleanly without its token.
+#   security-results    (BT-5320) a `security-results` dispatch FROM that private run: pass,
+#            fail or skip per security test ID, nothing else (schemas/dispatch.ts). Checked
+#            against targets.toml [[security.test]]; only a blocking red fails it. No other job
+#            runs for that event. Never quote a security red anywhere public (CLAUDE.md).
 #
 # Triggers
 #   repository_dispatch `beamtalk-artifact`  the ADR § 3 payload (edge/nightly/release)
+#   repository_dispatch `security-results`   the private security run's pass/fail map (BT-5320)
 #   workflow_dispatch                        a version selector: latest|edge|nightly|vX.Y.Z
 #   schedule (weekly)                        `latest`: every layer plus J9 on every target
 #                                            (ADR § 10, "catches drift in OS images, the
@@ -50,11 +58,13 @@
 name: Gate
 
 # The channel is in the run title so graduate.yml can find the nightly runs.
-run-name: ${{ format('Gate · {0} · {1}', github.event.client_payload.channel || inputs.version || (github.event_name == 'schedule' && 'weekly') || 'release', github.event.client_payload.version || github.event.client_payload.tag || '') }}
+# A `security-results` run is titled apart, so nothing that reads release or nightly run titles counts
+# it, and nothing from its payload is in the (public) title: it is validated only later.
+run-name: ${{ format('Gate · {0} · {1}', (github.event.action == 'security-results' && 'security results') || github.event.client_payload.channel || inputs.version || (github.event_name == 'schedule' && 'weekly') || 'release', (github.event.action != 'security-results' && (github.event.client_payload.version || github.event.client_payload.tag)) || '') }}
 
 on:
   repository_dispatch:
-    types: [beamtalk-artifact]
+    types: [beamtalk-artifact, security-results]
   workflow_dispatch:
     inputs:
       version:
@@ -87,6 +97,8 @@ permissions:
 jobs:
   resolve:
     name: Resolve and download once
+    # A `security-results` dispatch carries no artifact: only its own job runs (below).
+    if: github.event.action != 'security-results'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -318,7 +330,7 @@ jobs:
   result:
     name: Gate result
     needs: [resolve, gate, j9-report, perf]
-    if: always()
+    if: always() && github.event.action != 'security-results'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -411,7 +423,7 @@ jobs:
     # `resolve` writes no outputs when it fails outright (e.g. an integrity failure on a tagged
     # release), so fall back to the payload: a dispatch whose payload has no channel is
     # treated as a release. A failed resolve must still report `failure`, as uat.yml did.
-    if: ${{ always() && github.event_name == 'repository_dispatch' && (needs.resolve.outputs.channel || github.event.client_payload.channel || 'release') == 'release' }}
+    if: ${{ always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact' && (needs.resolve.outputs.channel || github.event.client_payload.channel || 'release') == 'release' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -464,3 +476,61 @@ jobs:
             -f target_url="$RUN_URL"
           echo "Posted '${state}' uat-gate status to jamesc/beamtalk@${sha}"
 
+  # BT-5320 (ADR § 7): a release or nightly candidate also runs the PRIVATE security tests.
+  # This only starts that run (the same payload, to jamesc/beamtalk-uat-security); its result
+  # comes back later as a `security-results` dispatch (next job). UAT_SECURITY_DISPATCH_TOKEN:
+  # fine-grained, jamesc/beamtalk-uat-security only, Contents: Read and write (POST /dispatches
+  # needs it). Without it, a notice and nothing else. It never affects this run's result.
+  # Only after resolve verified the payload (not superseded, not skipped), on its checked channel.
+  # `continue-on-error` on the JOB: a timeout or runner failure here never fails the Gate run.
+  security-dispatch:
+    name: Start the private security run
+    needs: resolve
+    if: >-
+      github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact' &&
+      needs.resolve.result == 'success' && needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true' &&
+      (needs.resolve.outputs.channel == 'release' || needs.resolve.outputs.channel == 'nightly')
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: repository_dispatch beamtalk-artifact to jamesc/beamtalk-uat-security
+        env:
+          GH_TOKEN: ${{ secrets.UAT_SECURITY_DISPATCH_TOKEN }}
+          PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::notice title=security run not started::UAT_SECURITY_DISPATCH_TOKEN is not set"
+            exit 0
+          fi
+          jq -n --argjson p "$PAYLOAD_JSON" '{event_type: "beamtalk-artifact", client_payload: $p}' > security-dispatch.json
+          gh api repos/jamesc/beamtalk-uat-security/dispatches --input security-dispatch.json \
+            || { echo "::warning::dispatch refused: the token needs Contents: Read and write on jamesc/beamtalk-uat-security"; exit 1; }
+          echo "started the private security run"
+
+  # BT-5320: the private security run's results. Data only (schemas/dispatch.ts
+  # SecurityResultsPayload, strict: run_id and pass|fail|skip per ID). Checked against
+  # targets.toml [[security.test]]: an unlisted or missing ID is a contract error; only a
+  # BLOCKING red fails the job. The summary shows ID, category, status and outcome, nothing else.
+  security-results:
+    name: Security results (pass/fail per ID)
+    if: github.event_name == 'repository_dispatch' && github.event.action == 'security-results'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check the results against targets.toml
+        env:
+          PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
+        run: npx tsx scripts/security-results.ts

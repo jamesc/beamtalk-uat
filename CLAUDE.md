@@ -218,6 +218,42 @@ exactly then (`tests/harness/adversarial.test.ts`); it runs in edge-fast, the re
 gate run (nightly included). An isolated test (`isolated = "adv"`) cannot be fast: the fast
 set excludes `@thirdparty`. `release --output /` runs only in CI (a disposable runner).
 
+## Security tests (private, BT-5320, ADR § 7)
+
+Distribution security (cookies, epmd and distribution binding, TLS, the console WebSocket) and
+secret leakage (output, errors, logs, crash dumps, `ps`) run in the **private**
+jamesc/beamtalk-uat-security, on this repository's harness at a pinned commit. A working bypass of
+a cookie, TLS or bind check in a public log would be a disclosed vulnerability, so:
+
+- **This repository knows only an ID, its category and pass/fail/skip.** The tests are listed in
+  `targets.toml` as `[[security.test]]` by ID only (`SEC-D<nn>` distribution, `SEC-L<nn>`
+  leakage), every one landing `incubating`. Nothing graduates them automatically yet (BT-5433):
+  the owner promotes one to `blocking` by hand. The schema refuses any other field
+  (`lib/targets.ts` `SecurityTestEntry`). Never add a description of what a test checks: not in
+  `targets.toml`, a comment, a commit message, a PR or an issue here.
+- **Results arrive as data.** The private run sends `repository_dispatch` `security-results` with
+  exactly `{run_id, results: {ID: pass|fail|skip}}` (`schemas/dispatch.ts`
+  `SecurityResultsPayload`, strict). gate.yml's `security-results` job checks it against
+  `targets.toml` (`scripts/security-results.ts`): an unlisted or missing ID fails it, a
+  `blocking` test that did not pass (a `fail` or a `skip`) fails it, an `incubating` red never
+  does. No other gate job runs for that event, and triage.yml skips those runs (their title is
+  `Gate · security results`, with nothing from the payload in it).
+- **They do not gate the promotion handshake yet.** The results arrive in their own Gate run,
+  after the candidate's, and carry no version: a `blocking` security red fails that run but cannot
+  hold back a release. BT-5433 ties them to the candidate first.
+- **The gate starts the private run.** For a `release` or `nightly` `beamtalk-artifact` payload,
+  gate.yml's `security-dispatch` job forwards the same payload to the private repository, once
+  resolve has verified it. It can never change the gate's result (`continue-on-error` on the job).
+- **A security red is never discussed in a public place.** The private repository files it in
+  Linear (a `[uat-security]` Bug, priority 2, the bundle attached in Linear). Here you may link
+  the Bug number from the test's entry (`issues = ["BT-n"]`) and nothing more. If you find a
+  security problem while working in this repository, file it in Linear as a security-class Bug at
+  priority 2 and keep the details out of this repository.
+- **Secret** (read by name, skipped with a notice when absent): `UAT_SECURITY_DISPATCH_TOKEN`, a
+  fine-grained token on jamesc/beamtalk-uat-security only with **Contents: Read and write**
+  (`POST /dispatches` needs it). The private repository holds its own token for the results
+  dispatch back here.
+
 ## User-level perf (`lib/bench.ts`, ADR § 8, BT-5321)
 
 `tests/bench/perf.test.ts` (project `bench`) holds the 14 measurements. They run **only** in
