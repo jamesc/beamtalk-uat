@@ -24,7 +24,7 @@ import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath } from '../../lib/otp.ts';
 import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
-import { bashExe, bashPath, exe, fetchReleaseAsset, installerFlags, IS_WIN, loadCandidate, pathWith, supersededInstall, supersededInstaller, verifiedArchive } from '../../lib/install.ts';
+import { bashExe, bashPath, exe, fetchReleaseAsset, installerFlags, IS_WIN, loadCandidate, pathWith, supersededInstall, supersededInstaller, verifiedArchive, candidateInstaller, type CandidateInstaller } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
 import { hostTarget } from '../../lib/targets.ts';
@@ -35,7 +35,7 @@ import { findOnPath } from '../../lib/proc.ts';
  * fetch from a rolling release (edge, nightly) is `infra`, not `toolchain` (BT-5586). A
  * mismatch proved to be a newer publish of a rolling release is `superseded` (BT-5589).
  */
-async function getInstaller(uat: Uat, tag: string, local: string | undefined, url: string, candidateSha256?: string): Promise<string> {
+async function getInstaller(uat: Uat, tag: string, local: string | undefined, url: string, candidate: CandidateInstaller = {}): Promise<string> {
   const dest = join(uat.env.tmp, 'install.sh');
   if (local) await copyFile(local, dest);
   else await fetchReleaseAsset(test.info(), tag, url, dest);
@@ -44,7 +44,7 @@ async function getInstaller(uat: Uat, tag: string, local: string | undefined, ur
   const want = (await readFile(sums, 'utf8')).trim().split(/\s+/)[0];
   // Resolve's install.sh (or the one fetched first) and a .sha256 fetched later can straddle
   // a republish of a rolling release. Only a proved newer publish is `superseded`.
-  const superseded = await supersededInstaller(tag, dest, candidateSha256, want ?? '', url, uat.env.tmp);
+  const superseded = await supersededInstaller(tag, dest, candidate, want ?? '', url, uat.env.tmp);
   if (superseded) {
     annotateFailureClass(test.info(), 'superseded');
     test.info().annotations.push({ type: 'superseded-reason', description: superseded });
@@ -60,7 +60,7 @@ test('J1: install.sh installs the candidate, doctor is healthy, --uninstall remo
   let installer = '';
 
   await uat.step('install.sh is the published asset and matches its .sha256', async () => {
-    installer = await getInstaller(uat, cand.tag, cand.installerLocal, cand.installerUrl, cand.manifest.assets['install.sh']?.sha256);
+    installer = await getInstaller(uat, cand.tag, cand.installerLocal, cand.installerUrl, await candidateInstaller(cand));
   });
 
   await uat.step(`install.sh ${installerFlags(cand.tag).join(' ')} --prefix`, async () => {
@@ -185,7 +185,7 @@ test('J1: the documented OTP install provides a supported erl', { tag: ['@max-ot
 /** The published installer and the candidate, as the first J1 test gets them. */
 async function withInstaller(uat: Uat): Promise<{ cand: Awaited<ReturnType<typeof loadCandidate>>; installer: string }> {
   const cand = await loadCandidate(hostTarget());
-  return { cand, installer: await getInstaller(uat, cand.tag, cand.installerLocal, cand.installerUrl, cand.manifest.assets['install.sh']?.sha256) };
+  return { cand, installer: await getInstaller(uat, cand.tag, cand.installerLocal, cand.installerUrl, await candidateInstaller(cand)) };
 }
 
 /** `install.sh <channel flag> --prefix <prefix>`; the caller asserts on the result. */
