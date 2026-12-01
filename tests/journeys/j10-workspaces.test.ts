@@ -3,8 +3,9 @@
 //
 // J10 Workspaces lifecycle (ADR 0154 § 6, BT-5318): a named workspace across shells.
 // create -> `repl` attaches -> a second shell `workspace attach`es and sees the same
-// bindings -> `transcript` streams -> stop -> status says stopped -> kill -9 a running
-// workspace node -> list and status do not say running -> prune -> nothing left in epmd.
+// workspace bindings (`Workspace bind:as:`; `:=` stays session-local, ADR 0081) ->
+// `transcript` streams -> stop -> status says stopped -> kill -9 a running workspace node ->
+// list and status do not say running -> prune -> nothing left in epmd.
 //
 // Workspace nodes register with the SHARED epmd (the CLI starts them with its own
 // environment, so `ERL_EPMD_PORT` from `uat.privateEpmd()` does not reach them). Every
@@ -71,18 +72,24 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
     }, STEP);
 
     await uat.step('repl --workspace attaches and evaluates', async () => {
-      const r = await session(uat, dir, ['repl', '--workspace', name], ['j10value := 424200 + 42', 'j10value']);
+      // `:=` binds in this REPL session only (ADR 0081); `Workspace bind:as:` shares a
+      // value with every session of the workspace (BT-5397, ADR 0154 § 6 J10 as amended).
+      const r = await session(uat, dir, ['repl', '--workspace', name], [
+        'j10local := 424200 + 42',
+        'Workspace bind: j10local as: #j10shared',
+        'j10local',
+      ]);
       expect(r.ok, r.output).toBe(true);
       expect(plain(r.output)).toMatch(/^424242\r?$/m);
       expect(r.code, r.output).toBe(0);
     }, STEP);
 
     await uat.step('a second shell: workspace attach sees the same bindings', async () => {
-      const r = await session(uat, dir, ['workspace', 'attach', name], ['j10value + 1']);
+      const r = await session(uat, dir, ['workspace', 'attach', name], ['j10shared + 1', 'j10local']);
       expect(r.ok, r.output).toBe(true);
-      // Soft: this is red while bindings are per-session (BT-5397); the lifecycle steps
-      // after it still need to run, and the test stays red.
-      expect.soft(plain(r.output), 'the binding made in the first shell').toMatch(/^424243\r?$/m);
+      expect(plain(r.output), 'the workspace binding made in the first shell').toMatch(/^424243\r?$/m);
+      // ...and the first shell's session-local `:=` binding is not visible here (ADR 0081).
+      expect(plain(r.output), "the first shell's := binding stays in that session").not.toMatch(/^424242\r?$/m);
       expect(r.code, r.output).toBe(0);
     }, STEP);
 
