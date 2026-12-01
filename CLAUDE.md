@@ -281,7 +281,13 @@ entry links** (`issues`; a Duplicate is followed to its original; toolchain reds
 Post-promotion run only); the open Bug with the same fingerprint
 `(layer, test, step, target, otp, normalised first error line)`; or the open Bug for the same
 test and class (`uat-test-` marker: another leg or error line). When every linked issue is
-closed it files again, naming the issue it regressed from. `--dry-run` prints the decision
+closed it files again, naming the issue it regressed from, but a **Done** link counts only
+if its fix is in the candidate (BT-5599): the fix is the merge commit of the issue's attached
+jamesc/beamtalk PR (else the commit a comment names), checked with GitHub's
+`compare/{fix}...{candidate}` (`ahead`/`identical`) against the payload's `sha`. A fix that is
+not in the candidate, or cannot be found, gets a comment on the Done issue and nothing is
+filed, except that an unknown fix on an issue completed more than 3 days before the candidate's
+commit date is taken to be in it and filed (governor's decision on #72). `--dry-run` prints the decision
 for each red. Reds from your own local runs, and
 anything the gate cannot see, are still yours to file as below.
 

@@ -6,7 +6,9 @@
 //   2. the same test red on another leg (or with another error line) comments on the open
 //      triage Bug for that test (the `uat-test-` marker), not a new one;
 //   3. every linked issue closed (Done, Canceled, Duplicate of a closed one) is a regression:
-//      file, and say which issue it regressed from;
+//      file, and say which issue it regressed from. A Done one only when its fix is in the
+//      candidate (BT-5599, triage-fix-in-candidate.test.ts): here each Done link carries a
+//      merged fix PR that `inCandidate` says the candidate contains;
 //   4. the link PR never adds an ID already listed, nor a Duplicate or Canceled Bug;
 //   6. a dry run prints the decision for each red.
 // Linear is a FAKE throughout; nothing here touches the network.
@@ -17,7 +19,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as triage from '../../lib/triage.ts';
-import { linkIssues, markFlaky, planTriage, executeTriage, extractReds, type DetailedReport, type LinearClient, type LinearIssue, type NewIssue, type Red, type RunContext } from '../../lib/triage.ts';
+import { linkIssues, markFlaky, planTriage, executeTriage, extractReds, type CommitLookup, type DetailedReport, type LinearClient, type LinearIssue, type NewIssue, type Red, type RunContext } from '../../lib/triage.ts';
 import { loadTargets, parseTargets, TARGETS_TOML } from '../../lib/targets.ts';
 import { linearClient } from '../../scripts/triage/linear.ts';
 
@@ -42,6 +44,8 @@ interface FakeIssue extends LinearIssue {
   stateName: string;
   duplicateOf?: string;
   comments: string[];
+  /** Attachment URLs (a fix PR), read by fixEvidence (BT-5599). */
+  links?: string[];
 }
 const OPEN = (s: StateType) => !['completed', 'canceled', 'duplicate'].includes(s);
 
@@ -62,6 +66,9 @@ class FakeLinear implements LinearClient {
     const i = this.issues.find((x) => x.identifier === identifier);
     return i ? { issue: i, stateType: i.state, stateName: i.stateName, duplicateOf: i.duplicateOf ?? null } : null;
   }
+  async fixEvidence(identifier: string) {
+    return { links: this.issues.find((x) => x.identifier === identifier)?.links ?? [], comments: [] };
+  }
   async createIssue(n: NewIssue) {
     this.calls.create++;
     const i: FakeIssue = { id: `id-${this.issues.length + 1}`, identifier: `BT-${9000 + this.issues.length}`, title: n.title, description: n.description, labels: n.labels, state: 'backlog', stateName: 'Backlog', comments: [] };
@@ -77,6 +84,9 @@ class FakeLinear implements LinearClient {
   }
 }
 
+/** BT-5599: a merged fix PR whose merge commit the candidate contains. */
+const FIXED = { links: ['https://github.com/jamesc/beamtalk/pull/1'] };
+const inCandidate: CommitLookup = { mergeCommit: async () => 'f'.repeat(40), contains: async () => true };
 const facts = { channel: 'edge', version: '0.6.0-edge+d0bd793', tag: 'edge', asset: 'beamtalk-linux-x86_64.tar.gz', sha256: 'a'.repeat(64) };
 const ctx = (over: Partial<RunContext> = {}): RunContext => ({
   repo: 'jamesc/beamtalk-uat',
@@ -85,6 +95,7 @@ const ctx = (over: Partial<RunContext> = {}): RunContext => ({
   runUrl: 'https://github.com/jamesc/beamtalk-uat/actions/runs/100',
   releaseRepo: 'jamesc/beamtalk',
   toolchain: () => facts,
+  commits: inCandidate,
   ...over,
 });
 const run = (reds: Array<Red & { flaky: boolean }>, linear: LinearClient, c = ctx()) => executeTriage(planTriage(reds, c), c, linear);
@@ -217,7 +228,7 @@ test('both legs in ONE run: one Bug and one comment', async () => {
 
 test('every linked issue closed (Done, Canceled): file again and name the issue it regressed from', async () => {
   const linear = new FakeLinear();
-  linear.seed('BT-200', 'completed');
+  linear.seed('BT-200', 'completed', FIXED);
   linear.seed('BT-201', 'canceled');
   expect(await run(redsOn(withLinks('BT-200', 'BT-201')), linear)).toMatchObject([{ kind: 'created' }]);
   const bug = linear.issues.at(-1)!;
@@ -237,7 +248,7 @@ test('a Duplicate link follows duplicateOf: an open canonical issue gets the com
 
 test('a Duplicate of a closed issue (or with no canonical) is closed: file, naming it', async () => {
   const linear = new FakeLinear();
-  linear.seed('BT-300', 'completed');
+  linear.seed('BT-300', 'completed', FIXED);
   linear.seed('BT-301', 'duplicate', { duplicateOf: 'BT-300' });
   linear.seed('BT-302', 'duplicate');
   expect(await run(redsOn(withLinks('BT-301', 'BT-302')), linear)).toMatchObject([{ kind: 'created' }]);
@@ -250,7 +261,7 @@ test('a regression that joins an open same-test Bug says so in its comment', asy
   const linear = new FakeLinear();
   const [red] = redsOn(); // not linked yet: files BT-9000 with the test marker
   await run([red!], linear);
-  linear.seed('BT-10', 'completed');
+  linear.seed('BT-10', 'completed', FIXED);
   const again = { ...redsOn(withLinks('BT-10'), MAC)[0]! };
   expect(await run([again], linear)).toMatchObject([{ kind: 'commented', issue: { identifier: 'BT-9000' } }]);
   expect(linear.issues[0]!.comments[0]).toMatch(/Regression.*BT-10 \(Done\)/);

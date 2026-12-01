@@ -77,7 +77,7 @@ writeFileSync(
   JSON.stringify({ verdict: r.verdict, complete: r.complete, blockingClass: r.blockingClass, newWarnings: r.newWarnings, defaultBranch: r.defaultBranch, untested: r.untested, skipped: r.skipped, records: r.records }, null, 2),
 );
 // Triage input (triage.yml reads `report-*` artifacts): one directory per target.
-for (const t of triageLegs(inputs, r, { channel: process.env.BEAMTALK_UAT_CHANNEL || null, version: process.env.BEAMTALK_UAT_VERSION_LABEL || undefined, tag: process.env.BEAMTALK_UAT_TAG || undefined })) {
+for (const t of triageLegs(inputs, r, { channel: process.env.BEAMTALK_UAT_CHANNEL || null, version: process.env.BEAMTALK_UAT_VERSION_LABEL || undefined, tag: process.env.BEAMTALK_UAT_TAG || undefined, sha: process.env.BEAMTALK_UAT_SHA || undefined })) {
   const dir = join(out, 'triage', t.dir, 'test-results');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'report.json'), JSON.stringify(t.report));
