@@ -89,6 +89,12 @@ test('a prompt without its blank is taken only where asked (ConPTY), and only as
   // the end of output: `>` that other text follows is the first byte of that text
   expect(promptAfter('x\r\n>', 0, PROMPT, true)).toBe(3);
   expect(promptAfter('x\r\n>foo', 0, PROMPT, true)).toBe(-1);
+  // other escapes after it (cursor shape, keypad mode, charset) are no visible text either
+  expect(promptAfter('x\r\n>\x1b[2 q\x1b=\x1b(B', 0, PROMPT, true)).toBe(3);
+  // a prompt that has no blank of its own is complete before an escape, a line break or the end
+  expect(promptAfter('x\r\n>', 0, '>')).toBe(3);
+  expect(firstPrompt('>', '>')).toBe(0);
+  expect(promptAfter('x\r\n>foo', 0, '>')).toBe(-1);
   // the full prompt is a prompt regardless
   expect(promptAfter('x\r\n> ', 0)).toBe(3);
 });
@@ -119,7 +125,7 @@ process.stdin.on('data', (d) => {
     if (!line) continue;
     if (line === ':exit') process.exit(0);
     process.stdout.write('\x1b[33m' + (line === 'value' ? '>' : String(eval(line))) + '\x1b[0m\n');
-    setTimeout(() => process.stdout.write('>'), 60);
+    setTimeout(() => process.stdout.write('>'), 100);
   }
 });
 `;
@@ -128,7 +134,7 @@ process.stdin.on('data', (d) => {
     const err = await ReplSession.launch(uat, process.execPath, ['-e', fake], { cwd: uat.env.work, timeoutMs: 1500, spaceless: false }).catch((e: Error) => e);
     expect(String(err)).toMatch(/no prompt within 1500ms/);
     // asked: the prompt counts once the output is still, and the bare `>` value is the result, not the prompt
-    const repl = await ReplSession.launch(uat, process.execPath, ['-e', fake], { cwd: uat.env.work, timeoutMs: 30_000, spaceless: true });
+    const repl = await ReplSession.launch(uat, process.execPath, ['-e', fake], { cwd: uat.env.work, timeoutMs: 30_000, spaceless: true, graceMs: 800 });
     try {
       expect(await repl.eval('1 + 1', 10_000)).toBe('2');
       expect(await repl.eval('value', 10_000)).toBe('>');

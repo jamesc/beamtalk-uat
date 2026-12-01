@@ -157,12 +157,15 @@ const LINE_START = String.raw`(?:\n|\x1b\[[0-9]+;1H)`;
 /**
  * How long the output must have been still before a prompt WITHOUT its trailing space is
  * believed (ms). ConPTY draws `>` and only later the blank after it, so a `>` that is the
- * last thing shown may be the first byte of text still on its way.
+ * last thing shown may be the first byte of text still on its way. It is a timing assumption:
+ * a REPL that prints a bare `>` and then stalls longer than this is read as having prompted.
  */
 export const SPACELESS_GRACE_MS = 300;
 
 /** Only escapes and line breaks (and nothing visible) to the end of the output. */
-const INVISIBLE_TO_END = String.raw`(?=(?:\r|\n|\x1b\[[0-9;?]*[A-Za-z]|${OSC})*$)`;
+const INVISIBLE_TO_END = String.raw`(?=(?:\r|\n|\x1b\[[0-?]*[ -/]*[@-~]|${OSC}|\x1b[ -/]*[0-~])*$)`;
+/** A prompt that has no blank of its own is complete once an escape, a line break or the end follows it (as before BT-5419). */
+const DELIMITED = String.raw`(?=\x1b|\r|\n|$)`;
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -176,7 +179,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function promptAtLineStart(output: string, from: number, prompt: string, spaceless: boolean): number {
   const core = prompt.trimEnd();
   const tail = escapeRe(prompt.slice(core.length));
-  const end = spaceless && tail ? INVISIBLE_TO_END : '(?!)';
+  const end = !tail ? DELIMITED : spaceless ? INVISIBLE_TO_END : '(?!)';
   const re = new RegExp(`${LINE_START}${NOISE}(${escapeRe(core)})(?:${tail || '(?!)'}|${end})`, 'dg');
   re.lastIndex = from;
   const m = re.exec(output);
@@ -218,6 +221,7 @@ export class ReplSession {
     readonly proc: Proc,
     /** Believe a prompt without its trailing blank after the grace period (ConPTY, so Windows by default). */
     private readonly spaceless: boolean,
+    private readonly graceMs: number,
   ) {}
 
   /**
@@ -225,7 +229,7 @@ export class ReplSession {
    * `timeoutMs`) for its first prompt. The process is tracked by `uat`, so teardown
    * reports it if the test does not end the session.
    */
-  static start(uat: Uat, args: string[], opts: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number; spaceless?: boolean }): Promise<ReplSession> {
+  static start(uat: Uat, args: string[], opts: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number; spaceless?: boolean; graceMs?: number }): Promise<ReplSession> {
     return ReplSession.launch(uat, uat.toolchain.bin, args, { ...opts, label: `beamtalk ${args.join(' ')} (terminal)` });
   }
 
@@ -234,14 +238,14 @@ export class ReplSession {
     uat: Uat,
     cmd: string,
     args: string[],
-    opts: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number; label?: string; spaceless?: boolean },
+    opts: { cwd: string; env?: Record<string, string | undefined>; timeoutMs?: number; label?: string; spaceless?: boolean; graceMs?: number },
   ): Promise<ReplSession> {
     const relay = join(uat.env.tmp, 'repl-relay.py');
     await writeFile(relay, RELAY);
     const python = process.platform === 'win32' ? 'python' : 'python3';
     const spec = JSON.stringify({ cmd, args, cwd: opts.cwd });
     const proc = await uat.spawn(python, ['-I', relay, spec], { cwd: opts.cwd, env: opts.env, label: opts.label ?? `${cmd} (terminal)` });
-    const session = new ReplSession(uat, proc, opts.spaceless ?? process.platform === 'win32');
+    const session = new ReplSession(uat, proc, opts.spaceless ?? process.platform === 'win32', opts.graceMs ?? SPACELESS_GRACE_MS);
     try {
       await session.waitForPrompt(0, opts.timeoutMs ?? 120_000, 'the first prompt');
     } catch (e) {
@@ -270,7 +274,7 @@ export class ReplSession {
       let at = find(false);
       // ConPTY (Windows only) may leave the prompt's blank off until something follows it:
       // believe that only once the output has been still for a grace period.
-      if (at < 0 && this.spaceless && Date.now() - changedAt >= SPACELESS_GRACE_MS) at = find(true);
+      if (at < 0 && this.spaceless && Date.now() - changedAt >= this.graceMs) at = find(true);
       if (at >= 0) return at;
       if (this.proc.exited) throw new Error(`the REPL exited (code ${this.proc.exitCode}) before ${what}\n${this.tail()}`);
       if (Date.now() > deadline) throw new Error(`no prompt within ${timeoutMs}ms after ${what}\n${this.tail()}`);
