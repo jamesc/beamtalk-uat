@@ -243,10 +243,12 @@ test('the release handshake folds the security verdict in: a success without res
   expect(plan(candidate('nightly'), 'success', securityGate(blocking(), undefined, SHA)).status?.state).toBe('success');
 });
 
+const T = (id: number) => new Date(Date.UTC(2026, 11, 1) + id * 60_000).toISOString();
 /** A fake Gate runs API: runs newest first, artifacts per run, JSON per (run, artifact). */
 function fakeApi(runs: (Partial<GateRun> & { id: number; display_title: string; files?: Record<string, unknown>; expired?: string[] })[]): GateRunsApi & { reads: string[] } {
   const reads: string[] = [];
-  const full: GateRun[] = runs.map((r) => ({ event: 'repository_dispatch', head_branch: 'main', conclusion: 'success', run_attempt: 1, ...r }));
+  // created_at follows the id: a higher id is a newer run.
+  const full: GateRun[] = runs.map((r) => ({ event: 'repository_dispatch', head_branch: 'main', conclusion: 'success', run_attempt: 1, created_at: T(r.id), ...r }));
   return {
     reads,
     async runs(page) {
@@ -278,10 +280,14 @@ test('findSecurityRecord: the newest recorded results for the sha; foreign, malf
     secRun(3, rec({ 'SEC-D01': 'fail' }), { conclusion: 'failure' }),
     secRun(2, rec({ 'SEC-D01': 'pass' })),
   ]);
-  const found = await findSecurityRecord(api, SHA);
-  expect(found).toEqual({ runId: 3, record: rec({ 'SEC-D01': 'fail' }) });
+  const found = await findSecurityRecord(api, SHA, T(1));
+  expect(found).toEqual({ runId: 3, createdAt: T(3), record: rec({ 'SEC-D01': 'fail' }) });
   expect(api.reads).toEqual(['10/security-results', '9/security-results', '3/security-results']);
-  expect(await findSecurityRecord(api, 'a'.repeat(40))).toBeUndefined();
+  expect(await findSecurityRecord(api, 'a'.repeat(40), T(1))).toBeUndefined();
+  // Results recorded before the candidate's run was created are another bundle's (a nightly on
+  // the same commit): never this candidate's.
+  expect(await findSecurityRecord(api, SHA, T(4))).toBeUndefined();
+  expect((await findSecurityRecord(api, SHA, T(3)))?.runId).toBe(3);
 });
 
 test('findCandidateRun: the newest decided release run whose payload has the sha, never a nightly', async () => {
@@ -293,31 +299,51 @@ test('findCandidateRun: the newest decided release run whose payload has the sha
     gateRun(16, 'Gate · release · 0.7.0', candidate(), 'failure', { conclusion: 'failure' }),
     gateRun(15, 'Gate · release · 0.7.0', candidate()),
   ]);
-  const c = await findCandidateRun(api, SHA);
+  const c = await findCandidateRun(api, SHA, T(30));
   expect(c?.runId).toBe(16);
+  expect(c?.createdAt).toBe(T(16));
   expect(c?.conclusion).toBe('failure');
   expect(c?.input.result).toBe('failure');
-  expect(await findCandidateRun(api, 'a'.repeat(40))).toBeUndefined();
+  expect(await findCandidateRun(api, 'a'.repeat(40), T(30))).toBeUndefined();
+  // A candidate created after the results did not ask for them.
+  expect((await findCandidateRun(api, SHA, T(15)))?.runId).toBe(15);
+  expect(await findCandidateRun(api, SHA, T(14))).toBeUndefined();
 });
 
-test('securityHistory: each nightly with the results recorded for its sha; skipped nights are not nights, unreadable ones are red', async () => {
+test('securityHistory: each nightly with ITS OWN private results, by sha and time; skipped nights are not nights, unreadable ones are red', async () => {
   const s = (n: number) => n.toString(16).padStart(40, '0');
   const api = fakeApi([
-    secRun(100, rec({ 'SEC-D01': 'pass' }, s(3))),
-    secRun(99, rec({ 'SEC-D01': 'fail' }, s(3))), // older word on the same sha
-    secRun(98, rec({ 'SEC-D01': 'pass' }, s(1))),
-    gateRun(50, 'Gate · nightly · n4', candidate('nightly', s(4))), // results not in yet
-    gateRun(49, 'Gate · nightly · n3', candidate('nightly', s(3))),
-    gateRun(48, 'Gate · nightly · skip', candidate('nightly', s(9)), 'skipped'),
-    { id: 47, display_title: 'Gate · nightly · died', conclusion: 'failure' },
+    gateRun(60, 'Gate · nightly · n4', candidate('nightly', s(4))), // results not in yet
+    secRun(58, rec({ 'SEC-D01': 'pass' }, s(3))), // a private re-run for night 55: its first word counts
+    secRun(56, rec({ 'SEC-D01': 'fail' }, s(3))),
+    gateRun(55, 'Gate · nightly · n3b', candidate('nightly', s(3))), // the same commit as night 52
+    secRun(53, rec({ 'SEC-D01': 'pass' }, s(3))),
+    gateRun(52, 'Gate · nightly · n3a', candidate('nightly', s(3))),
+    gateRun(51, 'Gate · nightly · skip', candidate('nightly', s(9)), 'skipped'),
+    { id: 50, display_title: 'Gate · nightly · died', conclusion: 'failure' },
+    secRun(47, rec({ 'SEC-D01': 'pass' }, s(1))),
+    secRun(45, rec({ 'SEC-D01': 'pass' }, s(1))), // before night 46: not its own
     gateRun(46, 'Gate · nightly · n1', candidate('nightly', s(1))),
   ]);
   expect(await securityHistory(api, 10)).toEqual([
-    { runId: 50, sha: s(4), results: undefined },
-    { runId: 49, sha: s(3), results: { 'SEC-D01': 'pass' } },
-    { runId: 47 },
+    { runId: 60, sha: s(4), results: undefined },
+    // Two nights on one commit never share a private run, and a later pass never hides a fail.
+    { runId: 55, sha: s(3), results: { 'SEC-D01': 'fail' } },
+    { runId: 52, sha: s(3), results: { 'SEC-D01': 'pass' } },
+    { runId: 50 },
     { runId: 46, sha: s(1), results: { 'SEC-D01': 'pass' } },
   ]);
+});
+
+test('securityGate counts what a gate result counts: an incubating test not reported yet never fails a release', () => {
+  expect(securityGate(blocking(), rec({ 'SEC-L01': 'pass' }), SHA)).toMatchObject({ result: 'success' }); // SEC-D01 is incubating
+  expect(securityGate(blocking(), rec({ 'SEC-L01': 'pass', 'SEC-D01': 'pass', 'SEC-D09': 'pass' }), SHA)).toMatchObject({ result: 'failure' }); // unlisted
+});
+
+test('a security graduation keeps the rest of the status line', () => {
+  const text = BASE.replace(/(id = "SEC-D02"\ncategory = "distribution"\n)status = "incubating"/, '$1status = "incubating" # kept');
+  expect(text).toContain('status = "incubating" # kept');
+  expect(applySecurityGraduations(text, ['SEC-D02'])).toContain('status = "blocking" # kept');
 });
 
 test('graduation: 10 consecutive green nightlies by sha make a security test blocking; pending newest nights wait', () => {
@@ -355,6 +381,12 @@ test('graduate.ts counts the security tests by sha; handshake.yml ties the resul
   expect(h).toContain('run: npx tsx scripts/handshake-security.ts');
   expect(h).toContain("if: steps.tie.outputs.found == 'true'");
   expect(h).toContain('SECURITY_RECORD: handshake-in/security.json');
+  expect(h).toContain('RUN_CREATED_AT: ${{ github.event.workflow_run.created_at }}');
+  const tieScript = readFileSync(join(ROOT, 'scripts', 'handshake-security.ts'), 'utf8');
+  // No API call while nothing gates; the candidate's run bounds which results are its own.
+  expect(tieScript.indexOf('} else if (!gating) {')).toBeLessThan(tieScript.indexOf('await readSecurityRecord(api, runId)'));
+  expect(tieScript).toContain('findSecurityRecord(api, payload.data.sha, runCreatedAt)');
+  expect(tieScript).toContain('findSecurityRecord(api, record.sha, candidate.createdAt)');
   expect(h).toContain('CANDIDATE_RUN_ID: ${{ steps.tie.outputs.run_id }}');
   expect(h).toContain('CANDIDATE_CONCLUSION: ${{ steps.tie.outputs.conclusion }}');
   expect(h).toContain('actions/runs/${{ steps.plan.outputs.run_id }}');

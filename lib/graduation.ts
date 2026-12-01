@@ -180,7 +180,7 @@ export function applySecurityGraduations(targetsText: string, ids: string[]): st
       if (!lines.slice(i, end).some((l) => l.trim() === want)) continue;
       const at = lines.slice(i, end).findIndex((l) => /^\s*status\s*=/.test(l));
       if (at < 0) throw new Error(`targets.toml: [[security.test]] ${id} has no status`);
-      lines[i + at] = 'status = "blocking"';
+      lines[i + at] = lines[i + at]!.replace(/(status\s*=\s*)"[^"]*"/, '$1"blocking"');
       done = true;
     }
     if (!done) throw new Error(`targets.toml: no [[security.test]] block with ${want}`);

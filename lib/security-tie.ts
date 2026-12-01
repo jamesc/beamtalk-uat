@@ -45,6 +45,8 @@ export interface GateRun {
   head_branch: string | null;
   conclusion: string | null;
   run_attempt: number;
+  /** ISO 8601: when the run was created (a re-run keeps it). */
+  created_at: string;
 }
 
 export interface GateRunsApi {
@@ -73,10 +75,17 @@ async function* gateRuns(api: GateRunsApi, title: (t: string) => boolean): Async
 }
 
 export interface SecurityRecord {
-  /** The `Gate · security results` run that recorded it. */
+  /** The `Gate · security results` run that recorded it, and when it was created. */
   runId: number;
+  createdAt: string;
   record: SecurityResultsPayload;
 }
+
+const at = (iso: string) => {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) throw new Error(`not a timestamp: ${JSON.stringify(iso)}`);
+  return t;
+};
 
 /** The run's own recorded results, if it recorded any (a malformed payload records nothing). */
 export async function readSecurityRecord(api: GateRunsApi, runId: number): Promise<SecurityResultsPayload | undefined> {
@@ -91,22 +100,30 @@ export async function listSecurityRecords(api: GateRunsApi): Promise<SecurityRec
   const out: SecurityRecord[] = [];
   for await (const run of gateRuns(api, (t) => t.startsWith(SECURITY_RUN_TITLE))) {
     const record = await readSecurityRecord(api, run.id);
-    if (record) out.push({ runId: run.id, record });
+    if (record) out.push({ runId: run.id, createdAt: run.created_at, record });
   }
   return out;
 }
 
-/** The newest recorded security results for `sha`: the private run's latest word on that candidate. */
-export async function findSecurityRecord(api: GateRunsApi, sha: string): Promise<SecurityRecord | undefined> {
+/**
+ * The newest recorded security results for `sha` whose run was created at or after `notBefore`
+ * (the candidate's run: its security-dispatch job started the private run, so results recorded
+ * before it are another bundle's, a nightly's on the same commit, say). The newest wins: a private
+ * re-run's word replaces an earlier one, whichever handshake runs last.
+ */
+export async function findSecurityRecord(api: GateRunsApi, sha: string, notBefore: string): Promise<SecurityRecord | undefined> {
+  const from = at(notBefore);
   for await (const run of gateRuns(api, (t) => t.startsWith(SECURITY_RUN_TITLE))) {
+    if (at(run.created_at) < from) return undefined; // newest first: everything after is older
     const record = await readSecurityRecord(api, run.id);
-    if (record && record.sha === sha) return { runId: run.id, record };
+    if (record && record.sha === sha) return { runId: run.id, createdAt: run.created_at, record };
   }
   return undefined;
 }
 
 export interface CandidateRun {
   runId: number;
+  createdAt: string;
   conclusion: string;
   input: HandshakeInput;
 }
@@ -116,14 +133,16 @@ export interface CandidateRun {
  * input it recorded. `undefined` when there is none yet (its run is still in progress, say):
  * its own handshake then folds the results in when it completes.
  */
-export async function findCandidateRun(api: GateRunsApi, sha: string): Promise<CandidateRun | undefined> {
+export async function findCandidateRun(api: GateRunsApi, sha: string, notAfter: string): Promise<CandidateRun | undefined> {
+  const until = at(notAfter);
   for await (const run of gateRuns(api, (t) => t.startsWith(RELEASE_RUN_TITLE))) {
+    if (at(run.created_at) > until) continue; // created after the results: not the run that asked for them
     const attempt = await findHandshakeAttempt((p) => api.artifacts(run.id, p), run.run_attempt);
     if (attempt === undefined) continue;
     const input = HandshakeInput.safeParse(await api.readJson(run.id, `handshake-input-${attempt}`, 'handshake.json'));
     if (!input.success) continue;
     const payload = ArtifactPayload.safeParse(input.data.payload);
-    if (payload.success && payload.data.channel === 'release' && payload.data.sha === sha) return { runId: run.id, conclusion: run.conclusion!, input: input.data };
+    if (payload.success && payload.data.channel === 'release' && payload.data.sha === sha) return { runId: run.id, createdAt: run.created_at, conclusion: run.conclusion!, input: input.data };
   }
   return undefined;
 }
@@ -159,16 +178,21 @@ export function ghGateRunsApi(repo: string): GateRunsApi {
 export const NIGHTLY_RUN_TITLE = /^Gate · nightly\b/;
 
 /**
- * The completed nightlies, newest first, each with its candidate's sha and the newest security
- * results recorded for it (graduate.yml, BT-5433). A night that was skipped or superseded is not a
- * night. A failed night with no readable handshake input is a red night (no sha).
+ * The completed nightlies, newest first, each with its candidate's sha and the results of ITS OWN
+ * private run (graduate.yml, BT-5433): the first results recorded for that sha after the night's
+ * run was created and before the next nightly was. Several nights on one commit therefore never
+ * share one private run's results. A night that was skipped or superseded is not a night. A night
+ * with no readable handshake input is a red night (no sha).
  */
 export async function securityHistory(api: GateRunsApi, limit: number): Promise<{ runId: number; sha?: string; results?: SecurityResultsPayload['results'] }[]> {
-  const bySha = new Map<string, SecurityResultsPayload>();
-  for (const { record } of await listSecurityRecords(api)) if (!bySha.has(record.sha)) bySha.set(record.sha, record);
+  const records = await listSecurityRecords(api); // newest first
   const nights: { runId: number; sha?: string; results?: SecurityResultsPayload['results'] }[] = [];
+  let newer = Infinity; // when the next (newer) nightly was created
   for await (const run of gateRuns(api, (t) => NIGHTLY_RUN_TITLE.test(t))) {
     if (nights.length >= limit) break;
+    const created = at(run.created_at);
+    const window = [created, newer] as const;
+    newer = created;
     const attempt = await findHandshakeAttempt((p) => api.artifacts(run.id, p), run.run_attempt);
     const input = attempt === undefined ? undefined : HandshakeInput.safeParse(await api.readJson(run.id, `handshake-input-${attempt}`, 'handshake.json'));
     const payload = input?.success ? ArtifactPayload.safeParse(input.data.payload) : undefined;
@@ -178,7 +202,9 @@ export async function securityHistory(api: GateRunsApi, limit: number): Promise<
       continue;
     }
     if (input.data.result === 'skipped' || input.data.result === 'superseded') continue;
-    nights.push({ runId: run.id, sha: payload.data.sha, results: bySha.get(payload.data.sha)?.results });
+    const sha = payload.data.sha;
+    const own = records.filter((r) => r.record.sha === sha && at(r.createdAt) >= window[0] && at(r.createdAt) < window[1]).at(-1); // the oldest
+    nights.push({ runId: run.id, sha, results: own?.record.results });
   }
   return nights;
 }

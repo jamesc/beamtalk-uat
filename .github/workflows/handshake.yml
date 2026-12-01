@@ -19,8 +19,9 @@
 #
 # PRIVATE SECURITY RESULTS (BT-5433, owner decision 2026-12-01: tie them by `sha`). Once any
 # `[[security.test]]` in targets.toml is `blocking`, a release candidate's `uat-gate` folds in its
-# security verdict: the newest `security-results` record for the payload's sha (gate.yml's
-# `security-results` job), and `inconclusive` while there is none. When the results arrive after
+# security verdict: the newest `security-results` record for the payload's sha recorded since the
+# candidate's run was created (gate.yml's `security-results` job), and `inconclusive` while there
+# is none. When the results arrive after
 # the candidate's run completed, their own `Gate · security results` run completes too: this
 # workflow then finds the candidate's run by that sha and sends a fresh `uat-gate` for it
 # (scripts/handshake-security.ts, lib/security-tie.ts). While every security test is
@@ -115,6 +116,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FOUND: ${{ steps.input.outputs.found }}
+          RUN_CREATED_AT: ${{ github.event.workflow_run.created_at }}
           HANDSHAKE_INPUT: handshake-in/handshake.json
           OUT_DIR: handshake-in
         run: npx tsx scripts/handshake-security.ts

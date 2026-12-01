@@ -85,8 +85,15 @@ export interface SecurityGate {
 export function securityGate(targets: TargetsFile, record: SecurityResultsPayload | undefined, sha: string): SecurityGate {
   if (!targets.security.test.some((t) => t.status === 'blocking')) return { gating: false, why: 'no security test is blocking' };
   if (!record || record.sha !== sha) return { gating: true, result: 'inconclusive', why: `no security results for ${sha} yet` };
+  // Only what a gate result counts: a blocking test that did not pass or was not reported, and
+  // an ID targets.toml does not list (an unlisted test fails a gate run too). An incubating test
+  // the private run does not report yet never holds back a release.
   const v = securityVerdict(targets, record);
-  if (!v.ok) return { gating: true, result: 'failure', why: `the security results for ${sha} (private run ${record.run_id}) are red: ${v.blockingReds.length} blocking red(s), ${v.errors.length} contract error(s)` };
+  const blockingMissing = targets.security.test.filter((t) => t.status === 'blocking' && !(t.id in record.results)).map((t) => t.id);
+  const unlisted = Object.keys(record.results).filter((id) => !targets.security.test.some((t) => t.id === id));
+  if (v.blockingReds.length || blockingMissing.length || unlisted.length) {
+    return { gating: true, result: 'failure', why: `the security results for ${sha} (private run ${record.run_id}) are red: ${v.blockingReds.length} blocking red(s), ${blockingMissing.length} blocking test(s) not reported, ${unlisted.length} unlisted ID(s)` };
+  }
   return { gating: true, result: 'success', why: `every blocking security test passed for ${sha} (private run ${record.run_id})` };
 }
 
