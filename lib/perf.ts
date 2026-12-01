@@ -232,9 +232,9 @@ export interface BenchSpec<C> {
  * Hang guards, a new test's own budgets. The set-up and tear-down steps cover the per-command
  * timeouts inside them (the longest set-up, hello_web, is 60 + 170 + 290 s), so a slow but
  * healthy command is never cut off by its step; a step names itself when it really hangs.
- * The measure step is still the flat 30 minutes: sizing it per benchmark widens it, so it
- * waits for the owner's decision (BT-5426, its own PR). The test budget (tests/bench) covers
- * both set-ups, the measurement and both tear-downs.
+ * The measure step is sized per benchmark ({@link measureBudgetMs}, owner-approved in
+ * BT-5426). The test budget (tests/bench) covers both set-ups, the measurement and both
+ * tear-downs.
  */
 export const SETUP_STEP = { timeoutMs: 10 * 60_000 };
 export const TEARDOWN_STEP = { timeoutMs: 3 * 60_000 };
@@ -242,7 +242,7 @@ export const TEARDOWN_STEP = { timeoutMs: 3 * 60_000 };
 /**
  * What one SAMPLE of each benchmark may take at most, in ms: the sum of the per-command
  * timeouts inside it (tests/bench/perf.test.ts: NET 170 s, BUILD 290 s, `new` 60 s, a REPL
- * wait 120 s, `workspace stop` 120 s + 15 s + 15 s of waits, ...). A new suite's budgets.
+ * wait 120 s, `workspace stop` 120 s + 15 s + 15 s of waits, ...).
  * A `Record<Benchmark, _>`, so a new benchmark cannot be added without one.
  */
 export const SAMPLE_BUDGET_MS: Record<Benchmark, number> = {
