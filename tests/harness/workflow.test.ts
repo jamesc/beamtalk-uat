@@ -5,7 +5,10 @@
 // lose in a YAML edit and invisible until a release run.
 
 import { expect, test } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { FAST_GREP } from '../../lib/resolve.ts';
 import { GATED_PROJECTS, PERF_PROJECT, PROMOTION_PROJECT } from '../../lib/targets.ts';
@@ -258,4 +261,69 @@ test('ci.yml: the required Smoke check decides by gate-result, so an incubating 
   // missing from the report fails the check (not only an explicitly skipped one).
   const smokeGate = /- name: Smoke gate result[\s\S]*?run: npx tsx scripts\/governance\/gate-result\.ts[^\n]*/.exec(code)![0];
   expect(smokeGate).toContain("BEAMTALK_UAT_COMPLETE: 'true'");
+});
+
+// BT-5380: anything a job running third-party code can write is untrusted. A cache entry is
+// restored as code that runs, and any job holding a run's Actions token can save one under a
+// predictable key, so no workflow restores an OTP (tool cache) entry.
+test('no workflow restores an OTP cache a third-party job could have saved (BT-5380)', () => {
+  for (const f of readdirSync(join(ROOT, '.github', 'workflows')).filter((n) => n.endsWith('.yml'))) {
+    const code = wf(f).replace(/^\s*#.*$/gm, '');
+    expect(code, f).not.toMatch(/runner\.tool_cache/);
+    expect(code, f).not.toMatch(/key: otp-/);
+  }
+  for (const f of ['gate.yml', 'fast-set.yml', 'post-promotion.yml']) expect(wf(f), f).toContain('# No OTP cache (BT-5380)');
+});
+
+// BT-5380: edge-hourly's "already tested" marker is matched by name; a macOS or Windows J9 leg of
+// another workflow's run could upload one. Only markers an Edge hourly run on main uploaded count.
+test('edge-hourly counts only markers uploaded by its own runs on main (BT-5380)', () => {
+  const y = wf('edge-hourly.yml');
+  expect(y).toContain('edge_wf="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/edge-hourly.yml" --jq .id)"');
+  expect(y).toContain(`--jq '"\\(.workflow_id) \\(.head_branch)"')" = "\${edge_wf} main" ]`);
+  expect(y).toContain("--jq '[.artifacts[] | select(.expired | not) | .workflow_run.id]' | from_edge_hourly)\"");
+  expect(y).toMatch(/startswith\(\\"\$\{MARKER\}-attempt-\\"\)\)\) \| \.workflow_run\.id\]" \| from_edge_hourly\)"/);
+  expect(y).not.toMatch(/\| length'\)"\n\s+if \[ "\$n" != "0" \]/);
+  // One run lookup per distinct run id, not one per artifact.
+  expect(y).toContain('for id in $(sort -u <<<"$ids"); do');
+});
+
+test('CLAUDE.md says the dedicated third-party user is Linux-only for now (BT-5380)', () => {
+  const md = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8');
+  expect(md).toMatch(/dedicated user[^.]*Linux-only for now/);
+  expect(md).toContain('scripts/thirdparty-user.ts');
+});
+
+// BT-5380: the newest-attempt rule must never pick a leg result named for an attempt the run has
+// not reached: no leg uploaded it.
+test('the gate verdict ignores a leg result named for a later attempt than the run (BT-5380)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'verdict-'));
+  try {
+    const leg = (attempt: number, red: boolean) => {
+      const d = join(dir, 'results', `gate-result-linux-x86_64-otpmin-1-${attempt}`);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, 'gate-result.json'), JSON.stringify({ target: 'linux-x86_64', otp: 'min', blocking_failures: red ? ['cli/x.test.ts::x'] : [], blocking_not_run: [], unlisted: [], errors: [] }));
+    };
+    leg(1, true);
+    leg(99, false);
+    const verdict = (attempt: string) => {
+      const out = join(dir, `out-${attempt}`);
+      writeFileSync(out, '');
+      try {
+        // From a scratch directory (the script writes verdict.json there), so tsx by its path.
+        execFileSync(process.execPath, ['--import', pathToFileURL(join(ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, join(ROOT, 'scripts', 'gate-verdict.ts')], {
+          cwd: dir,
+          env: { ...process.env, RESULTS_DIR: join(dir, 'results'), MATRIX: JSON.stringify({ include: [{ target: 'linux-x86_64', otp_role: 'min', shard: 1, shards: 1, grep: '@fast' }] }), RESOLVE: 'success', GITHUB_RUN_ATTEMPT: attempt, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: '' },
+          encoding: 'utf8',
+        });
+      } catch {
+        // the script's exit code is not what this checks
+      }
+      return /result=(\w+)/.exec(readFileSync(out, 'utf8'))?.[1];
+    };
+    expect(verdict('1')).toBe('failure');
+    expect(verdict('99')).toBe('success'); // the same files, had the run reached attempt 99
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

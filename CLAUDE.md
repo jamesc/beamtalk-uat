@@ -187,6 +187,31 @@ token permission or a secret, and never pass `secrets:` to `j9.yml`. A J9 red na
 the Bug with the package's tag and commit, and say whether it looks `toolchain` or
 `downstream` (ADR § 11).
 
+**The runner user has sudo, and later steps hold the run's Actions token** (BT-5380, owner
+decision 2026-12-01). So:
+- **On Linux**, j9.yml and perf.yml run the install and the tests as `uat-thirdparty`, a
+  dedicated user created in the job (`scripts/thirdparty-user.ts`, `lib/thirdparty-user.ts`). It
+  has no sudo and no groups, and works in its own copy of the workspace. Its environment is an
+  allowlist (no `ACTIONS_*`, no token). It can read only the OTP and node installs: the runner's
+  workspace and `_actions` are closed to it. Afterwards its processes are killed and only the
+  report files are copied back for the upload.
+- **macOS and Windows:** the dedicated user is Linux-only for now. Those legs (weekly J9,
+  nightly and release adversarial, perf) still run third-party code as the runner user. That is
+  the residual risk.
+- **So every consumer treats what these jobs can write as untrusted data:**
+  - report.yml and perf.yml's report job Zod-check every report and record
+    (`schemas/playwright-report.ts`, `lib/untrusted.ts`) and never execute them;
+  - graduate.yml reads only the `gate-result-*` names that trusted jobs upload, for an attempt
+    the run reached, Zod-checked (`isGraduationArtifact`, `GateResultFile`);
+  - the gate's `result` job ignores a leg result named for a later attempt than the run's;
+  - edge-hourly counts only the markers its own runs uploaded;
+  - no workflow restores an OTP cache.
+
+  A schema proves the shape of a file, not who uploaded it. On macOS and Windows, a job running
+  third-party code could still upload a well-formed file under a trusted name. That stays a
+  residual risk until the dedicated user covers those targets. Never add a consumer that
+  executes, sources or trusts one of these artifacts or caches.
+
 **Adversarial tests that point the toolchain at a malicious registry or index entry**
 (BT-5319) are isolated the same way, one TEST at a time rather than one file:
 `isolated = "adv"` in `targets.toml`, tagged `@thirdparty` and `@adv`
@@ -267,7 +292,8 @@ a cookie, TLS or bind check in a public log would be a disclosed vulnerability, 
 `tests/bench/perf.test.ts` (project `bench`) holds the 14 measurements. They run **only** in
 `.github/workflows/perf.yml`, one dedicated job per target (`[[perf.leg]]`; never edge). They
 build and run registry code, so they are `@perf @thirdparty`, listed in `ISOLATED_SUITES`,
-and perf.yml's jobs have `permissions: {}` and no secrets, like j9.yml's. Never pass
+and perf.yml's jobs have `permissions: {}` and no secrets, like j9.yml's (on Linux, as the
+dedicated third-party user: BT-5380, above). Never pass
 `secrets:` to `perf.yml`.
 
 - **The method is governed.** Every top-level `UPPER_SNAKE` constant in `lib/bench.ts` is

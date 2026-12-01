@@ -13,6 +13,7 @@ import { classify, describeFinding } from './canary.ts';
 import { evaluateLeg, renderLeg, type GateResult, type PlaywrightReport } from './gate-result.ts';
 import { mergeLegs } from './graduation.ts';
 import { gatesOn, inIsolatedSuite, ISOLATED_SUITES, statusOn, type IsolatedSuite, type TargetsFile } from './targets.ts';
+import { parsePlaywrightReport } from './untrusted.ts';
 
 export const J9_FILE = ISOLATED_SUITES.j9.file;
 export const J3_FILE = ISOLATED_SUITES.j3.file;
@@ -100,9 +101,9 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
       errors.push(`${input.leg.name}: report.json is larger than ${MAX_REPORT} bytes`);
     } else {
       try {
-        report = JSON.parse(input.report) as PlaywrightReport;
+        report = parsePlaywrightReport(input.report);
       } catch (e) {
-        errors.push(`${input.leg.name}: report.json is not JSON (${(e as Error).message})`);
+        errors.push(`${input.leg.name}: ${(e as Error).message}`);
       }
     }
     const res = evaluateLeg(report, targets, identity);
@@ -225,7 +226,7 @@ export function triageLegs(
     const cur = byTarget.get(key) ?? { report: { suites: [], errors: [] }, legs: [] };
     if (input.report !== undefined) {
       try {
-        const rep = JSON.parse(input.report) as PlaywrightReport;
+        const rep = parsePlaywrightReport(input.report);
         cur.report.suites!.push(...(rep.suites ?? []));
         cur.report.errors!.push(...(rep.errors ?? []));
       } catch {

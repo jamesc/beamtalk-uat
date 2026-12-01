@@ -19,11 +19,21 @@
 # The verdict is NOT computed here (third-party code could have rewritten this checkout
 # before it ran): report.yml reads these artifacts as data in a separate job.
 #
-# Residual risk (BT-5380): third-party code runs as the runner user, so it
-# can tamper with the steps that run after it on this VM (the upload's Actions runtime
-# token can upload artifacts and write caches in this run). Nothing downstream trusts an
-# artifact from here beyond its content as data; hardening the runner itself (an
-# unprivileged user or a container for the test step) is BT-5380.
+# The runner user has passwordless sudo, and the steps after the tests (the upload, the post
+# steps) run with the Actions runtime token, which can upload any artifact of the run and write
+# cache entries. So (BT-5380, owner decision 2026-12-01):
+#
+#   * ON LINUX the toolchain install and the tests run as `uat-thirdparty`, a user created in
+#     the job with no sudo and no groups, in its own copy of the workspace; the runner's
+#     workspace and `_actions` are closed to it, and its environment is an allowlist without
+#     ACTIONS_* or any token. Afterwards every process it left is killed and only the report
+#     files are copied back (scripts/thirdparty-user.ts, lib/thirdparty-user.ts).
+#   * MACOS AND WINDOWS legs still run it as the runner user: the dedicated user is Linux-only
+#     for now (residual risk). Every consumer therefore treats what any of these jobs can write
+#     as untrusted data: report.yml Zod-checks the reports and records and never executes them,
+#     graduate.yml reads only the gate-result names trusted jobs upload, Zod-checked, and no job
+#     restores an OTP cache (gate.yml, fast-set.yml, post-promotion.yml). A schema checks a
+#     file's shape, not who uploaded it: on macOS and Windows that stays a residual risk.
 #
 # Called by gate.yml (nightly, release, weekly) and edge-hourly.yml.
 # An adversarial leg runs the `adversarial` project's `@adv` tests (local malicious fixtures
@@ -97,6 +107,12 @@ jobs:
         shell: bash
         run: npm run install-toolchain
 
+      # BT-5380: Linux only for now; macOS and Windows run the next step as the runner user.
+      - name: Create the unprivileged third-party user (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: npx tsx scripts/thirdparty-user.ts setup
+
       # Playwright's exit code is not the result: report.yml decides from targets.toml.
       # The run budget is J9's own: four tests in order over this shard's slice of the
       # index (on linux today, ~2 min each for ~3 packages), well inside the job timeout.
@@ -111,8 +127,20 @@ jobs:
         run: |
           case "$SUITE_GREP" in @j9|@j3|@adv) ;; *) echo "::error::unexpected isolated grep '$SUITE_GREP'"; exit 1 ;; esac
           case "$SUITE_PROJECT" in journeys|adversarial) ;; *) echo "::error::unexpected isolated project '$SUITE_PROJECT'"; exit 1 ;; esac
-          npx playwright test --project="$SUITE_PROJECT" --grep "$SUITE_GREP" --trace off --global-timeout=4500000 \
+          # BT-5380: on Linux, as uat-thirdparty in its own copy (installed there, for its paths).
+          as=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            as=(npx tsx scripts/thirdparty-user.ts run --)
+            "${as[@]}" npm run install-toolchain
+          fi
+          "${as[@]}" npx playwright test --project="$SUITE_PROJECT" --grep "$SUITE_GREP" --trace off --global-timeout=4500000 \
             || echo "playwright exited $? -- the report job decides"
+
+      # BT-5380: kill whatever it left, lock it, and copy back only the report files.
+      - name: Stop the third-party user and collect its report files (Linux)
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: npx tsx scripts/thirdparty-user.ts collect
 
       - name: Upload JUnit and report (data for the report job)
         if: always()

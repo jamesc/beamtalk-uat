@@ -22,6 +22,7 @@ import { gatesOn, ISOLATED_SUITES, statusOn, type TargetsFile } from './targets.
 import type { BenchRecord, ThresholdsFile } from '../schemas/index.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { parsePlaywrightReport } from './untrusted.ts';
 
 export const PERF_FILE = ISOLATED_SUITES.perf.file;
 /** The runner class perf.yml declares (BEAMTALK_UAT_RUNNER_CLASS) and the report judges with. */
@@ -106,9 +107,9 @@ export function buildPerfReport(inputs: PerfLegInput[], targets: TargetsFile, th
     else if (input.report.length > MAX_FILE) errors.push(`${input.leg.name}: report.json is larger than ${MAX_FILE} bytes`);
     else {
       try {
-        report = JSON.parse(input.report) as PlaywrightReport;
+        report = parsePlaywrightReport(input.report);
       } catch (e) {
-        errors.push(`${input.leg.name}: report.json is not JSON (${(e as Error).message})`);
+        errors.push(`${input.leg.name}: ${(e as Error).message}`);
       }
     }
     const res = evaluateLeg(report, targets, identity);
@@ -225,7 +226,7 @@ export function perfTriageLegs(
   return inputs.map((input, i) => {
     let report: PlaywrightReport = { suites: [], errors: [] };
     try {
-      if (input.report !== undefined && input.report.length <= MAX_FILE) report = JSON.parse(input.report) as PlaywrightReport;
+      if (input.report !== undefined && input.report.length <= MAX_FILE) report = parsePlaywrightReport(input.report);
     } catch {
       // already an error on the leg's gate result
     }

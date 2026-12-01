@@ -48,9 +48,17 @@ const planned: PlannedLeg[] = matrix.include.map((l) => ({
 
 const dir = process.env.RESULTS_DIR || 'gate-results';
 const found: RunInputs['found'] = [];
+// BT-5380: no leg uploads a result for an attempt this run has not reached. One named for a later
+// attempt was uploaded by something else (a job running third-party code holds the run's Actions
+// token); the newest-attempt rule must never pick it.
+const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT || NaN);
 for (const name of existsSync(dir) ? readdirSync(dir) : []) {
   const id = parseLegResultArtifact(name);
   if (!id) continue;
+  if (Number.isInteger(runAttempt) && id.attempt > runAttempt) {
+    console.log(`::warning title=gate result::${name}: attempt ${id.attempt} is after this run's attempt ${runAttempt}; not read`);
+    continue;
+  }
   const file = join(dir, name, 'gate-result.json');
   let result: RunInputs['found'][number]['result'] = null;
   try {

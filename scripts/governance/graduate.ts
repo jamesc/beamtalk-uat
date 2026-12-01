@@ -12,12 +12,15 @@
 // candidate sha (its handshake input) against the private results recorded for that sha
 // (lib/security-tie.ts securityHistory). Every artifact is read as data and Zod-checked.
 // It only ever makes the gate stricter. Demotion is weakening and is never done here.
+// BT-5380: the artifacts are untrusted data. Only the names the trusted jobs upload are read
+// (lib/graduation.ts isGraduationArtifact), only regular files, and each is Zod-checked
+// (GateResultFile); anything else is skipped, so a forged or malformed file is never a green.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GateResult } from '../../lib/gate-result.ts';
-import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
+import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, isGraduationArtifact, mergeLegs, parseGateResultFile, type NightlyRun } from '../../lib/graduation.ts';
 import { ghGateRunsApi, securityHistory } from '../../lib/security-tie.ts';
 import { TARGETS_TOML } from '../../lib/targets.ts';
 
@@ -28,15 +31,20 @@ interface RunRow {
   displayTitle: string;
   conclusion: string;
   event: string;
+  attempt: number;
 }
 
+/** Regular files only: a symlink is never followed. */
 function* walk(dir: string): Generator<string> {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) yield* walk(p);
-    else yield p;
+    else if (e.isFile()) yield p;
   }
 }
+
+/** The largest gate-result file read: one leg's results are a few hundred KiB at most. */
+const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 
 /**
  * Completed nightly runs, newest first. Only runs the nightly dispatch started count (a
@@ -46,7 +54,7 @@ function* walk(dir: string): Generator<string> {
 function nightlyHistory(limit: number): NightlyRun[] {
   const rows = JSON.parse(
     // 200: each nightly and release also adds a `Gate · security results` run (BT-5320).
-    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '200', '--json', 'databaseId,displayTitle,conclusion,event']),
+    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '200', '--json', 'databaseId,displayTitle,conclusion,event,attempt']),
   ) as RunRow[];
   const nightlies = rows.filter((r) => /^Gate · nightly\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion));
   const history: NightlyRun[] = [];
@@ -61,8 +69,17 @@ function nightlyHistory(limit: number): NightlyRun[] {
       if (row.conclusion === 'failure') history.push({ runId: row.databaseId, legs: [] });
       continue;
     }
+    // `gh run download --pattern` writes one directory per artifact, named for it.
     const parts: GateResult[] = [];
-    for (const f of walk(dir)) if (f.endsWith('.json')) parts.push(JSON.parse(readFileSync(f, 'utf8')) as GateResult);
+    for (const art of readdirSync(dir, { withFileTypes: true })) {
+      if (!art.isDirectory() || !isGraduationArtifact(art.name, row.attempt)) continue;
+      for (const f of walk(join(dir, art.name))) {
+        if (!f.endsWith('.json') || lstatSync(f).size > MAX_RESULT_BYTES) continue;
+        const res = parseGateResultFile(readFileSync(f, 'utf8'));
+        if (res) parts.push(res);
+        else console.log(`::warning title=graduation::run ${row.databaseId}: ${art.name}: a gate-result file does not match the schema; not read`);
+      }
+    }
     if (parts.length === 0) {
       if (row.conclusion === 'failure') history.push({ runId: row.databaseId, legs: [] });
       continue;
