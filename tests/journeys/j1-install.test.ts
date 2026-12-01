@@ -22,8 +22,8 @@
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { detectOtpMajor, documentedInstall, findOtpBin, prependPath } from '../../lib/otp.ts';
-import { expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
+import { detectOtpMajor, documentedInstall, documentedStepClass, findOtpBin, prependPath } from '../../lib/otp.ts';
+import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
 import { bashExe, bashPath, exe, fetchAsset, installerFlags, IS_WIN, loadCandidate, pathWith, verifiedArchive } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
@@ -130,18 +130,19 @@ test('J1: the Windows zip plus PATH is the documented install', { tag: ['@max-ot
 });
 
 // The documented OTP install per target (ADR § 1); incubating in targets.toml. The Linux
-// route needs asdf, which gate.yml installs the way asdf-vm.com documents (BT-5450). An
-// install that fails is classed `infra`: it runs no beamtalk. The apt route is not tested
-// because it cannot give a supported OTP: BT-5374.
+// route needs asdf, which gate.yml installs the way asdf-vm.com documents (BT-5450). No
+// beamtalk runs here, so a red is never `toolchain`: a runner without the installer is
+// `infra`, a documented step that runs and fails is `docs` (lib/otp.ts documentedStepClass).
+// The apt route is not tested because it cannot give a supported OTP: BT-5374.
 test('J1: the documented OTP install provides a supported erl', { tag: ['@max-otp', '@install'] }, async ({ uat }) => {
   const target = hostTarget();
   const major = uat.toolchain.otpMajor ?? (await detectOtpMajor());
   for (const s of documentedInstall(target, major)) {
     await uat.step(s.note, async () => {
-      await provisioning(test.info(), async () => {
-        const r = await uat.run(s.cmd, s.args, { timeoutMs: 1_500_000 });
-        expect(r.code, r.stdout + r.stderr).toBe(0);
-      });
+      const r = await uat.run(s.cmd, s.args, { timeoutMs: 1_500_000 });
+      const cls = documentedStepClass(r);
+      if (cls) annotateFailureClass(test.info(), cls);
+      expect(r.code, r.stdout + r.stderr).toBe(0);
     }, { timeoutMs: 1_520_000 });
   }
   await uat.step(`erl reports OTP ${major}`, async () => {

@@ -47,7 +47,10 @@ try {
   if (got !== build.sha256) throw new Error(`sha256 mismatch for ${build.url}: got ${got}, pinned ${build.sha256}`);
   for (const s of otpBuildSteps(build, archive, dir)) {
     console.log(`$ ${s.note}`);
-    await exec(s.cmd, s.args, { timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
+    await exec(s.cmd, s.args, { timeout: 600_000, maxBuffer: 64 * 1024 * 1024 }).catch((e: Error & { stdout?: string; stderr?: string }) => {
+      // execFile's message is only "Command failed: ...": show what the step printed.
+      throw new Error(`${s.note}: ${e.message}\n${e.stdout ?? ''}${e.stderr ?? ''}`.trim());
+    });
   }
   await rm(archive, { force: true });
   const bin = join(dir, 'bin');
@@ -58,6 +61,8 @@ try {
   if (process.env.GITHUB_ENV) await appendFile(process.env.GITHUB_ENV, `${line}\n`);
   console.log(`OTP ${build.version} (${target}) at ${bin}\n${line}`);
 } catch (e) {
-  console.error(`::error title=provision-otp::OTP ${major} for ${target}: ${(e as Error).message}`);
+  const [first, ...rest] = (e as Error).message.split('\n');
+  if (rest.length) console.error(rest.join('\n'));
+  console.error(`::error title=provision-otp::OTP ${major} for ${target}: ${first}`);
   process.exit(1);
 }

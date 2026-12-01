@@ -106,14 +106,29 @@ test('every target has a pinned, hash-checked OTP 27 build for J1, laid out off 
   ]);
   const mac = otpBuildSteps(SECOND_OTP[27]!['macos-arm64'], '/r/a.tar.gz', dir);
   expect(mac.map((s) => [s.cmd, ...s.args].join(' '))).toEqual([`tar xzf /r/a.tar.gz -C ${dir}`]);
-  const win = otpBuildSteps(SECOND_OTP[27]!['windows-x86_64'], 'C:\\r\\otp.exe', 'C:\\r\\otp 27');
-  expect(win).toEqual([expect.objectContaining({ cmd: 'C:\\r\\otp.exe', args: ['/S', '/D=C:\\r\\otp 27'] })]);
+  const win = otpBuildSteps(SECOND_OTP[27]!['windows-x86_64'], 'C:\\r\\otp.exe', 'C:\\r\\otp27');
+  expect(win).toEqual([expect.objectContaining({ cmd: 'C:\\r\\otp.exe', args: ['/S', '/D=C:\\r\\otp27'] })]);
+  // NSIS takes /D raw and Node would quote a spaced path, so the installer would ignore it.
+  expect(() => otpBuildSteps(SECOND_OTP[27]!['windows-x86_64'], 'C:\\r\\otp.exe', 'C:\\r\\otp 27')).toThrow(/space/);
 });
 
-test('J1 classes its OTP provisioning infra: the documented install and the second OTP (BT-5450)', () => {
+test('documentedStepClass: a missing installer or a timeout is infra, a failing documented step is docs, never toolchain (BT-5450)', async () => {
+  const { documentedStepClass } = await import('../../lib/otp.ts');
+  const r = (code: number | null, stderr = '', timedOut = false) => ({ code, stderr, timedOut });
+  expect(documentedStepClass(r(0))).toBeUndefined();
+  expect(documentedStepClass(r(127, 'spawn error: spawn asdf ENOENT\n'))).toBe('infra');
+  expect(documentedStepClass(r(null, '', true))).toBe('infra');
+  expect(documentedStepClass(r(1, "Error: No available formula with the name \"erlang@27\".\n"))).toBe('docs');
+  expect(documentedStepClass(r(2, 'kerl: configure failed\n'))).toBe('docs');
+});
+
+test('J1 classes its OTP provisioning: the documented install by documentedStepClass, the second OTP infra (BT-5450)', () => {
   const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
   const documented = /test\('J1: the documented OTP install provides a supported erl'[\s\S]*?\n\}\);/.exec(src)?.[0] ?? '';
-  expect(documented).toMatch(/for \(const s of documentedInstall\([\s\S]*?await provisioning\(test\.info\(\), async \(\) => \{\s*const r = await uat\.run\(s\.cmd/);
+  expect(documented).toMatch(
+    /for \(const s of documentedInstall\([\s\S]*?const r = await uat\.run\(s\.cmd[^\n]*\n\s*const cls = documentedStepClass\(r\);\n\s*if \(cls\) annotateFailureClass\(test\.info\(\), cls\);\n\s*expect\(r\.code/,
+  );
+  expect(documented).not.toContain('provisioning('); // the documented install is under test: a broken one still files
   expect(src).toMatch(/function otherOtp\(uat: Uat, major: number\): Promise<string> \{\s*return provisioning\(test\.info\(\), \(\) => findOrInstallOtp\(uat, major\)\);/);
   // Both OTP-27 tests get their second OTP only through otherOtp.
   expect(src.match(/otherOtp\(uat, 27\)/g)).toHaveLength(2);

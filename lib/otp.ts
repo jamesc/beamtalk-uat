@@ -77,6 +77,18 @@ export function documentedInstall(target: TargetName, major: number): InstallSte
   }
 }
 
+/**
+ * The failure class of one documented-install step's result (J1, BT-5450), or undefined when
+ * it succeeded. No beamtalk runs in it, so it is never `toolchain`: the installer missing
+ * from the runner (a spawn failure) or a step cut off by its timeout is `infra`; a documented
+ * step that ran and failed is `docs` (the documented install does not work on this target).
+ */
+export function documentedStepClass(r: { code: number | null; stderr: string; timedOut: boolean }): 'infra' | 'docs' | undefined {
+  if (r.code === 0) return undefined;
+  if (r.timedOut || /^spawn error: /m.test(r.stderr)) return 'infra';
+  return 'docs';
+}
+
 /** The key `PATH` has in `env` (`Path` on Windows), or `PATH` when there is none yet. */
 export function pathKey(env: NodeJS.ProcessEnv): string {
   return Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
@@ -229,7 +241,9 @@ export function otpBuildSteps(build: OtpBuild, archive: string, dir: string): In
     case 'otp-builds':
       return [{ cmd: 'tar', args: ['xzf', archive, '-C', dir], note: `extract OTP ${build.version}` }];
     case 'nsis':
-      // NSIS: /D must come last and is never quoted, even with spaces.
+      // NSIS reads /D raw (last, never quoted), and Node quotes an argument with a space, so
+      // such a directory would be ignored and the installer would pick its default: refuse it.
+      if (/\s/.test(dir)) throw new Error(`the NSIS installer cannot take a directory with a space: ${dir}`);
       return [{ cmd: archive, args: ['/S', `/D=${dir}`], note: `erlang.org installer for OTP ${build.version} (silent)` }];
   }
 }

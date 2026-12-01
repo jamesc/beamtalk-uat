@@ -141,10 +141,26 @@ jobs:
           version-file: .tool-versions
           version-type: strict
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      # The second OTP J1's OTP edge cases need, off PATH (as gate.yml; BT-5450).
+      # J1's OTP provisioning, as gate.yml (BT-5450): a second OTP off PATH, and asdf for
+      # the documented Linux OTP install. Neither can fail the job.
       - name: Provision a second OTP (27), off PATH, for J1
         continue-on-error: true
         run: npx tsx scripts/provision-otp.ts 27 "$RUNNER_TEMP/otp27"
+      - name: Install asdf, for J1's documented OTP install (Linux)
+        continue-on-error: true
+        env:
+          ASDF_VERSION: v0.19.0
+          ASDF_SHA256: f6aa14de1348c9a85f3095f79792a5cd04305c466e6458c69a36a1621cd729ef
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential autoconf m4 libncurses-dev libssl-dev
+          curl -fsSL -o "$RUNNER_TEMP/asdf.tar.gz" "https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-amd64.tar.gz"
+          echo "${ASDF_SHA256}  $RUNNER_TEMP/asdf.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/asdf-bin"
+          tar xzf "$RUNNER_TEMP/asdf.tar.gz" -C "$RUNNER_TEMP/asdf-bin" asdf
+          "$RUNNER_TEMP/asdf-bin/asdf" version
+          echo "$RUNNER_TEMP/asdf-bin" >> "$GITHUB_PATH"
       - name: Resolve and install edge
         id: prep
         env:

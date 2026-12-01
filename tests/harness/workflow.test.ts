@@ -224,8 +224,12 @@ test('gate.yml provisions J1 a second OTP off PATH and asdf on Linux, before the
   expect(steps[asdf]).toContain('>> "$GITHUB_PATH"');
   // The second OTP never goes on PATH: the leg's own OTP stays the one in use.
   expect(steps[otp27]).not.toContain('GITHUB_PATH');
-  // ci.yml's unsharded suite vs edge runs J1 too.
-  expect(wf('ci.yml')).toContain('provision-otp.ts 27 "$RUNNER_TEMP/otp27"');
+  // ci.yml's unsharded suite vs edge runs J1 too: the same provisioning, the same pins.
+  const ci = wf('ci.yml');
+  expect(ci).toContain('provision-otp.ts 27 "$RUNNER_TEMP/otp27"');
+  for (const pin of [/ASDF_VERSION: (v[\d.]+)/, /ASDF_SHA256: ([0-9a-f]{64})/]) {
+    expect(ci.match(pin)?.[1], String(pin)).toBe(steps[asdf]!.match(pin)?.[1]);
+  }
 });
 
 test('provision-otp.ts checks the pinned sha256 and the major, exports BEAMTALK_UAT_OTP<major>_BIN, and never touches PATH (BT-5450)', () => {
