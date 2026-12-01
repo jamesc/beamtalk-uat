@@ -120,8 +120,10 @@ export async function buildFailureBundle(b: BundleInput): Promise<string[]> {
     if (await copyCapped(f, dest)) written.push(dest);
   }
 
+  // The test's own environment (its private epmd, under `privateEpmdForAll`) for doctor and
+  // --version below; the shared epmd's names explicitly.
   const childEnv = b.env.childEnv();
-  await safe('epmd-names.txt', async () => (await epmdNames(childEnv)).raw);
+  await safe('epmd-names.txt', async () => (await epmdNames(b.env.childEnv({ ERL_EPMD_PORT: undefined }))).raw);
   for (const port of b.epmdPorts ?? []) {
     await safe(`epmd-names-port-${port}.txt`, async () => (await epmdNames(b.env.childEnv({ ERL_EPMD_PORT: String(port) }))).raw);
   }

@@ -101,3 +101,32 @@ test('workspace prune accepts -v and -vv, and --help prints usage on stdout', { 
     expect(r.stderr).toBe('');
   });
 });
+
+// BT-5423 (rule 4): `--project .` is the current directory's project, as `--project "$PWD"` is.
+test('workspace prune --project . prunes the current directory\'s project and no other (BT-5423)', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  const { cold } = names(uat);
+  const dir = await scaffold(uat, 'p');
+  const env = await nodeEnv(uat);
+  await createStopped(uat, cold, dir, env);
+  expect((await stateOf(uat, cold)).length).toBeGreaterThan(0);
+  await uat.step('in another directory: prune --project . removes nothing', async () => {
+    const r = await uat.bt(['workspace', 'prune', '--project', '.'], { cwd: uat.env.tmp, env });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain(`removed ${cold}`);
+    expect(r.stdout).toContain('0 workspace(s) pruned');
+  });
+  expect((await stateOf(uat, cold)).length, 'the other project\'s workspace state').toBeGreaterThan(0);
+  await uat.step('in the project directory: prune --project . --dry-run would remove it', async () => {
+    const r = await uat.bt(['workspace', 'prune', '--project', '.', '--dry-run'], { cwd: dir, env });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toContain(`would remove ${cold}`);
+    expect(r.stdout).toContain('1 workspace(s) would be removed');
+  });
+  await uat.step('in the project directory: prune --project . removes it', async () => {
+    const r = await uat.bt(['workspace', 'prune', '--project', '.'], { cwd: dir, env });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toContain(`removed ${cold}`);
+    expect(r.stderr).toBe('');
+  });
+  expect(await stateOf(uat, cold)).toEqual([]);
+});

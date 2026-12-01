@@ -154,6 +154,7 @@ const BIG = '// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2
 const SAVED = 120;
 
 test('SIGTERM during an MCP flush: the source file is the old one or the new one, never part of each', async ({ uat }) => {
+  await uat.privateEpmdForAll();
   // One trial per moment: SIGTERM to the workspace node (which writes the file) or to the MCP
   // server, a few ms into the flush. Each trial has its own project (its own workspace).
   const trials: { target: 'node' | 'server'; ms: number }[] = [
@@ -209,8 +210,8 @@ test('SIGTERM during an MCP flush: the source file is the old one or the new one
     }, BUILD);
   }
   await uat.step('every workspace of this test is gone', async () => {
-    // Scoped to this test's HOME: MCP workspaces run on the shared epmd (the toolchain fixes a
-    // workspace node's environment, so uat.privateEpmd() cannot apply, as in J2 and J3).
+    // Scoped to this test's HOME, on top of the private epmd every child here runs on
+    // (`uat.privateEpmdForAll()`, BT-5396 shipped), which the teardown sweep checks.
     expect(await runningWorkspaces(uat.env.home)).toEqual([]);
   });
 });

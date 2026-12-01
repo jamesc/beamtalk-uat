@@ -1242,6 +1242,13 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
+id = "cli/workspace/list.test.ts::workspace list --project . selects the current directory's project, as its absolute path does (BT-5423)"
+# BT-5423 (rule 4): `--project .` is the current directory's project. BT-5514.
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
 id = "cli/workspace/list.test.ts::workspace list accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
@@ -1325,6 +1332,13 @@ otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune --project only prunes workspaces whose project matches"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/workspace/prune.test.ts::workspace prune --project . prunes the current directory's project and no other (BT-5423)"
+# BT-5423 (rule 4): `--project .` is the current directory's project. BT-5514.
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]

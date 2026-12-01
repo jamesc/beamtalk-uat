@@ -10,9 +10,9 @@
 //     output holds every method and compiles.
 //
 // The fixture (fixtures/counter_load) is an actor whose `bump` answers `#v1`; the test rewrites
-// it to `#v2` on disk and syncs while the load runs. MCP workspaces run on the shared epmd (the
-// toolchain fixes a workspace node's environment, so uat.privateEpmd() cannot apply, as in J2
-// and J3); the leak check is scoped to this test's HOME.
+// it to `#v2` on disk and syncs while the load runs. Each test runs every child, the MCP
+// workspace included (BT-5396 shipped), on its own epmd (`uat.privateEpmdForAll()`), and the
+// leak check is also scoped to this test's HOME.
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -51,6 +51,7 @@ function numbers(text: string): number[] {
 }
 
 test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every reply from the old or the new method', { tag: '@fast' }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const project = await stageFixture('counter_load', join(uat.env.work, 'counter_load'));
   const source = join(project, 'src', 'live_counter.bt');
   const mcp = await uat.step('beamtalk-mcp --start on the fixture', () => McpSession.start(uat, project), { timeoutMs: 150_000 });
@@ -121,6 +122,7 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
 });
 
 test('five MCP sessions save_method one class at once: every save lands, and the flush output holds them all and compiles', async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const project = await stageFixture('counter_load', join(uat.env.work, 'counter_load'));
   const source = join(project, 'src', 'live_counter.bt');
   const PER = 20;

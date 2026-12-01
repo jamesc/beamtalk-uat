@@ -52,9 +52,9 @@ export async function stopQuietly(uat: Uat, name: string, dir: string, env: Reco
 }
 
 /**
- * Workspace names unique to this test. A workspace node is named `beamtalk_workspace_<name>`
- * and registers with the default epmd even under a private `ERL_EPMD_PORT` (BT-5396), so
- * concurrent tests must not share a name.
+ * Workspace names unique to this test. A workspace node is named `beamtalk_workspace_<name>`;
+ * it registers on the test's private epmd (BT-5396 shipped), but its state lives under the
+ * test's HOME and a leak must stay attributable, so concurrent tests still never share a name.
  */
 export function names(uat: Uat): { hot: string; cold: string } {
   return { hot: `hot-${uat.env.id}`, cold: `cold-${uat.env.id}` };

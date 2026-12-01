@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
-import { epmdNames, findProcessesMentioning, sleep } from './proc.ts';
+import { epmdNames, findProcessesMentioning, sleep, type EpmdClient } from './proc.ts';
 import type { Uat } from './index.ts';
 
 /** `beamtalk new <name> [--app]` in the test's work dir; fails the test on a non-zero exit. */
@@ -62,8 +62,9 @@ export const workspaceNodeName = (id: string): string => `beamtalk_workspace_${i
 
 /**
  * Of the epmd `names`, the workspace registrations; with `own` (workspace ids a test created),
- * only those (an empty list counts as none given). Workspace nodes register with the shared default epmd (BT-5396), so another
- * test's workspace must not fail this test's "nothing left behind" check.
+ * only those (an empty list counts as none given). Scoped so that another test's workspace never
+ * fails this test's "nothing left behind" check, wherever it registered (kept after BT-5396
+ * shipped: on the test's private epmd it only adds strictness).
  */
 export function scopeWorkspaceNames(names: string[], own?: string[]): string[] {
   // An empty `own` is "none recorded", not "restrict to nothing": it stays unscoped, so it can never hide a leak.
@@ -83,7 +84,7 @@ export function parseWorkspaceIds(json: string): string[] {
 
 /**
  * The ids of the workspaces of the project at `cwd` (what this test created and is about to
- * stop), for scoping the "nothing left behind" check to them (BT-5396). Call it while they
+ * stop), for scoping the "nothing left behind" check to them. Call it while they
  * still exist. Empty when the listing fails: the check then stays unscoped.
  */
 export async function ownWorkspaceIds(uat: Uat, cwd: string): Promise<string[]> {
@@ -97,10 +98,25 @@ export async function ownWorkspaceIds(uat: Uat, cwd: string): Promise<string[]> 
  * returns one `cannot check epmd` entry that fails any "left nothing behind" assertion (as the
  * teardown sweep treats a missing epmd), instead of a false clean.
  */
-export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv, own?: string[]): Promise<string[]> {
-  const found = await epmdNames(env);
+export async function workspaceEpmdLeaks(env: NodeJS.ProcessEnv, own?: string[], names: EpmdClient['names'] = epmdNames): Promise<string[]> {
+  const found = await names(env);
   if (found.missing) return [`cannot check epmd: ${found.raw}`];
   return scopeWorkspaceNames(found.names, own);
+}
+
+/**
+ * Where the workspaces `own` (ids this test created; must not be empty) are registered: on the
+ * epmd this test's children use (its private one, `uat.privateEpmdForAll()`) and on the shared
+ * default epmd. Since BT-5396 a workspace node honours `ERL_EPMD_PORT`, so `shared` must be empty.
+ */
+export async function workspaceRegistrations(uat: Uat, own: string[]): Promise<{ private: string[]; shared: string[] }> {
+  if (own.length === 0) throw new Error('workspaceRegistrations: no workspace ids given (the shared epmd check would be unscoped)');
+  // Without a private default both queries would ask the shared epmd and report every name twice.
+  if (uat.env.childDefault('ERL_EPMD_PORT') === undefined) throw new Error('workspaceRegistrations: call uat.privateEpmdForAll() first');
+  return {
+    private: await workspaceEpmdLeaks(uat.env.childEnv(), own, (env) => uat.epmd.names(env)),
+    shared: await workspaceEpmdLeaks(uat.env.childEnv({ ERL_EPMD_PORT: undefined }), own, (env) => uat.epmd.names(env)),
+  };
 }
 
 /**
@@ -113,7 +129,12 @@ export async function remainingWorkspaceProcs(uat: Uat, seconds = 15, own?: stri
   let names: string[] = [];
   for (let i = 0; i < seconds * 2; i++) {
     procs = (await findProcessesMentioning([uat.env.root])).map((p) => p.cmd.slice(0, 160));
-    names = await workspaceEpmdLeaks(uat.env.childEnv(), own);
+    // This test's own epmd (its private one under `privateEpmdForAll`) and the shared one: a
+    // workspace left on either is left behind.
+    names = [...new Set([
+      ...(await workspaceEpmdLeaks(uat.env.childEnv(), own, (env) => uat.epmd.names(env))),
+      ...(await workspaceEpmdLeaks(uat.env.childEnv({ ERL_EPMD_PORT: undefined }), own, (env) => uat.epmd.names(env))),
+    ])];
     if (procs.length === 0 && names.length === 0) break;
     await sleep(500);
   }

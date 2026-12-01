@@ -70,6 +70,8 @@ async function timedEval(mcp: McpSession, code: string): Promise<ToolResult & { 
 
 /** An MCP session on a fresh project with `src` added, run `fn`, stop it, check nothing is left. */
 async function withWorkspace(uat: Uat, src: Record<string, string>, fn: (mcp: McpSession) => Promise<void>): Promise<void> {
+  // Every child, the MCP workspace included, on this test's own epmd (BT-5396 shipped).
+  await uat.privateEpmdForAll();
   const project = await scaffold(uat, 'exhaust');
   for (const [f, text] of Object.entries(src)) await writeFile(join(project, 'src', f), text);
   const mcp = await uat.step('beamtalk-mcp --start', () => McpSession.start(uat, project), { timeoutMs: 150_000 });
@@ -170,6 +172,7 @@ test('a corrupt .beam in _build: the next build notices and rebuilds it, or refu
 });
 
 test('a corrupt workspace metadata.json: workspace commands recover or give a structured error with a hint', async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const project = await scaffold(uat, 'meta_app', { app: true });
   await uat.step('start the workspace once (run .) and stop it, so it has metadata', async () => {
     const r = await uat.bt(['run', '.'], { cwd: project, timeoutMs: 120_000 });

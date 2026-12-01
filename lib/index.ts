@@ -16,6 +16,7 @@ import { ToolchainInfo } from '../schemas/index.ts';
 import { buildFailureBundle } from './artifacts.ts';
 import { reclassAfterSuperseded } from './classify.ts';
 import { UatEnv, allocateEpmdPort } from './env.ts';
+import { workspaceRecords } from './signals.ts';
 import {
   Proc,
   Transcript,
@@ -61,6 +62,24 @@ export class Uat {
   async privateEpmd(): Promise<number> {
     const port = await allocateEpmdPort();
     this.epmdPorts.push(port);
+    return port;
+  }
+
+  /**
+   * A private epmd port for EVERY child this test runs from now on: `bt`, `run`, `spawn`, and
+   * each helper that builds its env from `uat.env.childEnv()` (REPL, MCP, LSP clients). For a
+   * test whose nodes the toolchain starts itself (`run .`, `repl`, `workspace create
+   * --background`, `beamtalk-mcp --start`): since BT-5396 they honour `ERL_EPMD_PORT`, so they
+   * register here, not on the shared 4369, and the CLI finds them here too. Call it just before
+   * the first such node starts (see {@link privateEpmd}). Teardown checks and kills it like any
+   * {@link privateEpmd} port. A second call returns the same port: moving the test's children
+   * to another epmd would lose the nodes already on this one.
+   */
+  async privateEpmdForAll(): Promise<number> {
+    const set = this.env.childDefault('ERL_EPMD_PORT');
+    if (set !== undefined) return Number(set);
+    const port = await this.privateEpmd();
+    this.env.setChildDefault('ERL_EPMD_PORT', String(port));
     return port;
   }
 
@@ -131,6 +150,22 @@ export class Uat {
       }
       await this.epmd.kill(env);
     }
+    // A test on `privateEpmdForAll`: a workspace node recorded under its HOME that is
+    // registered on the shared epmd ignored `ERL_EPMD_PORT` (BT-5396 is back). Checked before
+    // the process scan below kills it, which would take its registration with it. (A test that
+    // never moved, J7 until BT-5627, keeps its workspaces on the shared epmd by design.)
+    const sharedEnv = this.env.childEnv({ ERL_EPMD_PORT: undefined });
+    // One look at the shared epmd serves this check and the prefix check after the scan.
+    const shared = await this.epmd.names(sharedEnv);
+    if (shared.missing) leaks.push(`cannot check epmd: ${shared.raw}`);
+    if (this.env.childDefault('ERL_EPMD_PORT') !== undefined) {
+      const ownWorkspaces = new Set(workspaceRecords(this.env.home).map((w) => w.nodeName.split('@')[0]!));
+      for (const n of shared.names) {
+        if (!ownWorkspaces.has(n)) continue;
+        leaks.push(`workspace node registered on the shared epmd, not this test's private one (BT-5396): ${n}`);
+        await this.epmd.stop(n, sharedEnv);
+      }
+    }
     // Anything else in this test's sandbox (a daemonised BEAM, a detached node...).
     const needles = [this.env.root, `${this.env.id}_`];
     for (const p of await findProcessesMentioning(needles)) {
@@ -139,14 +174,13 @@ export class Uat {
       await killTree(p.pid);
     }
     for (const p of this.procs) if (p.pid && isAlive(p.pid) && !p.exited) leaks.push(`process ${p.pid} survived kill`);
-    // epmd registrations carrying this test's unique node-name prefix.
-    const childEnv = this.env.childEnv();
-    const shared = await this.epmd.names(childEnv);
-    if (shared.missing) leaks.push(`cannot check epmd: ${shared.raw}`);
+    // epmd registrations carrying this test's unique node-name prefix, on the shared epmd
+    // (never a private default this test set). A node that registered between the look above
+    // and the process scan carries the prefix and is killed by that scan anyway.
     for (const n of shared.names) {
       if (n.startsWith(`${this.env.id}_`)) {
         leaks.push(`epmd registration left behind: ${n}`);
-        await this.epmd.stop(n, childEnv);
+        await this.epmd.stop(n, sharedEnv);
       }
     }
     return leaks;

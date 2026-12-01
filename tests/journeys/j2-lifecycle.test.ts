@@ -14,6 +14,11 @@
 // asserts what is documented: `run .` exits 0 and the workspace is listed; `workspace
 // stop` leaves no BEAM process and no epmd registration; and a REPL in a pty exits 0 on
 // Ctrl+D. See BT-5305.
+//
+// Every node the first two J2 tests start (`run`, `test`, the `run .` workspace, the REPL's) is
+// on the test's own epmd (`uat.privateEpmdForAll()`): since BT-5396 workspace nodes honour
+// `ERL_EPMD_PORT`. (J2's app test is blocking, so the explicit private-vs-shared check is in
+// the incubating J3, J6 and J10; here the stop and teardown leak checks cover both epmds.)
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -56,6 +61,7 @@ test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async
     expect(r.code, r.stdout + r.stderr).toBe(0);
   }, BUILD);
 
+  await uat.privateEpmdForAll(); // just before `test`, which runs the suite on a BEAM (lib/node.ts)
   await uat.step('test passes on the scaffold', async () => {
     const r = await uat.bt(['test'], { cwd: dir, ...SLOW });
     expect(r.code, r.stdout + r.stderr).toBe(0);
@@ -115,6 +121,8 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
     expect(r.code, r.stdout + r.stderr).toBe(0);
   }, BUILD);
 
+  await uat.privateEpmdForAll(); // just before the first node (lib/node.ts)
+
   await uat.step('run Main run prints the greeting', async () => {
     const r = await uat.bt(['run', 'Main', 'run'], { cwd: dir, ...SLOW });
     expect(r.code, r.stdout + r.stderr).toBe(0);
@@ -122,8 +130,8 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
   }, BUILD);
 
   let stop: RunResult | undefined;
-  // This test's workspace ids: the epmd check below is scoped to them, because workspace nodes
-  // share the default epmd with every other test (BT-5396). Empty (listing failed): unscoped.
+  // This test's workspace ids: the epmd checks below are scoped to them, so another test's
+  // workspace is never this test's leak. Empty (listing failed): unscoped.
   let own: string[] = [];
   try {
     await uat.step('run . starts the application and returns exit 0 (documented service mode)', async () => {

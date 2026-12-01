@@ -106,6 +106,8 @@ function resultText(res: RpcResponse): string {
 }
 
 async function mcpEvaluate(uat: Uat, source: string, code: string): Promise<string> {
+  // The server and the workspace it starts on this test's own epmd (BT-5396 shipped).
+  await uat.privateEpmdForAll();
   const root = await scaffold(uat, 'mcp');
   await writeSource(root, 'src/mcp_fixture.bt', source);
   const mcp = new StdioRpc(join(dirname(uat.toolchain.bin), exe('beamtalk-mcp')), ['--start'], 'newline', {
@@ -130,7 +132,7 @@ async function mcpEvaluate(uat: Uat, source: string, code: string): Promise<stri
   } finally {
     await mcp.stop();
     // `--start` spawns a workspace that outlives the server: stop it, as a user would.
-    // Scoped to this test's workspaces: they share the default epmd with every other test (BT-5396).
+    // Scoped to this test's workspaces, so another test's workspace is never this test's leak.
     const own = await ownWorkspaceIds(uat, root).catch(() => []);
     await uat.bt(['workspace', 'stop'], { cwd: root, timeoutMs: 60_000 });
     const left = await remainingWorkspaceProcs(uat, 15, own);

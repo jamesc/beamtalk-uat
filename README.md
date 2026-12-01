@@ -114,7 +114,10 @@ A test that starts Erlang nodes (a release, a cluster) takes its own epmd port:
 to every launcher and `erl` it runs. Tests run in parallel, and epmd is one daemon
 per port that the first node starts, so a shared epmd would let one test's cleanup
 pull the registry from under another's node. Teardown reports anything still
-registered on that port as a leak, then kills that epmd.
+registered on that port as a leak, then kills that epmd. A test whose nodes the toolchain
+starts (`run .`, `repl`, `beamtalk-mcp --start`, `workspace create --background`) calls
+`await uat.privateEpmdForAll()` first instead: every child of the test, those nodes included,
+gets the port.
 
 **Every gated test (everything under `tests/` except `tests/harness/`) needs a `[[test]]` entry in
 `targets.toml`**, id `<file under tests/>::<title>`, status `incubating`. A test that

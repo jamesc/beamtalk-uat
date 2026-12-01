@@ -255,6 +255,7 @@ test('a tag or branch that looks like a git option is refused before git sees it
 // injection route. A `beamtalk` earlier on PATH than the bundle (another install, or a planted
 // one) must not be what the bundle's `beamtalk-mcp --start` runs: it starts its own bundle's.
 test('beamtalk-mcp --start runs its own bundle\'s beamtalk, not one earlier on PATH (BT-5411)', async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const p = await payload(uat, 'decoy');
   const decoy = join(uat.env.root, 'decoy-bin');
   await uat.step('a decoy beamtalk first on PATH (it records that it ran, and fails)', async () => {

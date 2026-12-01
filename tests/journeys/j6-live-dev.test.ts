@@ -18,13 +18,14 @@
 // The interim LSP/MCP tests (j6-interim.test.ts) stay, with their hand-rolled framing,
 // until these graduate (owner decision; see the PR for the mapping).
 //
-// Workspaces register with the shared default epmd (BT-5396), so `uat.privateEpmd()`
-// cannot reach them: each test stops its own workspace and checks that nothing of ITS
-// workspaces is left (ownWorkspaceIds + remainingWorkspaceProcs).
+// Since BT-5396 a workspace node honours `ERL_EPMD_PORT`, so every test that starts a
+// workspace runs all its children on its own epmd (`uat.privateEpmdForAll()`). Each stops its
+// own workspace, checks it was registered there and not on the shared epmd, and that nothing
+// of ITS workspaces is left (ownWorkspaceIds + remainingWorkspaceProcs).
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, ownWorkspaceIds, remainingWorkspaceProcs, test, writeSource, type RunResult, type Uat } from '../../lib/index.ts';
+import { expect, ownWorkspaceIds, remainingWorkspaceProcs, test, workspaceRegistrations, writeSource, type RunResult, type Uat } from '../../lib/index.ts';
 import { LspClient, positionOf, Severity, type Diagnostic, type Position } from '../../lib/lsp.ts';
 import { McpAgent } from '../../lib/mcp.ts';
 import { stageFixture } from '../../lib/release.ts';
@@ -40,15 +41,19 @@ const SLOW = { timeoutMs: 120_000 };
  * them. Best effort: run it in `finally`, and assert only when the journey itself passed,
  * so a real failure stays the reported one.
  */
-async function stopWorkspace(uat: Uat, dir: string): Promise<{ stop: RunResult; left: { procs: string[]; names: string[] } }> {
+async function stopWorkspace(uat: Uat, dir: string): Promise<{ stop: RunResult; left: { procs: string[]; names: string[] }; shared: string[] }> {
   const own = await ownWorkspaceIds(uat, dir).catch(() => []);
+  // Before the stop: this test's workspaces registered on the shared epmd (BT-5396). None
+  // found to look up is itself reported, so the check can never pass by not running.
+  const shared = own.length > 0 ? (await workspaceRegistrations(uat, own)).shared : ['no workspace of this project was listed'];
   const stop = await uat.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: 45_000 });
-  return { stop, left: await remainingWorkspaceProcs(uat, 15, own) };
+  return { stop, left: await remainingWorkspaceProcs(uat, 15, own), shared };
 }
 
 // ── REPL: hot reload of a running actor ─────────────────────────────────────────────
 
 test('J6: REPL :sync hot-reloads an edited class into the same running actor, which keeps its state', { tag: TAGS }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const dir = await stageFixture('counter_live', join(uat.env.work, 'counter_live'));
   const source = join(dir, 'src', 'counter.bt');
   let repl: ReplSession | undefined;
@@ -93,10 +98,11 @@ test('J6: REPL :sync hot-reloads an edited class into the same running actor, wh
     done = true;
   } finally {
     await repl?.stop();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
+    const { stop, left, shared } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
+      expect(shared, 'the workspace registered on the shared epmd, not this test\'s private one (BT-5396)').toEqual([]);
     }
   }
 });
@@ -117,6 +123,7 @@ TestCase subclass: DecrementTest
 `;
 
 test('J6: an agent evaluates, saves a method, tests it and flushes it to disk over MCP (official SDK)', { tag: TAGS }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const dir = await stageFixture('counter_live', join(uat.env.work, 'counter_live'));
   let agent: McpAgent | undefined;
   let done = false;
@@ -173,10 +180,11 @@ test('J6: an agent evaluates, saves a method, tests it and flushes it to disk ov
     done = true;
   } finally {
     await agent?.close();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
+    const { stop, left, shared } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
+      expect(shared, 'the workspace registered on the shared epmd, not this test\'s private one (BT-5396)').toEqual([]);
     }
   }
 
@@ -187,6 +195,7 @@ test('J6: an agent evaluates, saves a method, tests it and flushes it to disk ov
 });
 
 test('J6: the MCP test tool returns its results as structured content', { tag: TAGS }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   // ADR 0154 § 6 J6: "the result is Zod-validated structured content", and the tool says it
   // "Returns structured results with pass/fail counts". An agent's host reads
   // `structuredContent`; today the JSON is only in the text content (see targets.toml issues).
@@ -211,15 +220,17 @@ test('J6: the MCP test tool returns its results as structured content', { tag: T
     done = true;
   } finally {
     await agent?.close();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
+    const { stop, left, shared } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
+      expect(shared, 'the workspace registered on the shared epmd, not this test\'s private one (BT-5396)').toEqual([]);
     }
   }
 });
 
 test('J6: MCP test on a test file that does not exist is an error, not a green run of nothing', { tag: TAGS }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   // An agent reads "0 failed" as "the tests pass". A file that is not there must say so.
   const dir = await stageFixture('counter_live', join(uat.env.work, 'counter_live'));
   let agent: McpAgent | undefined;
@@ -235,10 +246,11 @@ test('J6: MCP test on a test file that does not exist is an error, not a green r
     done = true;
   } finally {
     await agent?.close();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
+    const { stop, left, shared } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
+      expect(shared, 'the workspace registered on the shared epmd, not this test\'s private one (BT-5396)').toEqual([]);
     }
   }
 });
@@ -307,6 +319,7 @@ async function editorFeatures(uat: Uat, l: LspClient, uri: string, text: string,
 }
 
 test('J6: the LSP in workspace mode reports a type error, hovers, completes, outlines and goes to a dependency\'s definition', { tag: TAGS }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   await stageFixture('j6_shapes', join(uat.env.work, 'j6_shapes'));
   const dir = await stageFixture('j6_app', join(uat.env.work, 'j6_app'));
   const geometry = join(dir, 'src', 'geometry.bt');
@@ -369,10 +382,11 @@ test('J6: the LSP in workspace mode reports a type error, hovers, completes, out
   } finally {
     await lsp?.stop();
     await repl?.stop();
-    const { stop, left } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
+    const { stop, left, shared } = await uat.step('workspace stop', () => stopWorkspace(uat, dir), { timeoutMs: 90_000 });
     if (done) {
       expect(stop.code, stop.stdout + stop.stderr).toBe(0);
       expect(left, 'workspace stop must leave nothing of this workspace running').toEqual({ procs: [], names: [] });
+      expect(shared, 'the workspace registered on the shared epmd, not this test\'s private one (BT-5396)').toEqual([]);
     }
   }
 });
