@@ -46,7 +46,8 @@ meant to compound. Making it weaker does, and it is enforced (next section).
   `tests/**` and `lib/**` and fails, pending an APPROVED review from the owner (a
   user, not an App) on the head SHA, if a PR deletes a line with `expect(` or
   `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or
-  changes the constants in `lib/bench.ts`. A determined refactor can evade it. Do not
+  changes the constants in `lib/bench.ts` or `lib/triage.ts` (triage's filing policy, such as
+  `UNKNOWN_FIX_GRACE_DAYS`, BT-5630). A determined refactor can evade it. Do not
   restructure code to dodge it. If it fires on a legitimate change, say so in the PR
   and let the owner decide.
 - **The Claude review (`Claude BeamTalk Review`, required).**
@@ -281,7 +282,13 @@ entry links** (`issues`; a Duplicate is followed to its original; toolchain reds
 Post-promotion run only); the open Bug with the same fingerprint
 `(layer, test, step, target, otp, normalised first error line)`; or the open Bug for the same
 test and class (`uat-test-` marker: another leg or error line). When every linked issue is
-closed it files again, naming the issue it regressed from. `--dry-run` prints the decision
+closed it files again, naming the issue it regressed from, but a **Done** link counts only
+if its fix is in the candidate (BT-5599): the fix is the merge commit of the issue's attached
+jamesc/beamtalk PR (else the commit a comment names), checked with GitHub's
+`compare/{fix}...{candidate}` (`ahead`/`identical`) against the payload's `sha`. A fix that is
+not in the candidate, or cannot be found, gets a comment on the Done issue and nothing is
+filed, except that an unknown fix on an issue completed more than 3 days before the candidate's
+commit date is taken to be in it and filed (governor's decision on #72). `--dry-run` prints the decision
 for each red. Reds from your own local runs, and
 anything the gate cannot see, are still yours to file as below.
 

@@ -106,6 +106,8 @@ async function main(): Promise<void> {
     output('channel', manifest.channel);
     output('version', manifest.version);
     output('tag', manifest.tag);
+    // BT-5630: the candidate commit, so triage can tell whether a linked issue's fix is in it.
+    output('sha', manifest.sha ?? '');
     output('matrix', JSON.stringify({ include: matrix }));
     const cadence = j9Cadence({ eventName: process.env.EVENT_NAME || 'workflow_dispatch', channel: manifest.channel, explicit: process.env.J9_CADENCE || undefined });
     const j9 = postPromotion ? [] : buildJ9Matrix(manifest, cadence);

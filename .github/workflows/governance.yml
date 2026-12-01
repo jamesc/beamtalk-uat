@@ -8,7 +8,7 @@
 #   * deletes a line with `expect(` or `.parse(`;
 #   * deletes a `test(` or `step(` block;
 #   * adds `.skip`, `.fixme` or `.only`;
-#   * changes the constants in lib/bench.ts.
+#   * changes the constants in lib/bench.ts or lib/triage.ts (triage's filing policy, BT-5630).
 #
 # This is a TRIPWIRE, not proof: a determined refactor can evade it. With the Claude
 # review it is the enforced gate (CODEOWNERS is advisory). A PR that touches none

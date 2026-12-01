@@ -3,7 +3,7 @@
 //
 // The real Linear client for triage (GraphQL over fetch). The key comes from the
 // LINEAR_API_KEY secret, which only the triage job sees. Everything is scoped to team BT.
-import type { IssueState, LinearClient, LinearIssue, NewIssue } from '../../lib/triage.ts';
+import type { FixEvidence, IssueState, LinearClient, LinearIssue, NewIssue } from '../../lib/triage.ts';
 
 const ENDPOINT = 'https://api.linear.app/graphql';
 const TEAM_KEY = 'BT';
@@ -58,11 +58,11 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
     // BT-5449: a linked issue's state, and for a Duplicate the issue it duplicates (the
     // `duplicate` relation this issue holds points at the canonical one).
     async getIssue(identifier): Promise<IssueState | null> {
-      type Row = { id: string; identifier: string; url: string; state: { type: string; name: string }; relations: { nodes: Array<{ type: string; relatedIssue: { identifier: string } | null }> } };
+      type Row = { id: string; identifier: string; url: string; completedAt?: string | null; state: { type: string; name: string }; relations: { nodes: Array<{ type: string; relatedIssue: { identifier: string } | null }> } };
       let r: { issue: Row | null };
       try {
         r = await gql<{ issue: Row | null }>(
-          `query($id:String!){issue(id:$id){id identifier url state{type name} relations{nodes{type relatedIssue{identifier}}}}}`,
+          `query($id:String!){issue(id:$id){id identifier url completedAt state{type name} relations{nodes{type relatedIssue{identifier}}}}}`,
           { id: identifier },
         );
       } catch (e) {
@@ -73,6 +73,18 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
       const { state, relations, ...issue } = r.issue;
       const dup = relations.nodes.find((n) => n.type === 'duplicate' && n.relatedIssue)?.relatedIssue?.identifier ?? null;
       return { issue: { ...issue, stateType: state.type }, stateType: state.type, stateName: state.name, duplicateOf: dup };
+    },
+    // BT-5599: where a Done issue's fix is recorded: an attached PR, or a commit a comment names.
+    async fixEvidence(identifier): Promise<FixEvidence> {
+      const r = await gql<{ issue: { attachments: { nodes: Array<{ url: string }> }; comments: { nodes: Array<{ body: string; createdAt: string }> } } | null }>(
+        // Triage's own comments (uat-run-) never name a fix: filtered here, so a busy issue's
+        // human "Fixed in ..." comment is not paged out by them.
+        `query($id:String!){issue(id:$id){attachments(first:100){nodes{url}} comments(first:250,filter:{body:{notContains:"uat-run-"}}){nodes{body createdAt}}}}`,
+        { id: identifier },
+      );
+      if (!r.issue) return { links: [], comments: [] };
+      const comments = [...r.issue.comments.nodes].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((c) => c.body);
+      return { links: r.issue.attachments.nodes.map((a) => a.url), comments };
     },
     async createIssue(i: NewIssue): Promise<LinearIssue> {
       const labelIds = await Promise.all(i.labels.map(labelId));

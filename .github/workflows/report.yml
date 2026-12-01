@@ -40,7 +40,7 @@ on:
         type: string
         default: ''
       status-ref:
-        description: 'The jamesc/beamtalk commit (full or short sha) the status goes on'
+        description: 'The jamesc/beamtalk commit under test (full or short sha): the status goes on it when status-context is set, and triage uses it as the candidate (BT-5599, BT-5630)'
         required: false
         type: string
         default: ''
@@ -96,6 +96,8 @@ jobs:
           BEAMTALK_UAT_CHANNEL: ${{ inputs.channel }}
           BEAMTALK_UAT_VERSION_LABEL: ${{ inputs.version }}
           BEAMTALK_UAT_TAG: ${{ inputs.tag }}
+          # The candidate commit, so triage can tell whether a linked issue's fix is in it (BT-5599).
+          BEAMTALK_UAT_SHA: ${{ inputs.status-ref }}
         run: npx tsx scripts/j9-report.ts
 
       # triage.yml (BT-5309) files Bugs from `report-*` artifacts: one per J9 target, shaped

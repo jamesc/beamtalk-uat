@@ -39,7 +39,7 @@ import {
   type RunContext,
   type ToolchainFacts,
 } from '../../lib/triage.ts';
-import { githubTracker } from './github.ts';
+import { commitLookup, githubTracker } from './github.ts';
 import { linearClient } from './linear.ts';
 
 const arg = (name: string): string | undefined => {
@@ -152,6 +152,9 @@ async function main(): Promise<void> {
     toolchain: (t) => facts.get(t) ?? null,
     // --priority 2: triage.yml passes it for a Post-promotion run (BT-5314).
     priority: priorityArg(),
+    // BT-5599: a Done linked issue is a regression only if its fix is in the candidate. Read
+    // with the job's GITHUB_TOKEN (jamesc/beamtalk is public), never a new secret.
+    commits: commitLookup(process.env.GH_TOKEN || undefined),
   };
 
   const ghToken = process.env.GH_TOKEN;

@@ -114,6 +114,8 @@ jobs:
       channel: ${{ steps.resolve.outputs.channel }}
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
+      # BT-5630: the candidate commit (the payload's sha), for triage of the J9 and perf legs.
+      sha: ${{ steps.resolve.outputs.sha }}
       j9: ${{ steps.resolve.outputs.j9 }}
       j9_matrix: ${{ steps.resolve.outputs.j9_matrix }}
       j9_registry_ref: ${{ steps.resolve.outputs.j9_registry_ref }}
@@ -333,6 +335,8 @@ jobs:
       channel: ${{ needs.resolve.outputs.channel }}
       version: ${{ needs.resolve.outputs.version }}
       tag: ${{ needs.resolve.outputs.tag }}
+      # The candidate commit for triage (BT-5630). No status-context: nothing is posted.
+      status-ref: ${{ needs.resolve.outputs.sha }}
 
   # User-level perf (BT-5321): isolated jobs, one per target, plus their trusted report job.
   # It builds and runs registry code: do not pass `secrets:` here.
@@ -350,6 +354,7 @@ jobs:
       channel: ${{ needs.resolve.outputs.channel }}
       version: ${{ needs.resolve.outputs.version }}
       tag: ${{ needs.resolve.outputs.tag }}
+      sha: ${{ needs.resolve.outputs.sha }}
 
   # The gate's result for the run (ADR 0154 § 10, BT-5314): `success` only if every BLOCKING
   # test that gates on a leg passed, J9's blocking canaries included. Incubating and

@@ -10,13 +10,19 @@
 /** Directories the tripwire watches. */
 export const WATCHED = ['tests', 'lib'] as const;
 export const BENCH_FILE = 'lib/bench.ts';
+/**
+ * BT-5630: triage's filing policy. Its top-level UPPER_SNAKE constants decide whether a red
+ * is filed (UNKNOWN_FIX_GRACE_DAYS, MAX_DUPLICATE_HOPS, CLOSED_STATES, ...), so a change to
+ * one needs the owner, like a change to the perf method in lib/bench.ts.
+ */
+export const TRIAGE_FILE = 'lib/triage.ts';
 
-export type Rule = 'deleted-assertion' | 'deleted-test-or-step' | 'added-skip-fixme-only' | 'changed-bench-constant';
+export type Rule = 'deleted-assertion' | 'deleted-test-or-step' | 'added-skip-fixme-only' | 'changed-bench-constant' | 'changed-triage-constant';
 
 export interface Violation {
   rule: Rule;
   file: string;
-  /** The offending line (or the constant's name for `changed-bench-constant`). */
+  /** The offending line (or the constant's name for `changed-bench-constant` / `changed-triage-constant`). */
   text: string;
 }
 
@@ -125,6 +131,9 @@ export function stripComments(src: string): string {
 }
 
 /** Top-level UPPER_SNAKE consts of a module: name -> whitespace/comment-insensitive text. */
+export const governedConstants = (source: string | undefined): Map<string, string> => benchConstants(source);
+
+/** Top-level UPPER_SNAKE consts of a module: name -> whitespace/comment-insensitive text. */
 export function benchConstants(source: string | undefined): Map<string, string> {
   const out = new Map<string, string>();
   if (source === undefined) return out;
@@ -147,9 +156,12 @@ export interface AnalyzeInput {
   /** Contents of lib/bench.ts at the base and at the head (undefined = absent). */
   benchBase?: string;
   benchHead?: string;
+  /** Contents of lib/triage.ts at the base and at the head (BT-5630). */
+  triageBase?: string;
+  triageHead?: string;
 }
 
-export function analyze({ changes, benchBase, benchHead }: AnalyzeInput): Violation[] {
+export function analyze({ changes, benchBase, benchHead, triageBase, triageHead }: AnalyzeInput): Violation[] {
   const out: Violation[] = [];
   for (const c of changes) {
     if (!WATCHED.some((d) => c.file.startsWith(`${d}/`))) continue;
@@ -161,6 +173,11 @@ export function analyze({ changes, benchBase, benchHead }: AnalyzeInput): Violat
   const after = benchConstants(benchHead);
   for (const name of new Set([...before.keys(), ...after.keys()])) {
     if (before.get(name) !== after.get(name)) out.push({ rule: 'changed-bench-constant', file: BENCH_FILE, text: name });
+  }
+  const tBefore = governedConstants(triageBase);
+  const tAfter = governedConstants(triageHead);
+  for (const name of new Set([...tBefore.keys(), ...tAfter.keys()])) {
+    if (tBefore.get(name) !== tAfter.get(name)) out.push({ rule: 'changed-triage-constant', file: TRIAGE_FILE, text: name });
   }
   return out;
 }
