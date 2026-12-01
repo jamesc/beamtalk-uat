@@ -24,10 +24,10 @@
 // commit J9's shards share (BEAMTALK_UAT_REGISTRY_REF). A J3 red names the tag it resolved
 // (the lockfile is in the failure bundle's transcripts).
 //
-// Epmd: `run .` starts a workspace node whose environment the toolchain fixes (ERL_* does
-// not reach it, and the harness strips ERL_* anyway), so `uat.privateEpmd()` cannot
-// apply, as in J2. Instead the two J3 tests run one after the other (below), so the leak
-// check on the shared epmd sees only this test's nodes.
+// Epmd: `run .` starts a workspace node, and since BT-5396 a workspace node honours
+// `ERL_EPMD_PORT`, so the HTTP test runs every child on its own epmd
+// (`uat.privateEpmdForAll()`, as J2) and checks its workspace registered there, not on the
+// shared epmd. The leak check stays scoped to this test's workspaces as well.
 //
 // THIS RUNS THIRD-PARTY CODE (buccaneer, catalina and hpack are their authors' code). In
 // CI it runs only in the isolated job (.github/workflows/j9.yml: `permissions: {}`, no
@@ -37,7 +37,7 @@
 import { existsSync } from 'node:fs';
 import { cp, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, ownWorkspaceIds, plain, remainingWorkspaceProcs, scaffold, snapshot, test, type RunResult, type Uat } from '../../lib/index.ts';
+import { expect, ownWorkspaceIds, plain, remainingWorkspaceProcs, scaffold, snapshot, test, workspaceRegistrations, type RunResult, type Uat } from '../../lib/index.ts';
 import { refusesConnections, waitForHttp, type HttpResponse } from '../../lib/http.ts';
 import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
 import type { Lockfile } from '../../schemas/index.ts';
@@ -58,8 +58,8 @@ const DEAD_PORT = 9;
 // The test budget sits above the sum of the HTTP journey's step guards (~33.5 min with the default 60 s guards), so a
 // slow step is named by its own guard and `workspace stop` still runs; never the test clock.
 // Both tests in order (~51 min worst case) stay inside j9.yml's 75-min global timeout.
-// `default` mode: the two tests run in order in one worker (they share the epmd the leak
-// check reads), and a red in the first does not skip the second.
+// `default` mode: the two tests run in order in one worker, and a red in the first does not
+// skip the second.
 test.describe.configure({ mode: 'default', timeout: 36 * 60_000 });
 const NET = { timeoutMs: 180_000 };
 const BUILD = { timeoutMs: 300_000 };
@@ -114,6 +114,7 @@ async function expectClosurePinned(dir: string, soft: boolean): Promise<void> {
 }
 
 test('J3: a registry package serves HTTP from new --app, through deps update and a warm rebuild, and stops cleanly', { tag: ['@j3', '@thirdparty'] }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const dir = await project(uat);
 
   await uat.step('the lockfile (Zod) pins buccaneer and catalina', async () => {
@@ -152,6 +153,16 @@ test('J3: a registry package serves HTTP from new --app, through deps update and
       expect(plain(r.stderr), 'readiness banner').toMatch(/^Started hello_web v\d+\.\d+\.\d+/m);
     }, SLOW);
 
+    // Soft, like the HTTP check below: the journey goes on to the stop and leak checks.
+    await uat.step('the workspace node registered on this test\'s private epmd, not the shared one (BT-5396)', async () => {
+      const ids = await ownWorkspaceIds(uat, dir);
+      expect.soft(ids, 'workspace list --format json --project <dir>').toHaveLength(1);
+      if (ids.length === 0) return;
+      const where = await workspaceRegistrations(uat, ids);
+      expect.soft(where.private, 'registered on the private epmd').toHaveLength(1);
+      expect.soft(where.shared, 'registered on the shared epmd').toEqual([]);
+    });
+
     // Soft, like the closure check: a service that never answers is red, and the stop,
     // leak, update and rebuild steps after it are still observed.
     await uat.step('GET / answers 200 hello from beamtalk', async () => {
@@ -168,7 +179,7 @@ test('J3: a registry package serves HTTP from new --app, through deps update and
   } finally {
     // Best effort here: a failed step above must stay the reported failure, so a stop that
     // throws (its hang guard) is recorded and reported by the next step, never rethrown.
-    // Scoped to this test's workspaces: they share the default epmd with every other test (BT-5396).
+    // Scoped to this test's workspaces, so another test's workspace is never this test's leak.
     own = await ownWorkspaceIds(uat, dir).catch(() => []);
     try {
       stop = await uat.step('workspace stop', async () => uat.bt(['workspace', 'stop'], { cwd: dir, timeoutMs: SLOW.timeoutMs - 10_000 }), SLOW);

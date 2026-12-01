@@ -356,12 +356,13 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
   Import `test`/`expect` from `lib/index.ts`; drive the toolchain through the `uat`
   handle (`uat.bt`, `uat.run`, `uat.spawn`, `uat.step`). Stop every process you spawn.
   A test that starts Erlang nodes takes its own epmd port from `uat.privateEpmd()`
-  (`lib/node.ts`), never the shared 4369. **Exception (owner, 2026-11-30):** a workspace node
-  the toolchain starts itself (`beamtalk-mcp --start`, `run .`, `repl`) ignores `ERL_EPMD_PORT`
-  (BT-5396), so it registers on the shared epmd. Such a test scopes its leak checks to its own
-  HOME's workspaces (`lib/signals.ts` `runningWorkspaces`, as J2, J3, J6, J10 and the adversarial
-  tests do). The exception ends when BT-5396 ships; nodes the harness starts itself still take
-  `uat.privateEpmd()`. Tag `@fast` for the edge-fast/macOS-hourly
+  (`lib/node.ts`), never the shared 4369. A test whose nodes the toolchain starts itself
+  (`beamtalk-mcp --start`, `run .`, `repl`, `workspace create --background`) calls
+  `uat.privateEpmdForAll()` before the first one starts: every child of the test then gets that
+  port, and the workspace node honours it. Keep its leak checks scoped to its own workspaces as
+  well (`lib/signals.ts` `runningWorkspaces`, `lib/project.ts` `remainingWorkspaceProcs`); the
+  teardown reports a workspace of the test's HOME registered on the shared epmd as a leak. J7 is
+  still on the shared epmd until BT-5627 moves it. Tag `@fast` for the edge-fast/macOS-hourly
   set (contracts, J1, J2, J4) and `@max-otp` for linux's max-major leg.
 - A new gated test needs a `[[test]]` entry in `targets.toml` (`incubating`). The
   harness self-test `every test in the gated project is listed` enforces it.

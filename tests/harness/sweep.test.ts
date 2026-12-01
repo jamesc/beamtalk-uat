@@ -85,6 +85,49 @@ test('on the shared epmd, only this test’s node-name prefix is a leak', async 
   }
 });
 
+// BT-5514: since BT-5396 shipped, a test whose nodes the toolchain starts (workspaces) puts EVERY
+// child on its private epmd, and the sweep still looks at the shared one.
+test('privateEpmdForAll puts every child on the private port, and the sweep still checks the shared epmd', async () => {
+  const epmd = new FakeEpmd();
+  const uat = await makeUat(epmd);
+  try {
+    expect(uat.env.childEnv().ERL_EPMD_PORT).toBeUndefined();
+    const port = await uat.privateEpmdForAll();
+    expect(uat.epmdPorts).toEqual([port]);
+    expect(uat.env.childEnv().ERL_EPMD_PORT).toBe(String(port));
+    expect(uat.env.childEnv({ PORT: '1' }).ERL_EPMD_PORT).toBe(String(port));
+    expect(uat.env.childEnv({ ERL_EPMD_PORT: undefined }).ERL_EPMD_PORT).toBeUndefined();
+    expect(uat.env.childEnv({ ERL_EPMD_PORT: '4369' }).ERL_EPMD_PORT).toBe('4369');
+    const mine = uat.env.nodeName('n');
+    epmd.registry.set('default', [mine, 'another_tests_node']);
+    expect(await uat.sweep()).toEqual([`epmd registration left behind: ${mine}`]);
+    expect(epmd.stopped).toEqual([`default:${mine}`]);
+    expect(epmd.killed).toEqual([String(port)]);
+  } finally {
+    await uat.env.dispose();
+  }
+});
+
+test('a workspace of this test\'s HOME registered on the shared epmd is a leak (BT-5396); another test\'s is not', async () => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const epmd = new FakeEpmd();
+  const uat = await makeUat(epmd);
+  try {
+    const dir = join(uat.env.home, '.beamtalk', 'workspaces', 'abc123');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'metadata.json'), JSON.stringify({ workspace_id: 'abc123', node_name: 'beamtalk_workspace_abc123@localhost', project_path: uat.env.work }));
+    epmd.registry.set('default', ['beamtalk_workspace_abc123', 'beamtalk_workspace_foreign']);
+    const port = await uat.privateEpmdForAll();
+    epmd.registry.set(String(port), []);
+    expect(await uat.sweep()).toEqual([
+      'workspace node registered on the shared epmd, not this test\'s private one (BT-5396): beamtalk_workspace_abc123',
+    ]);
+    expect(epmd.stopped).toEqual(['default:beamtalk_workspace_abc123']);
+  } finally {
+    await uat.env.dispose();
+  }
+});
+
 test('a test that used a private epmd but cannot find epmd at all is not clean', async () => {
   const epmd = new FakeEpmd();
   epmd.names = async () => ({ names: [], raw: 'no epmd executable found', missing: true });
@@ -138,8 +181,8 @@ test('an epmd that cannot be queried is a harness error, never a clean sweep', a
   }
 });
 
-// BT-5396: workspace nodes register with the shared default epmd, so a test's "nothing left
-// behind" check is scoped to the workspace ids it created.
+// A test's "nothing left behind" check is scoped to the workspace ids it created (kept since
+// BT-5396 shipped: on a private epmd it only adds strictness, and a regression stays attributable).
 test('scopeWorkspaceNames: a foreign workspace is ignored, the test\'s own leak still counts', async () => {
   const { scopeWorkspaceNames } = await import('../../lib/project.ts');
   const names = ['beamtalk_workspace_mine', 'beamtalk_workspace_other', 'u1a2b3c_n1', 'rebar_node'];
@@ -162,4 +205,31 @@ test('parseWorkspaceIds reads ids from the list JSON; anything else is none (so 
   expect(scopeWorkspaceNames(['beamtalk_workspace_foreign'], ['8cbe25c6928d'])).toEqual([]);
   expect(scopeWorkspaceNames(names, ['8cbe25c6928d'])).toEqual(['beamtalk_workspace_8cbe25c6928d']);
   expect(scopeWorkspaceNames(names, parseWorkspaceIds('garbage'))).toEqual(names);
+});
+
+// BT-5514: J2, J3, J6 and J10 run on a private epmd (privateEpmdForAll) and check both epmds:
+// their own workspace must be on the private one and never on the shared one.
+test('workspaceRegistrations and remainingWorkspaceProcs look at the private and the shared epmd', async () => {
+  const { remainingWorkspaceProcs, workspaceRegistrations } = await import('../../lib/project.ts');
+  const epmd = new FakeEpmd();
+  const uat = await makeUat(epmd);
+  try {
+    await expect(workspaceRegistrations(uat, [])).rejects.toThrow(/no workspace ids/);
+    const port = await uat.privateEpmdForAll();
+    epmd.registry.set(String(port), ['beamtalk_workspace_mine', 'beamtalk_workspace_other']);
+    epmd.registry.set('default', ['beamtalk_workspace_foreign']);
+    expect(await workspaceRegistrations(uat, ['mine'])).toEqual({ private: ['beamtalk_workspace_mine'], shared: [] });
+    epmd.registry.set('default', ['beamtalk_workspace_mine', 'beamtalk_workspace_foreign']);
+    expect(await workspaceRegistrations(uat, ['mine'])).toEqual({ private: ['beamtalk_workspace_mine'], shared: ['beamtalk_workspace_mine'] });
+    // Left on the shared epmd only: still left behind.
+    epmd.registry.set(String(port), []);
+    expect((await remainingWorkspaceProcs(uat, 1, ['mine'])).names).toEqual(['beamtalk_workspace_mine']);
+    epmd.registry.set('default', ['beamtalk_workspace_foreign']);
+    epmd.registry.set(String(port), ['beamtalk_workspace_mine']);
+    expect((await remainingWorkspaceProcs(uat, 1, ['mine'])).names).toEqual(['beamtalk_workspace_mine']);
+    epmd.registry.set(String(port), []);
+    expect(await remainingWorkspaceProcs(uat, 1, ['mine'])).toEqual({ procs: [], names: [] });
+  } finally {
+    await uat.env.dispose();
+  }
 });

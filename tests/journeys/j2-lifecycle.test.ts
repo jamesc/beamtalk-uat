@@ -14,10 +14,14 @@
 // asserts what is documented: `run .` exits 0 and the workspace is listed; `workspace
 // stop` leaves no BEAM process and no epmd registration; and a REPL in a pty exits 0 on
 // Ctrl+D. See BT-5305.
+//
+// Every node the first two J2 tests start (`run`, `test`, the `run .` workspace, the REPL's) is
+// on the test's own epmd (`uat.privateEpmdForAll()`): since BT-5396 workspace nodes honour
+// `ERL_EPMD_PORT`, and J2 checks its workspace registers there and not on the shared epmd.
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, ownWorkspaceIds, remainingWorkspaceProcs, runInPty, scaffold, test, writeSource, type RunResult } from '../../lib/index.ts';
+import { expect, ownWorkspaceIds, remainingWorkspaceProcs, runInPty, scaffold, test, workspaceRegistrations, writeSource, type RunResult } from '../../lib/index.ts';
 import { pathKey, pathWithout } from '../../lib/otp.ts';
 import { findOnPath } from '../../lib/proc.ts';
 
@@ -44,6 +48,7 @@ const SMOKE_TEST = `TestCase subclass: SmokeTest
 `;
 
 test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const dir = await scaffold(uat, 'lifecycle');
 
   await uat.step('fmt-check is clean on the scaffold', async () => {
@@ -108,6 +113,7 @@ test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async
 });
 
 test('J2: an application starts as a workspace with run . and stops cleanly', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const dir = await scaffold(uat, 'svc', { app: true });
 
   await uat.step('build', async () => {
@@ -122,8 +128,8 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
   }, BUILD);
 
   let stop: RunResult | undefined;
-  // This test's workspace ids: the epmd check below is scoped to them, because workspace nodes
-  // share the default epmd with every other test (BT-5396). Empty (listing failed): unscoped.
+  // This test's workspace ids: the epmd checks below are scoped to them, so another test's
+  // workspace is never this test's leak. Empty (listing failed): unscoped.
   let own: string[] = [];
   try {
     await uat.step('run . starts the application and returns exit 0 (documented service mode)', async () => {
@@ -140,6 +146,14 @@ test('J2: an application starts as a workspace with run . and stops cleanly', { 
       expect(r.stdout).toContain('(1 running, 0 stopped)');
       // `workspace list` elides the front of a long path with an ellipsis, so match the tail.
       expect(r.stdout).toMatch(/work[\\/]svc\s/);
+    });
+
+    await uat.step('the workspace node registered on this test\'s private epmd, not the shared one (BT-5396)', async () => {
+      const ids = await ownWorkspaceIds(uat, dir);
+      expect(ids, 'workspace list --format json --project <dir>').toHaveLength(1);
+      const where = await workspaceRegistrations(uat, ids);
+      expect(where.private, 'registered on the private epmd').toHaveLength(1);
+      expect(where.shared, 'registered on the shared epmd').toEqual([]);
     });
 
     await uat.step('a REPL in a pty exits 0 on Ctrl+D', async () => {

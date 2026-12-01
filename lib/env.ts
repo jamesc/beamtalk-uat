@@ -90,6 +90,8 @@ export class UatEnv {
   readonly tmp: string;
   private seq = 0;
   private readonly extraPath: string[];
+  /** Entries every child gets unless the call overrides them (see {@link setChildDefault}). */
+  private readonly defaults: Record<string, string> = {};
 
   private constructor(root: string, id: string, extraPath: string[]) {
     this.root = root;
@@ -125,6 +127,15 @@ export class UatEnv {
     return allocatePort();
   }
 
+  /**
+   * From now on, every child of this test gets `key=value` (after the stripping above, so a
+   * stripped name such as `ERL_EPMD_PORT` can be set this way), unless a call's `extra`
+   * overrides it (`undefined` there removes it for that call). `Uat.privateEpmdForAll()` uses it.
+   */
+  setChildDefault(key: string, value: string): void {
+    this.defaults[key] = value;
+  }
+
   /** The environment handed to every child process. */
   childEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
     const out: NodeJS.ProcessEnv = {};
@@ -147,6 +158,7 @@ export class UatEnv {
       TMP: this.tmp,
       NO_COLOR: '1',
     });
+    Object.assign(out, this.defaults);
     for (const [k, v] of Object.entries(extra)) {
       if (v === undefined) delete out[k];
       else out[k] = v;

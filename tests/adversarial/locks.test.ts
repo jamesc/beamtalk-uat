@@ -142,6 +142,7 @@ test('two releases on one --output serialise, and the output is one complete rel
 });
 
 test('the CLI, the LSP and MCP on one registry cache at once: each finishes, and the cache is still a usable index', ISOLATED, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const pkg = await uat.step('a package as a local git remote', () => bareRemote(uat, 'goodpkg'));
   const index = await uat.step('a local index served from a bare git repository', () =>
     localRegistry(uat, [{ file: 'goodpkg.toml', toml: indexEntry('goodpkg', { git: pkg.url, tag: pkg.tag }) }], { git: true }),
@@ -225,8 +226,8 @@ test('the CLI, the LSP and MCP on one registry cache at once: each finishes, and
     }
   }, BUILD);
   await uat.step('the workspace is gone', async () => {
-    // Scoped to this test's HOME: the MCP workspace runs on the shared epmd (its environment is
-    // the toolchain's, so uat.privateEpmd() cannot apply, as in J2 and J3).
+    // Scoped to this test's HOME, on top of the private epmd every child here runs on
+    // (`uat.privateEpmdForAll()`, BT-5396 shipped), which the teardown sweep checks.
     expect(await runningWorkspaces(uat.env.home)).toEqual([]);
   });
 });

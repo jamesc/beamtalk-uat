@@ -169,9 +169,9 @@ export function isEmulatorFor(cmd: string, short: string): boolean {
 
 /**
  * This test's workspaces still running: every workspace recorded under `home` whose node is
- * still a process. Scoped to the test's own HOME, so a parallel test's workspace on the shared
- * epmd is never mistaken for a leak (a workspace node's environment is the toolchain's: it
- * cannot be put on a private epmd).
+ * still a process. Scoped to the test's own HOME, so a parallel test's workspace is never
+ * mistaken for a leak. It looks at the process table, not epmd: the epmd side is the teardown
+ * sweep's (a test's private epmd, `uat.privateEpmdForAll()`, and its workspaces on the shared one).
  */
 export async function runningWorkspaces(home: string): Promise<string[]> {
   const procs = await listProcesses();

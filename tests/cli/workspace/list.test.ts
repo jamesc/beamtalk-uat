@@ -119,3 +119,32 @@ test('workspace list --format json -v keeps stdout machine-readable (BT-5371)', 
     expect(parseWorkspaceList(r.stdout)).toEqual([]);
   });
 });
+
+// BT-5423 (rule 4): `--project .` is the current directory's project, as `--project "$PWD"` is.
+// It used to compare `.` as given against the stored absolute path and list nothing.
+test('workspace list --project . selects the current directory\'s project, as its absolute path does (BT-5423)', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  const { hot } = names(uat);
+  await withRunningWorkspace(uat, hot, async ({ dir, env, port }) => {
+    await uat.step('in the project directory: --format json --project . lists its workspace', async () => {
+      const dot = await uat.bt(['workspace', 'list', '--format', 'json', '--project', '.'], { cwd: dir, env });
+      expect(dot.code, dot.stderr).toBe(0);
+      const viaDot = parseWorkspaceList(dot.stdout);
+      expect(viaDot).toHaveLength(1);
+      expect(viaDot[0]).toMatchObject({ workspace_id: hot, status: 'running', port });
+      const abs = await uat.bt(['workspace', 'list', '--format', 'json', '--project', dir], { cwd: dir, env });
+      expect(abs.code, abs.stderr).toBe(0);
+      expect(viaDot, 'the same rows as --project <absolute path>').toEqual(parseWorkspaceList(abs.stdout));
+      expect(dot.stderr).toBe('');
+    });
+    await uat.step('in the project directory: the text table with --project . lists it too', async () => {
+      const r = await uat.bt(['workspace', 'list', '--project', '.'], { cwd: dir, env });
+      expect(r.code, r.stderr).toBe(0);
+      expect(r.stdout).toMatch(new RegExp(`${hot}\\s.*running`));
+    });
+    await uat.step('in another directory: --project . is that directory, which has no workspace', async () => {
+      const r = await uat.bt(['workspace', 'list', '--format', 'json', '--project', '.'], { cwd: uat.env.tmp, env });
+      expect(r.code, r.stderr).toBe(0);
+      expect(parseWorkspaceList(r.stdout)).toEqual([]);
+    });
+  });
+});

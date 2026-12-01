@@ -7,13 +7,13 @@
 // `transcript` streams -> stop -> status says stopped -> kill -9 a running workspace node ->
 // list and status do not say running -> prune -> nothing left in epmd.
 //
-// Workspace nodes register with the SHARED epmd (the CLI starts them with its own
-// environment, so `ERL_EPMD_PORT` from `uat.privateEpmd()` does not reach them). Every
-// check here is therefore scoped to this test's own node: the workspace is named with
-// this test's unique id, so the epmd name `beamtalk_workspace_<id>...` is attributable.
+// Since BT-5396 a workspace node honours `ERL_EPMD_PORT`, so each J10 test runs every child
+// on its own epmd (`uat.privateEpmdForAll()`) and checks the node registers there and never
+// on the shared epmd. Every check is still scoped to this test's own node as well: the
+// workspace is named with this test's unique id, so `beamtalk_workspace_<id>...` is attributable.
 
 import { expect, plain, remainingWorkspaceProcs, runInPty, scaffold, test, type Uat } from '../../lib/index.ts';
-import { workspaceEpmdLeaks } from '../../lib/project.ts';
+import { workspaceRegistrations } from '../../lib/project.ts';
 import { findProcessesMentioning, killTree, sleep } from '../../lib/proc.ts';
 
 const SLOW = { timeoutMs: 180_000 };
@@ -32,9 +32,13 @@ async function listed(uat: Uat, cwd: string, name: string): Promise<ListedWorksp
   return (JSON.parse(r.stdout) as ListedWorkspace[]).find((w) => w.workspace_id === name);
 }
 
-/** This test's workspace registrations on the shared epmd (the workspace name carries the test id). */
+/**
+ * This test's workspace registrations (the workspace name carries the test id), on its private
+ * epmd and on the shared one: a node left on either is left behind.
+ */
 async function ownRegistrations(uat: Uat, name: string): Promise<string[]> {
-  return workspaceEpmdLeaks(uat.env.childEnv(), [name]);
+  const where = await workspaceRegistrations(uat, [name]);
+  return [...where.private, ...where.shared];
 }
 
 /** One REPL session in a pty, `attach` being the argv after `beamtalk`. */
@@ -54,6 +58,7 @@ async function session(uat: Uat, cwd: string, attach: string[], lines: string[])
 }
 
 test('J10: a named workspace across shells, from create to prune', { tag: ['@max-otp'] }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const dir = await scaffold(uat, 'proj');
   const name = `${uat.env.id}ws`;
   let pid: number | null = null;
@@ -69,6 +74,9 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
       pid = w?.pid ?? null;
       expect(pid, 'a running workspace reports its pid').not.toBeNull();
       expect(await ownRegistrations(uat, name), 'the node registers with epmd').not.toEqual([]);
+      const where = await workspaceRegistrations(uat, [name]);
+      expect(where.private, 'the node registers on this test\'s private epmd').toHaveLength(1);
+      expect(where.shared, 'the node registers on the shared epmd (BT-5396)').toEqual([]);
     }, STEP);
 
     await uat.step('repl --workspace attaches and evaluates', async () => {
@@ -184,6 +192,7 @@ test('J10: a named workspace across shells, from create to prune', { tag: ['@max
 });
 
 test('J10: workspace create works straight after workspace stop', { tag: ['@max-otp'] }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
   const dir = await scaffold(uat, 'proj');
   const name = `${uat.env.id}rs`;
   try {
