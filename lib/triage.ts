@@ -12,7 +12,7 @@
  * first error line)`. The Bug carries `uat-fp-<fingerprint>` and the per-test marker
  * `uat-test-<sha(test, class)>` in its description. Before filing, triage ({@link decide},
  * BT-5449) comments instead on, in order: an OPEN issue the test's targets.toml entry links
- * (toolchain reds); the open Bug with this fingerprint; the open Bug for this test and class
+ * (toolchain reds, and docs reds for docs-labelled links, BT-5643); the open Bug with this fingerprint; the open Bug for this test and class
  * (another leg or error line). Each comment carries `uat-run-<run>-<attempt>-<fingerprint>`,
  * so triaging the same run again is a no-op.
  */
@@ -510,14 +510,17 @@ export async function resolveLinked(
         closed.push(cur === id ? `${id} (not found)` : `${id} (Duplicate of ${cur}, not found)`);
         break;
       }
-      // BT-5643: an issue without the required label (or whose labels are unknown) is not followed.
-      if (label && !st.issue.labels?.some((l) => l.toLowerCase() === label)) break;
+      // BT-5643: the issue the chain ENDS on must carry the label (a Duplicate is followed first);
+      // one without it, or whose labels are unknown, is not followed.
+      const labelled = !label || !!st.issue.labels?.some((l) => l.toLowerCase() === label);
+      if (isOpenState(st.stateType) && !labelled) break;
       if (isOpenState(st.stateType)) return { open: { issue: { ...st.issue, stateType: st.stateType }, from: id, checked: st.stateType !== 'unknown' }, closed, done };
       const next = st.duplicateOf;
       if (next && !seen.has(next) && hop < MAX_DUPLICATE_HOPS) {
         cur = next;
         continue;
       }
+      if (!labelled) break;
       closed.push(cur === id ? `${id} (${st.stateName})` : `${id} (Duplicate of ${cur}, ${st.stateName})`);
       if (st.stateType === 'completed' && !done.some((d) => d.issue.identifier === st.issue.identifier)) done.push({ issue: { ...st.issue, stateType: st.stateType }, from: id });
       break;

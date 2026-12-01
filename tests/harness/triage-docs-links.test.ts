@@ -43,6 +43,7 @@ interface FakeIssue extends LinearIssue {
   description: string;
   labels: string[];
   state: StateType;
+  duplicateOf?: string;
   comments: string[];
   evidence: FixEvidence;
 }
@@ -60,7 +61,7 @@ class FakeLinear implements LinearClient {
   }
   async getIssue(identifier: string) {
     const i = this.issues.find((x) => x.identifier === identifier);
-    return i ? { issue: i, stateType: i.state, stateName: i.state, duplicateOf: null } : null;
+    return i ? { issue: i, stateType: i.state, stateName: i.state, duplicateOf: i.duplicateOf ?? null } : null;
   }
   async fixEvidence(identifier: string) {
     return this.issues.find((x) => x.identifier === identifier)!.evidence;
@@ -125,7 +126,7 @@ test('docs red + a Done docs link whose fix is NOT in the candidate: pending, a 
   expect(done.comments[0]).toContain('fix not in candidate');
 });
 
-test('docs red + only non-docs links (a toolchain Bug, or labels unknown): files its own docs Bug, unchanged', async () => {
+test('docs red + only non-docs links (a toolchain Bug): files its own docs Bug, unchanged', async () => {
   const linear = new FakeLinear();
   const open = linear.seed('BT-5513', 'started', ['Bug', 'cli']);
   const out = await run(as('docs'), linear, ctx(gh(true)));
@@ -150,4 +151,31 @@ test('a docs red in a Post-promotion run (priority floor) still files rather tha
   const out = await run(as('docs'), linear, ctx(gh(true), { priority: 2 }));
   expect(out).toMatchObject([{ kind: 'created' }]);
   expect(open.comments).toHaveLength(0);
+});
+
+test('docs red + links whose labels are unknown: nothing is followed, it files its own docs Bug', async () => {
+  const linear = new FakeLinear();
+  const open = linear.seed('BT-5513', 'started', []);
+  delete (open as { labels?: string[] }).labels;
+  const out = await run(as('docs'), linear, ctx(gh(true)));
+  expect(out).toMatchObject([{ kind: 'created' }]);
+  expect(open.comments).toHaveLength(0);
+});
+
+test('docs red + two links, a non-docs one first: the docs one is still followed', async () => {
+  const linear = new FakeLinear();
+  linear.seed('BT-5395', 'started', ['Bug', 'cli']);
+  const docs = linear.seed('BT-5513', 'started', ['Bug', 'docs']);
+  const out = await run(redsOn('BT-5395', 'BT-5513').map((r) => ({ ...r, cls: 'docs' as const })), linear, ctx(gh(true)));
+  expect(out).toMatchObject([{ kind: 'commented', issue: { identifier: 'BT-5513' } }]);
+  expect(docs.comments).toHaveLength(1);
+});
+
+test('docs red + an unlabelled Duplicate of an open docs Bug: the chain is followed to the docs Bug', async () => {
+  const linear = new FakeLinear();
+  linear.seed('BT-5513', 'duplicate', ['Bug'], []).duplicateOf = 'BT-6000';
+  const canon = linear.seed('BT-6000', 'started', ['Bug', 'docs']);
+  const out = await run(as('docs'), linear, ctx(gh(true)));
+  expect(out).toMatchObject([{ kind: 'commented', issue: { identifier: 'BT-6000' } }]);
+  expect(canon.comments).toHaveLength(1);
 });
