@@ -17,6 +17,7 @@ import { installFromManifest } from '../../lib/toolchain.ts';
 import { inputFromEvent, resolve } from '../../lib/resolve.ts';
 import { ArtifactPayload } from '../../schemas/index.ts';
 import { hostTarget } from '../../lib/targets.ts';
+import { classify } from '../../lib/classify.ts';
 import { FakeSource, payloadFor } from './fake-source.ts';
 import { readFile } from 'node:fs/promises';
 
@@ -78,6 +79,8 @@ interface NestedResult {
   status: string;
   errors: string[];
   attachments: string[];
+  /** The test-level annotations, as triage and the gate result read them. */
+  annotations: { type: string; description?: string }[];
 }
 
 test.describe('the deliberately red tests', () => {
@@ -104,13 +107,14 @@ test.describe('the deliberately red tests', () => {
     };
     results = {};
     const walk = (suites: unknown[]) => {
-      for (const s of suites as { specs?: { title: string; tests: { results: { status: string; errors: { message: string }[]; attachments: { name: string }[] }[] }[] }[]; suites?: unknown[] }[]) {
+      for (const s of suites as { specs?: { title: string; tests: { annotations?: { type: string; description?: string }[]; results: { status: string; errors: { message: string }[]; attachments: { name: string }[] }[] }[] }[]; suites?: unknown[] }[]) {
         for (const spec of s.specs ?? []) {
           const res = spec.tests[0]!.results.at(-1)!;
           results[spec.title.split(' ')[0] + ' ' + spec.title.split(' ')[1]] = {
             status: res.status,
             errors: res.errors.map((e) => e.message),
             attachments: res.attachments.map((a) => a.name),
+            annotations: spec.tests[0]!.annotations ?? [],
           };
         }
         walk(s.suites ?? []);
@@ -156,6 +160,20 @@ test.describe('the deliberately red tests', () => {
     const r = results['LEAK epmd']!;
     expect(r.status).toBe('failed');
     expect(r.errors.join('\n')).toMatch(/epmd registration left behind: u[0-9a-f]+_web1/);
+  });
+
+  test('a superseded red alone files nothing; a leak after it re-classes the test toolchain (BT-5499)', () => {
+    const alone = results['SUPERSEDED alone']!;
+    expect(alone.status).toBe('failed');
+    expect(classify(alone.annotations)).toBe('superseded');
+    const leak = results['SUPERSEDED plus']!;
+    expect(leak.status).toBe('failed');
+    expect(leak.errors.join('\n')).toMatch(/process \d+ \(forgotten-after-superseded\) still running/);
+    expect(classify(leak.annotations)).toBe('toolchain');
+    // Only `superseded` is overridden: any other class keeps the usual last-wins rule.
+    const perf = results['PERF plus']!;
+    expect(perf.errors.join('\n')).toMatch(/forgotten-after-perf/);
+    expect(classify(perf.annotations)).toBe('performance');
   });
 
   test('a hung step is cut off and named', () => {

@@ -187,7 +187,7 @@ interface Plan {
 }
 
 /** Hash from a `.sha256` sidecar: first whitespace-separated token. */
-function sidecarHash(text: string): string {
+export function sidecarHash(text: string): string {
   const tok = text.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
   if (!/^[0-9a-f]{64}$/.test(tok)) throw new Error(`malformed .sha256 sidecar: ${JSON.stringify(text.slice(0, 80))}`);
   return tok;

@@ -107,3 +107,14 @@ export async function provisioning<T>(info: { annotations: Annotation[] }, fn: (
     throw e;
   }
 }
+
+/**
+ * A red found AFTER a test was classed `superseded` (BT-5499) is its own finding, so it
+ * must not inherit a class that files nothing. Re-class the test as `cls` (default
+ * `toolchain`), but ONLY when its current class is `superseded`: every other class keeps
+ * the usual last-wins rule. The checked teardown (lib/index.ts) calls it when its leak
+ * check goes red.
+ */
+export function reclassAfterSuperseded(info: { annotations: Annotation[] }, cls: FailureClass = DEFAULT_CLASS): void {
+  if (classify(info.annotations) === 'superseded') annotateFailureClass(info, cls);
+}

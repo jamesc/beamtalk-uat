@@ -6,12 +6,13 @@
  * flag for the tag under test, and the resolve artifact (manifest + the verified archive).
  */
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, delimiter, join } from 'node:path';
 import { Manifest, type TargetName } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
 import type { Uat } from './index.ts';
-import { uatDir } from './toolchain.ts';
+import { sidecarHash } from './resolve.ts';
+import { extractArchive, uatDir } from './toolchain.ts';
 
 // ── Running install.sh the way a user does, on every target (J1, J8) ──────────
 
@@ -101,6 +102,106 @@ export async function verifiedArchive(c: Candidate): Promise<string> {
   const got = (await sha256File(c.archive)).sha256;
   if (got !== c.archiveSha256) throw new Error(`archive ${c.archive} sha256 ${got} != payload ${c.archiveSha256}`);
   return c.archive;
+}
+
+// ── J1 on a rolling tag: install.sh fetches the release itself (BT-5499) ──────────────
+
+/** `edge` and `nightly` are republished under the same tag; a version tag is final. */
+export function isRollingTag(tag: string): boolean {
+  return tag === 'edge' || tag === 'nightly';
+}
+
+/** What is known when J1's installed bytes differ from the verified candidate archive. */
+export interface InstallMismatch {
+  tag: string;
+  /** sha256 of the candidate archive resolve verified (the payload's). */
+  candidateSha256: string;
+  /** The asset's published `.sha256` now, or undefined if it could not be fetched. */
+  publishedSha256?: string;
+  /** sha256 of the asset downloaded now, or undefined if it could not be downloaded. */
+  downloadedSha256?: string;
+  /** Whether every installed binary equals the one in the asset downloaded now. */
+  installedMatchesPublished?: boolean;
+}
+
+/**
+ * Why a J1 byte mismatch is `superseded`, or undefined when it is not (BT-5499). install.sh
+ * takes no URL or pin and `--edge` takes no version, so on a rolling tag it downloads
+ * whatever the release holds when it runs, which can be newer than the candidate. That is
+ * `superseded` only when all of these hold; otherwise the red keeps its default class:
+ *  - the tag is rolling (a version tag is final: a mismatch there is always a real red);
+ *  - the release has moved: its published sha256 now differs from the candidate's;
+ *  - the asset downloaded now matches that published sha256;
+ *  - the installed binaries are exactly that asset's, so install.sh fetched the right
+ *    asset for this target, only a newer build of it (a wrong asset stays a red).
+ */
+export function supersededReason(m: InstallMismatch): string | undefined {
+  if (!isRollingTag(m.tag)) return undefined;
+  if (!m.publishedSha256 || m.publishedSha256 === m.candidateSha256) return undefined;
+  if (m.downloadedSha256 !== m.publishedSha256) return undefined;
+  if (m.installedMatchesPublished !== true) return undefined;
+  return `the ${m.tag} release moved on: install.sh installed ${m.publishedSha256}, the candidate is ${m.candidateSha256}`;
+}
+
+const INSTALLED_BINS = ['beamtalk', 'beamtalk-lsp', 'beamtalk-mcp'] as const;
+
+/** Whether the binaries under `prefix/bin` are byte for byte those in `archive`. */
+async function binsMatch(archive: string, prefix: string, out: string): Promise<boolean> {
+  await extractArchive(archive, out);
+  // The archive's one top directory with a bin/ (not a stray entry such as macOS `._x`).
+  const top = (await readdir(out)).sort().find((e) => existsSync(join(out, e, 'bin', exe('beamtalk'))));
+  if (!top) return false;
+  for (const bin of INSTALLED_BINS) {
+    const installed = join(prefix, 'bin', exe(bin));
+    const shipped = join(out, top, 'bin', exe(bin));
+    if (!existsSync(installed) || !existsSync(shipped)) return false;
+    if ((await sha256File(installed)).sha256 !== (await sha256File(shipped)).sha256) return false;
+  }
+  return true;
+}
+
+/** Bounds for the downloads below: they run inside a step's hang guard (60 s by default). */
+export const SUPERSEDED_FETCH_MS = { sidecar: 10_000, archive: 30_000 } as const;
+
+/** GET `url` to `dest`, aborted after `ms`. */
+async function fetchWithin(url: string, dest: string, ms: number): Promise<void> {
+  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(ms) });
+  if (!res.ok) throw new Error(`GET ${url}: ${res.status}`);
+  await writeFile(dest, Buffer.from(await res.arrayBuffer()));
+}
+
+/**
+ * If J1's install under `prefix` differs from the verified candidate, gather what
+ * {@link supersededReason} needs (the published sha256 and asset, now) and return its
+ * verdict. Undefined when the install matches the candidate, or on any doubt (a download
+ * that fails or is slower than {@link SUPERSEDED_FETCH_MS}). Never throws. It reads the
+ * release as published after install.sh ran: if the release moved twice in between, the
+ * install matches neither build and the red keeps its default class (the safe direction).
+ * The published sha256 is the asset's `.sha256` sidecar, which install.sh itself requires.
+ */
+export async function supersededInstall(
+  c: Candidate,
+  prefix: string,
+  tmp: string,
+  limits: { sidecar: number; archive: number } = SUPERSEDED_FETCH_MS,
+): Promise<string | undefined> {
+  try {
+    if (!isRollingTag(c.tag)) return undefined;
+    if (await binsMatch(c.archive, prefix, join(tmp, 'superseded-candidate'))) return undefined;
+    const m: InstallMismatch = { tag: c.tag, candidateSha256: c.archiveSha256 };
+    const url = `${RELEASES}/download/${c.tag}/${basename(c.archive)}`;
+    const sums = join(tmp, 'superseded-published.sha256');
+    await fetchWithin(`${url}.sha256`, sums, limits.sidecar);
+    m.publishedSha256 = sidecarHash(await readFile(sums, 'utf8'));
+    if (!m.publishedSha256 || m.publishedSha256 === c.archiveSha256) return supersededReason(m);
+    const now = join(tmp, `superseded-${basename(c.archive)}`);
+    await fetchWithin(url, now, limits.archive);
+    m.downloadedSha256 = (await sha256File(now)).sha256;
+    if (m.downloadedSha256 === m.publishedSha256) m.installedMatchesPublished = await binsMatch(now, prefix, join(tmp, 'superseded-published'));
+    return supersededReason(m);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

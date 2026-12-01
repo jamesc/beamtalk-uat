@@ -24,7 +24,7 @@ import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath } from '../../lib/otp.ts';
 import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
-import { bashExe, bashPath, exe, fetchAsset, installerFlags, IS_WIN, loadCandidate, pathWith, verifiedArchive } from '../../lib/install.ts';
+import { bashExe, bashPath, exe, fetchAsset, installerFlags, IS_WIN, loadCandidate, pathWith, supersededInstall, verifiedArchive } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
 import { hostTarget } from '../../lib/targets.ts';
@@ -60,6 +60,14 @@ test('J1: install.sh installs the candidate, doctor is healthy, --uninstall remo
 
   await uat.step('the installed bytes are the archive the payload vouches for', async () => {
     const archive = await verifiedArchive(cand); // sha256 == the payload's, re-checked here
+    // install.sh downloads the release itself and takes no pin, so on a rolling tag it can
+    // install a newer build than the candidate. Only then (the right asset, a newer build,
+    // proved below) is the red `superseded`; any other mismatch stays a red (BT-5499).
+    const superseded = await supersededInstall(cand, prefix, uat.env.tmp);
+    if (superseded) {
+      annotateFailureClass(test.info(), 'superseded');
+      test.info().annotations.push({ type: 'superseded-reason', description: superseded });
+    }
     const out = join(uat.env.tmp, 'expected');
     await extractArchive(archive, out);
     const top = (await listFiles(out)).map((f) => f.split('/')[0]!).find(Boolean)!;
