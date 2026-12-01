@@ -5,15 +5,18 @@
  * The private security run's results, as the public gate sees them (BT-5320, ADR 0154 § 7).
  *
  * jamesc/beamtalk-uat-security runs distribution-security and secret-leakage tests privately and
- * sends back ONLY `{run_id, results: {SEC-xNN: pass|fail|skip}}` (`security-results`,
+ * sends back ONLY `{run_id, sha, results: {SEC-xNN: pass|fail|skip}}` (`security-results`,
  * schemas/dispatch.ts). gate.yml's `security-results` job checks it against the IDs in
  * targets.toml (`[[security.test]]`): a `blocking` test that did not pass fails THAT job; an
- * `incubating` red is recorded and never fails it. The results arrive in their own Gate run, after
- * the candidate's run, and carry no version: they do not gate the promotion handshake (CLAUDE.md
- * "Security tests (private)"). Details of a red are never here: the private repository files them
- * in Linear.
+ * `incubating` red is recorded and never fails it. The job records the validated payload (the
+ * `security-results` artifact) so the results can be tied to their candidate by its `sha`
+ * (BT-5433): the release handshake folds the candidate's security verdict into `uat-gate` once
+ * any security test is `blocking` (`securityGate`, lib/security-tie.ts), and graduate.yml counts
+ * green nightlies per ID by sha. Details of a red are never here: the private repository files
+ * them in Linear.
  */
 import type { SecurityResultsPayload } from '../schemas/dispatch.ts';
+import type { RunResult } from './gate-result.ts';
 import type { TargetsFile } from './targets.ts';
 
 export interface SecurityRow {
@@ -51,9 +54,9 @@ export function securityVerdict(targets: TargetsFile, payload: SecurityResultsPa
 }
 
 /** The job summary: ID, category, status, outcome. Nothing else is known here, by design. */
-export function renderSecuritySummary(v: SecurityVerdict, runId: number): string {
+export function renderSecuritySummary(v: SecurityVerdict, runId: number, sha?: string): string {
   const lines = [
-    `## Security results (private run ${runId})`,
+    `## Security results${sha ? ` for ${sha}` : ''} (private run ${runId})`,
     '',
     'Only pass, fail or skip per test ID is reported here (ADR 0154 § 7). Details are private.',
     '',
@@ -64,4 +67,40 @@ export function renderSecuritySummary(v: SecurityVerdict, runId: number): string
   if (v.errors.length) lines.push('', '**Contract errors**', '', ...v.errors.map((e) => `- ${e}`));
   if (v.blockingReds.length) lines.push('', `**Blocking reds:** ${v.blockingReds.join(', ')}`);
   return lines.join('\n') + '\n';
+}
+
+/** The security half of a release candidate's result (BT-5433). */
+export interface SecurityGate {
+  /** False while every security test is `incubating`: the results then never gate a release. */
+  gating: boolean;
+  result?: RunResult;
+  why: string;
+}
+
+/**
+ * The candidate's security verdict, for the release handshake. It gates only once a security test
+ * is `blocking`. Then: results for another commit, or none at all, are `inconclusive` (never
+ * `success`); a contract error or a blocking test that did not pass is `failure`.
+ */
+export function securityGate(targets: TargetsFile, record: SecurityResultsPayload | undefined, sha: string): SecurityGate {
+  if (!targets.security.test.some((t) => t.status === 'blocking')) return { gating: false, why: 'no security test is blocking' };
+  if (!record || record.sha !== sha) return { gating: true, result: 'inconclusive', why: `no security results for ${sha} yet` };
+  // Only what a gate result counts: a blocking test that did not pass or was not reported, and
+  // an ID targets.toml does not list (an unlisted test fails a gate run too). An incubating test
+  // the private run does not report yet never holds back a release.
+  const v = securityVerdict(targets, record);
+  const blockingMissing = targets.security.test.filter((t) => t.status === 'blocking' && !(t.id in record.results)).map((t) => t.id);
+  const unlisted = Object.keys(record.results).filter((id) => !targets.security.test.some((t) => t.id === id));
+  if (v.blockingReds.length || blockingMissing.length || unlisted.length) {
+    return { gating: true, result: 'failure', why: `the security results for ${sha} (private run ${record.run_id}) are red: ${v.blockingReds.length} blocking red(s), ${blockingMissing.length} blocking test(s) not reported, ${unlisted.length} unlisted ID(s)` };
+  }
+  return { gating: true, result: 'success', why: `every blocking security test passed for ${sha} (private run ${record.run_id})` };
+}
+
+/** The candidate's result with its security verdict folded in: failure, then inconclusive, win. */
+export function combineResults(gate: RunResult, security: SecurityGate): RunResult {
+  if (!security.gating || !security.result) return gate;
+  if (gate === 'failure' || security.result === 'failure') return 'failure';
+  if (gate === 'inconclusive' || security.result === 'inconclusive') return 'inconclusive';
+  return 'success';
 }

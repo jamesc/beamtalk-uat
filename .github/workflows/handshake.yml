@@ -17,6 +17,15 @@
 # sends a fresh dispatch with the final result. A cancelled run (superseded, or a newer
 # nightly) sends nothing.
 #
+# PRIVATE SECURITY RESULTS (BT-5433, owner decision 2026-12-01: tie them by `sha`). Once any
+# `[[security.test]]` in targets.toml is `blocking`, a release candidate's `uat-gate` folds in its
+# security verdict: the newest `security-results` record for the payload's sha recorded since the
+# candidate's run was created (gate.yml's `security-results` job), and `inconclusive` while there
+# is none. When the results arrive after the candidate's run completed, their own
+# `Gate · security results` run completes too: this workflow then finds the candidate's run by
+# that sha and sends a fresh `uat-gate` for it (scripts/handshake-security.ts,
+# lib/security-tie.ts). While every security test is `incubating`, nothing changes.
+#
 # SECRET (owner decision: one token), read by name: BEAMTALK_STATUS_TOKEN, fine-grained,
 # jamesc/beamtalk only, with Commit statuses: Read and write AND Contents: Read and write
 # (POST /repos/jamesc/beamtalk/dispatches needs it; GitHub has no dispatch-only
@@ -89,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$FOUND" != "true" ]; then
-            echo "::notice title=handshake::gate run $RUN_ID (attempt $ATTEMPT) recorded no handshake input (not a beamtalk-artifact dispatch); nothing to send"
+            echo "::notice title=handshake::gate run $RUN_ID (attempt $ATTEMPT) recorded no handshake input (not a beamtalk-artifact dispatch)"
             echo "found=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -97,12 +106,29 @@ jobs:
           echo "using handshake-input-${FOUND_ATTEMPT}"
           echo "found=true" >> "$GITHUB_OUTPUT"
 
+      # BT-5433: the candidate's security results, tied by its sha. For a candidate's run, the
+      # newest record for its sha (none: `inconclusive` once a security test is blocking). For a
+      # `Gate · security results` run, the release candidate run with that sha, planned again.
+      # Artifacts are data: parsed and Zod-checked, never executed.
+      - name: Tie the security results to the candidate
+        id: tie
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FOUND: ${{ steps.input.outputs.found }}
+          RUN_CREATED_AT: ${{ github.event.workflow_run.created_at }}
+          HANDSHAKE_INPUT: handshake-in/handshake.json
+          OUT_DIR: handshake-in
+        run: npx tsx scripts/handshake-security.ts
+
       - name: Plan the status and the dispatch
         id: plan
-        if: steps.input.outputs.found == 'true'
+        if: steps.tie.outputs.found == 'true'
         env:
           HANDSHAKE_INPUT: handshake-in/handshake.json
           RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          CANDIDATE_RUN_ID: ${{ steps.tie.outputs.run_id }}
+          CANDIDATE_CONCLUSION: ${{ steps.tie.outputs.conclusion }}
+          SECURITY_RECORD: handshake-in/security.json
           OUT_DIR: handshake
         run: npx tsx scripts/handshake.ts
 
@@ -116,7 +142,7 @@ jobs:
           CONTEXT: ${{ steps.plan.outputs.context }}
           STATE: ${{ steps.plan.outputs.state }}
           DESCRIPTION: ${{ steps.plan.outputs.description }}
-          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.plan.outputs.run_id }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then

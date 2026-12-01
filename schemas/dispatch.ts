@@ -74,13 +74,16 @@ export type UatGatePayload = z.infer<typeof UatGatePayload>;
 
 /**
  * `security-results`: the repository_dispatch the PRIVATE jamesc/beamtalk-uat-security sends
- * after each run (BT-5320, ADR 0154 § 7). Exactly `{run_id, results}`: the private run's id and
+ * after each run (BT-5320, ADR 0154 § 7). Exactly `{run_id, sha, results}`: the private run's id,
+ * the candidate's commit `sha` echoed from the `beamtalk-artifact` payload gate.yml forwarded to it
+ * (BT-5433, owner decision: it ties the results to that candidate; the sha is already public), and
  * pass, fail or skip per security test ID. Strict: nothing else (no names, no messages, no logs)
  * may ride along, because a detail of a security red must never land in a public log.
  */
 export const SecurityResultsPayload = z
   .object({
     run_id: z.number().int().positive(),
+    sha: z.string().regex(/^[0-9a-f]{7,40}$/, 'expected a git commit sha'),
     results: z.record(z.string().regex(/^SEC-[DL]\d{2}$/, 'a security test id is SEC-D<nn> or SEC-L<nn>'), z.enum(['pass', 'fail', 'skip'])),
   })
   .strict();
