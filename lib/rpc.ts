@@ -62,7 +62,10 @@ export class StdioRpc {
   private readonly decoder: Decoder;
   private readonly messages: string[] = [];
   private nextId = 0;
-  private exited = false;
+  exited = false;
+  /** Set by {@link stop}, as for a Proc: the teardown sweep then does not call it a leak. */
+  stopped = false;
+  readonly label: string;
   stderr = '';
 
   constructor(
@@ -73,6 +76,7 @@ export class StdioRpc {
     private readonly transcript = opts.transcript,
   ) {
     this.decoder = new Decoder(framing);
+    this.label = [cmd, ...args].join(' ');
     this.child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
     void this.transcript?.write(`\n$ ${[cmd, ...args].join(' ')} (stdio ${framing})\n`);
     this.child.stdin!.on('error', () => {});
@@ -129,6 +133,7 @@ export class StdioRpc {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     if (!this.exited && this.child.pid) await killTree(this.child.pid);
   }
 }
