@@ -41,7 +41,8 @@ function* walk(dir: string): Generator<string> {
  */
 function nightlyHistory(limit: number): NightlyRun[] {
   const rows = JSON.parse(
-    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '100', '--json', 'databaseId,displayTitle,conclusion,event']),
+    // 200: each nightly and release also adds a `Gate · security results` run (BT-5320).
+    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '200', '--json', 'databaseId,displayTitle,conclusion,event']),
   ) as RunRow[];
   const nightlies = rows.filter((r) => /^Gate · nightly\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion));
   const history: NightlyRun[] = [];

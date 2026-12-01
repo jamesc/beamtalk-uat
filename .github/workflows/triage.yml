@@ -78,6 +78,7 @@ jobs:
          github.event.workflow_run.head_branch == 'main' &&
          github.event.workflow_run.head_repository.full_name == github.repository &&
          github.event.workflow_run.event != 'pull_request' &&
+         !startsWith(github.event.workflow_run.display_title, 'Gate · security results') &&
          contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion))
       )
     runs-on: ubuntu-24.04
@@ -117,6 +118,9 @@ jobs:
             echo "::error::run $RUN_ID is not a main, non-PR run of $GITHUB_REPOSITORY ($repo $branch $event)"
             exit 1
           fi
+          # A private security results run (BT-5320) is never triaged here: its reds are filed privately.
+          title="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .display_title)"
+          case "$title" in "Gate · security results"*) echo "::error::run $RUN_ID is a security results run: triaged privately, not here"; exit 1 ;; esac
 
       - name: Download the run's reports
         env:

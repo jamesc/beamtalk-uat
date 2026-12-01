@@ -73,6 +73,25 @@ export const TestEntry = z.object({
 });
 export type TestEntry = z.infer<typeof TestEntry>;
 
+/**
+ * The private security categories (ADR 0154 § 7, BT-5320): distribution security and secret
+ * leakage run in the PRIVATE jamesc/beamtalk-uat-security, which reports back only pass, fail or
+ * skip per test ID (`security-results`, gate.yml). They are listed here BY ID ONLY: an opaque
+ * `SEC-D<nn>` (distribution) or `SEC-L<nn>` (leakage) ID, its category, its status and any linked
+ * Bug. The schema is strict: no title, note or other detail can be added, because a description
+ * of a security check in this public file can disclose what it found.
+ */
+export const SECURITY_CATEGORIES = ['distribution', 'leakage'] as const;
+export const SecurityTestEntry = z
+  .object({
+    id: z.string().regex(/^SEC-[DL]\d{2}$/, 'a security test id is SEC-D<nn> or SEC-L<nn>'),
+    category: z.enum(SECURITY_CATEGORIES),
+    status: z.enum(['incubating', 'blocking']),
+    issues: z.array(z.string().regex(/^BT-\d+$/)).default([]),
+  })
+  .strict();
+export type SecurityTestEntry = z.infer<typeof SecurityTestEntry>;
+
 /** The runs J9 belongs to (ADR § 10): edge-hourly, nightly, a release candidate, weekly on latest. */
 export const Cadence = z.enum(['edge-hourly', 'nightly', 'release', 'weekly']);
 export type Cadence = z.infer<typeof Cadence>;
@@ -122,7 +141,17 @@ const TargetsFile = z.object({
   // Adversarial (BT-5319) legs: the adversarial tests that point the toolchain at a malicious
   // registry or index entry (`isolated = "adv"`) run in the same isolated jobs (ADR § 7).
   adv: IsolatedLegs,
+  // The private security tests (BT-5320), by ID only. Their results arrive as a
+  // `security-results` dispatch (gate.yml's `security-results` job, lib/security-results.ts).
+  security: z.object({ test: z.array(SecurityTestEntry).default([]) }).strict().default({ test: [] }),
 }).superRefine((f, ctx) => {
+  const secIds = new Set<string>();
+  for (const t of f.security.test) {
+    if (secIds.has(t.id)) ctx.addIssue({ code: 'custom', message: `duplicate security test id: ${t.id}` });
+    secIds.add(t.id);
+    const want = t.id.startsWith('SEC-D') ? 'distribution' : 'leakage';
+    if (t.category !== want) ctx.addIssue({ code: 'custom', message: `${t.id}: category must be ${want}` });
+  }
   for (const l of f.perf.leg) {
     if (l.cadences.includes('edge-hourly')) ctx.addIssue({ code: 'custom', message: `perf leg ${l.target}: edge runs skip perf (no edge-hourly cadence)` });
     if (l.shards !== 1) ctx.addIssue({ code: 'custom', message: `perf leg ${l.target}: one dedicated job per target (shards = 1)` });
