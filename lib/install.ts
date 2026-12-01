@@ -240,6 +240,65 @@ async function binsMatch(archive: string, prefix: string, out: string): Promise<
   return true;
 }
 
+/** What is known when J1's install.sh does not match the `.sha256` it just fetched (BT-5589). */
+export interface InstallerMismatch {
+  tag: string;
+  /** sha256 of the install.sh J1 checked (the candidate's local copy, or the one it fetched). */
+  installerSha256: string;
+  /** The candidate's install.sh sha256 as resolve verified it, if the payload listed it. */
+  candidateSha256?: string;
+  /** The `.sha256` J1 fetched. */
+  publishedSha256: string;
+  /** sha256 of install.sh as published now, or undefined if it could not be downloaded. */
+  nowSha256?: string;
+}
+
+/**
+ * Why J1's install.sh/.sha256 mismatch is `superseded`, or undefined (BT-5589). The same
+ * rolling-tag race as {@link supersededReason}, on install.sh: resolve's copy (or the one
+ * fetched first) is the candidate's, the `.sha256` was fetched later from a republished
+ * release. `superseded` only when all of these hold; otherwise the red keeps its class:
+ *  - the tag is rolling;
+ *  - the install.sh J1 checked is exactly the candidate's (resolve verified its sha256);
+ *  - the published `.sha256` is not the candidate's (the release moved);
+ *  - install.sh as published now matches that `.sha256` (a consistent newer publish, not
+ *    a broken one).
+ */
+export function supersededInstallerReason(m: InstallerMismatch): string | undefined {
+  if (!isRollingTag(m.tag)) return undefined;
+  if (!m.candidateSha256 || m.installerSha256 !== m.candidateSha256) return undefined;
+  if (m.publishedSha256 === m.candidateSha256) return undefined;
+  if (m.nowSha256 !== m.publishedSha256) return undefined;
+  return `the ${m.tag} release moved on: install.sh is now ${m.publishedSha256}, the candidate's is ${m.candidateSha256}`;
+}
+
+/**
+ * If install.sh at `installer` does not match `publishedSha256` (the `.sha256` J1 fetched),
+ * download install.sh as published now (bounded) and return {@link supersededInstallerReason}'s
+ * verdict. Undefined when they match, or on any doubt. Never throws.
+ */
+export async function supersededInstaller(
+  tag: string,
+  installer: string,
+  candidateSha256: string | undefined,
+  publishedSha256: string,
+  url: string,
+  tmp: string,
+  limits: { archive: number } = SUPERSEDED_FETCH_MS,
+): Promise<string | undefined> {
+  try {
+    if (!isRollingTag(tag)) return undefined;
+    const m: InstallerMismatch = { tag, installerSha256: (await sha256File(installer)).sha256, candidateSha256, publishedSha256 };
+    if (m.installerSha256 === publishedSha256) return undefined;
+    const now = join(tmp, 'superseded-install.sh');
+    await fetchWithin(url, now, limits.archive);
+    m.nowSha256 = (await sha256File(now)).sha256;
+    return supersededInstallerReason(m);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Bounds for the downloads below: they run inside a step's hang guard (60 s by default). */
 export const SUPERSEDED_FETCH_MS = { sidecar: 10_000, archive: 30_000 } as const;
 

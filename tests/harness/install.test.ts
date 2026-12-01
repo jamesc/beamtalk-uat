@@ -299,3 +299,84 @@ test('J1 fetches install.sh and its .sha256 through fetchReleaseAsset with the c
   expect(fn).not.toMatch(/\bfetchAsset\(/);
   expect(src.match(/getInstaller\(uat, cand\.tag, /g)).toHaveLength(2);
 });
+
+// ── BT-5589: J1's install.sh vs a .sha256 fetched after a republish ──────────────────
+
+test('supersededInstallerReason: only a consistent newer publish of a rolling tag is superseded (BT-5589)', async () => {
+  const { supersededInstallerReason } = await import('../../lib/install.ts');
+  const C = 'c'.repeat(64);
+  const N = 'n'.repeat(64);
+  const moved = { tag: 'edge', installerSha256: C, candidateSha256: C, publishedSha256: N, nowSha256: N };
+  expect(supersededInstallerReason(moved)).toMatch(/edge release moved on/);
+  expect(supersededInstallerReason({ ...moved, tag: 'v0.6.0' })).toBeUndefined();
+  // The install.sh J1 checked is not the candidate's (a corrupted copy): a red.
+  expect(supersededInstallerReason({ ...moved, installerSha256: 'x'.repeat(64) })).toBeUndefined();
+  // No verified candidate hash to compare with: doubt, no class.
+  expect(supersededInstallerReason({ ...moved, candidateSha256: undefined })).toBeUndefined();
+  // The release did not move, yet they differ: a red.
+  expect(supersededInstallerReason({ ...moved, publishedSha256: C })).toBeUndefined();
+  // The newer publish is itself broken (install.sh does not match its .sha256): a red.
+  expect(supersededInstallerReason({ ...moved, nowSha256: 'b'.repeat(64) })).toBeUndefined();
+  expect(supersededInstallerReason({ ...moved, nowSha256: undefined })).toBeUndefined();
+});
+
+test('supersededInstaller: decides from install.sh as published now, bounded, never throws (BT-5589)', async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createHash } = await import('node:crypto');
+  const { supersededInstaller, RELEASES } = await import('../../lib/install.ts');
+  const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+  const dir = mkdtempSync(join(tmpdir(), 'btuat-inst-sup-'));
+  const realFetch = globalThis.fetch;
+  const url = `${RELEASES}/download/edge/install.sh`;
+  const OLD = '#!/bin/sh\n# old\n';
+  const NEW = '#!/bin/sh\n# new\n';
+  const local = join(dir, 'install.sh');
+  writeFileSync(local, OLD);
+  const serve = (body: string | 'down' | 'hang') => {
+    globalThis.fetch = ((_u: string, init?: RequestInit) => {
+      if (body === 'down') return Promise.resolve(new Response('', { status: 503 }));
+      if (body === 'hang') return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)));
+      return Promise.resolve(new Response(body));
+    }) as typeof fetch;
+  };
+  try {
+    // edge republished: the candidate's install.sh vs the new .sha256, and the new install.sh matches it.
+    serve(NEW);
+    expect(await supersededInstaller('edge', local, sha(OLD), sha(NEW), url, dir)).toMatch(/edge release moved on/);
+    // They match: nothing to explain (and nothing is fetched).
+    serve('down');
+    expect(await supersededInstaller('edge', local, sha(OLD), sha(OLD), url, dir)).toBeUndefined();
+    // The published install.sh does not match its own .sha256: a red.
+    serve('#!/bin/sh\n# something else\n');
+    expect(await supersededInstaller('edge', local, sha(OLD), sha(NEW), url, dir)).toBeUndefined();
+    // The release cannot be read, or stalls past the bound: doubt, no class.
+    serve('down');
+    expect(await supersededInstaller('edge', local, sha(OLD), sha(NEW), url, dir)).toBeUndefined();
+    serve('hang');
+    const t0 = Date.now();
+    expect(await supersededInstaller('edge', local, sha(OLD), sha(NEW), url, dir, { archive: 200 })).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    // A version tag is final.
+    serve(NEW);
+    expect(await supersededInstaller('v0.6.0', local, sha(OLD), sha(NEW), url, dir)).toBeUndefined();
+  } finally {
+    globalThis.fetch = realFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('J1 classes a proved newer install.sh publish superseded before its unchanged sha256 assertion (BT-5589)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
+  const fn = /async function getInstaller\([\s\S]*?\n\}/.exec(src)?.[0] ?? '';
+  const cls = fn.indexOf('await supersededInstaller(tag, dest, candidateSha256, ');
+  const assertion = fn.indexOf("expect((await sha256File(dest)).sha256, 'install.sh must match its published .sha256').toBe(want);");
+  expect(cls).toBeGreaterThan(0);
+  expect(assertion).toBeGreaterThan(cls);
+  expect(fn).toMatch(/if \(superseded\) \{\s*annotateFailureClass\(test\.info\(\), 'superseded'\);/);
+  // Both callers pass the candidate's install.sh hash as resolve verified it.
+  expect(src.match(/cand\.manifest\.assets\['install\.sh'\]\?\.sha256\)/g)).toHaveLength(2);
+});
