@@ -77,7 +77,9 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
     // BT-5599: where a Done issue's fix is recorded: an attached PR, or a commit a comment names.
     async fixEvidence(identifier): Promise<FixEvidence> {
       const r = await gql<{ issue: { attachments: { nodes: Array<{ url: string }> }; comments: { nodes: Array<{ body: string; createdAt: string }> } } | null }>(
-        `query($id:String!){issue(id:$id){attachments(first:50){nodes{url}} comments(first:100){nodes{body createdAt}}}}`,
+        // Triage's own comments (uat-run-) never name a fix: filtered here, so a busy issue's
+        // human "Fixed in ..." comment is not paged out by them.
+        `query($id:String!){issue(id:$id){attachments(first:100){nodes{url}} comments(first:250,filter:{body:{notContains:"uat-run-"}}){nodes{body createdAt}}}}`,
         { id: identifier },
       );
       if (!r.issue) return { links: [], comments: [] };

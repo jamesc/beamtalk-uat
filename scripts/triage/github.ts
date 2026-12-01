@@ -44,8 +44,8 @@ export function githubTracker(repo: string, token: string, fetchImpl: typeof fet
   };
 }
 
-/** A commit-ish that may go in a URL path: a hex sha or a plain tag name, never `..` or `/`. */
-const REF = /^(?:[0-9a-f]{7,40}|v?\d[\w.+-]*)$/i;
+/** A commit-ish that may go in a URL path: a hex sha or a semver tag, never `..` or `/`. */
+const REF = /^(?!.*\.\.)(?:[0-9a-f]{7,40}|v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/i;
 
 /**
  * Read-only GitHub lookups for BT-5599 (is a linked issue's fix in the candidate?). They read

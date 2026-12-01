@@ -217,7 +217,7 @@ export function statusFor(r: J9Report): { state: 'success' | 'failure' | 'error'
 export function triageLegs(
   inputs: LegInput[],
   r: J9Report,
-  facts: { channel: string | null; version?: string; tag?: string },
+  facts: { channel: string | null; version?: string; tag?: string; sha?: string },
 ): Array<{ dir: string; target: string; report: PlaywrightReport; gate: GateResult & { channel: string | null; toolchain: object } }> {
   const byTarget = new Map<string, { report: PlaywrightReport; legs: GateResult[] }>();
   inputs.forEach((input, i) => {
@@ -242,7 +242,7 @@ export function triageLegs(
       dir: `report-j9-${target}-otp${otp}`,
       target,
       report: v.report,
-      gate: { ...gate!, channel: facts.channel, toolchain: { channel: facts.channel ?? undefined, version: facts.version, tag: facts.tag } },
+      gate: { ...gate!, channel: facts.channel, toolchain: { channel: facts.channel ?? undefined, version: facts.version, tag: facts.tag, ...(facts.sha ? { sha: facts.sha } : {}) } },
     };
   });
 }

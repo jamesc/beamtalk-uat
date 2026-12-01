@@ -220,7 +220,7 @@ export function buildPerfReport(inputs: PerfLegInput[], targets: TargetsFile, th
 export function perfTriageLegs(
   inputs: PerfLegInput[],
   r: PerfReport,
-  facts: { channel: string | null; version?: string; tag?: string },
+  facts: { channel: string | null; version?: string; tag?: string; sha?: string },
 ): Array<{ dir: string; report: PlaywrightReport; gate: GateResult & { channel: string | null; toolchain: object } }> {
   return inputs.map((input, i) => {
     let report: PlaywrightReport = { suites: [], errors: [] };
@@ -254,7 +254,7 @@ export function perfTriageLegs(
     return {
       dir: `report-perf-${input.leg.target}-otp${input.leg.otp_role}`,
       report,
-      gate: { ...r.legs[i]!, channel: facts.channel, toolchain: { channel: facts.channel ?? undefined, version: facts.version, tag: facts.tag } },
+      gate: { ...r.legs[i]!, channel: facts.channel, toolchain: { channel: facts.channel ?? undefined, version: facts.version, tag: facts.tag, ...(facts.sha ? { sha: facts.sha } : {}) } },
     };
   });
 }

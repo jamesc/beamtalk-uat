@@ -431,7 +431,7 @@ export type Outcome =
  * Links are followed only for a Bug filed in Linear (`kind: 'file'`, a Linear tracker).
  */
 export type Decision =
-  | { kind: 'comment'; issue: LinearIssue; via: 'linked' | 'fingerprint' | 'test'; from?: string; regressedFrom: string[] }
+  | { kind: 'comment'; issue: LinearIssue; via: 'linked' | 'fingerprint' | 'test'; from?: string; regressedFrom: string[]; fixedIn?: string[] }
   /** BT-5599: Done linked issues whose fix is not (or not known to be) in the candidate. */
   | { kind: 'pending'; pending: PendingFix[]; regressedFrom: string[] }
   /** `fixedIn`: for a regression, each Done link's fix commit and the candidate it is in. */
@@ -515,7 +515,7 @@ export function candidateCommit(t: ToolchainFacts | null | undefined): string | 
   if (t.sha && /^[0-9a-f]{7,40}$/i.test(t.sha)) return t.sha;
   const meta = /\+([0-9a-f]{7,40})$/i.exec(t.version);
   if (meta) return meta[1]!;
-  if (t.channel === 'release' && /^v\d+\.\d+\.\d+$/.test(t.tag)) return t.tag;
+  if (t.channel === 'release' && /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/.test(t.tag)) return t.tag;
   return null;
 }
 
@@ -523,22 +523,26 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * A Done issue's fix commits (BT-5599): the merge commit of each merged PR of `repo` attached to
- * it; else the commit the newest comment names (`squash 6e0b18c`, `commit abc1234`, a commit
- * URL of `repo`). Triage's own comments (`uat-run-`) never count. Empty when unknown.
+ * it, and each attached commit URL of `repo`; else the commit the newest comment names as the
+ * fix (`squash 6e0b18c`, `fixed in abc1234`, `merged as ...`, a commit URL of `repo`). A bare
+ * "commit abc1234" is not enough: it may be the culprit. Triage's own comments (`uat-run-`)
+ * never count. Empty when unknown.
  */
 export async function fixCommits(ev: FixEvidence, repo: string, commits: CommitLookup): Promise<{ commits: string[]; note: string }> {
   const pr = new RegExp(`^https://github\\.com/${escapeRe(repo)}/pull/(\\d+)(?:[/?#].*)?$`, 'i');
   const merged: string[] = [];
   const prs: string[] = [];
+  const url = new RegExp(`github\\.com/${escapeRe(repo)}/commit/([0-9a-f]{7,40})\\b`, 'i');
   for (const link of ev.links) {
+    const c = url.exec(link);
+    if (c && !merged.includes(c[1]!)) (merged.push(c[1]!), prs.push(`${repo}@${c[1]!.slice(0, 12)}`));
     const m = pr.exec(link);
     if (!m) continue;
     const sha = await commits.mergeCommit(repo, Number(m[1]));
     if (sha && !merged.includes(sha)) (merged.push(sha), prs.push(`${repo}#${m[1]}`));
   }
   if (merged.length) return { commits: merged, note: prs.join(', ') };
-  const url = new RegExp(`github\\.com/${escapeRe(repo)}/commit/([0-9a-f]{7,40})\\b`, 'i');
-  const named = /\b(?:commit|squash(?:ed)?|merged?(?:\s+as)?|landed(?:\s+as)?)\b[\s:`(]*([0-9a-f]{7,40})\b/i;
+  const named = /\b(?:squash(?:ed)?(?:\s+(?:as|to))?|merged\s+as|landed\s+as|fixed\s+(?:in|by)(?:\s+commit)?)[\s:`(]*([0-9a-f]{7,40})\b/i;
   for (const c of ev.comments) {
     if (c.includes('uat-run-')) continue;
     const m = url.exec(c) ?? named.exec(c);
@@ -548,6 +552,19 @@ export async function fixCommits(ev: FixEvidence, repo: string, commits: CommitL
 }
 
 /** Whether each Done link's fix is in the candidate; the ones that are not (or not known to be). */
+const fixMemo = new WeakMap<object, Map<string, Promise<unknown>>>();
+/**
+ * One lookup per Done issue and per (fix, candidate) in a run (BT-5599): a mass red must not
+ * spend GitHub's rate limit asking the same question once per red and leg. Keyed by the
+ * client(s) asked, so another tracker or GitHub never sees a cached answer; a failure is not kept.
+ */
+function memo<T>(owner: object, key: string, f: () => Promise<T>): Promise<T> {
+  let m = fixMemo.get(owner);
+  if (!m) fixMemo.set(owner, (m = new Map()));
+  if (!m.has(key)) m.set(key, f().catch((e) => (m!.delete(key), Promise.reject(e))));
+  return m.get(key) as Promise<T>;
+}
+
 async function pendingFixes(
   tracker: LinearClient,
   done: Array<{ issue: LinearIssue; from: string }>,
@@ -565,7 +582,9 @@ async function pendingFixes(
       continue;
     }
     try {
-      const fix = await fixCommits(await tracker.fixEvidence(d.issue.identifier), repo, ctx.commits);
+      const commits = ctx.commits;
+      // fix evidence comes from this tracker, merge commits from this GitHub: cached per tracker
+      const fix = await memo(tracker, `fix\u0000${repo}\u0000${d.issue.identifier}`, async () => fixCommits(await tracker.fixEvidence!(d.issue.identifier), repo, commits));
       if (!fix.commits.length) {
         pending.push({ ...at, reason: 'fix commit unknown', note: fix.note });
         continue;
@@ -574,7 +593,7 @@ async function pendingFixes(
         pending.push({ ...at, reason: 'candidate commit unknown', fix: fix.commits, note: fix.note });
         continue;
       }
-      const inside = await Promise.all(fix.commits.map((c) => ctx.commits!.contains(repo, c, candidate)));
+      const inside = await Promise.all(fix.commits.map((c) => memo(commits, `in\u0000${c}\u0000${candidate}`, () => commits.contains(repo, c, candidate))));
       if (inside.every((x) => x === true)) fixedIn.push(`${d.issue.identifier}: fix ${fix.commits.join(', ')} (${fix.note}) is in the candidate ${candidate}`);
       else if (inside.some((x) => x === false)) pending.push({ ...at, reason: 'fix not in candidate', fix: fix.commits, candidate, note: fix.note });
       else pending.push({ ...at, reason: 'fix commit unknown', fix: fix.commits, candidate, note: `${fix.note}; GitHub does not know the commit` });
@@ -607,12 +626,13 @@ export async function decide(
       fixedIn = f.fixedIn;
     }
   }
+  const found = fixedIn.length ? { fixedIn } : {};
   const exact = await tracker.findOpenByToken(fpToken(red.fingerprint));
-  if (exact) return { kind: 'comment', issue: exact, via: 'fingerprint', regressedFrom };
+  if (exact) return { kind: 'comment', issue: exact, via: 'fingerprint', regressedFrom, ...found };
   // A Post-promotion run (a priority floor) files rather than joining a lower-priority Bug.
   const sameTest = matchesByTest(red) && ctx.priority === undefined ? await tracker.findOpenByToken(testToken(red.test, red.cls)) : null;
-  if (sameTest) return { kind: 'comment', issue: sameTest, via: 'test', regressedFrom };
-  return { kind: 'create', regressedFrom, ...(fixedIn.length ? { fixedIn } : {}) };
+  if (sameTest) return { kind: 'comment', issue: sameTest, via: 'test', regressedFrom, ...found };
+  return { kind: 'create', regressedFrom, ...found };
 }
 
 /** One line for a dry run: what triage would do with this red. */
@@ -632,6 +652,7 @@ export function commentFor(red: Red & { flaky: boolean }, ctx: RunContext, d: Ex
     `- Leg: \`${red.target}\`, OTP \`${red.otp}\`; channel \`${tc?.channel ?? 'unknown'}\`, version \`${tc?.version ?? 'unknown'}\`, sha256 \`${tc?.sha256 ?? 'unknown'}\``,
   ];
   if (d.regressedFrom.length) lines.push(`- Regression: every issue targets.toml links for this test is closed or missing (${d.regressedFrom.join(', ')}).`);
+  for (const f of d.fixedIn ?? []) lines.push(`- Fix in the candidate (BT-5599): ${f}`);
   if (red.cls === 'security') lines.push(`- Details withheld: a security-class red.`);
   else {
     if (d.via !== 'fingerprint') lines.push(`- Test: \`${red.test}\`${red.step ? `, step \`${red.step}\`` : ''}${d.via === 'linked' ? ' (this issue is linked from its targets.toml entry)' : ''}`);

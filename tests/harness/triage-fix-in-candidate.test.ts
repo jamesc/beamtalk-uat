@@ -345,3 +345,98 @@ test('the gate leg records the candidate sha, and run.ts wires the GitHub lookup
   expect(readFileSync(join(root, 'scripts', 'governance', 'gate-result.ts'), 'utf8')).toMatch(/sha: m\.sha/);
   expect(readFileSync(join(root, 'scripts', 'triage', 'run.ts'), 'utf8')).toMatch(/commits: commitLookup\(/);
 });
+
+// ───────────────────────────── review follow-ups ─────────────────────────────
+
+test('a comment that names a commit WITHOUT calling it the fix is not the fix ("root cause: commit abc1234")', async () => {
+  const linear = new FakeLinear();
+  const done = linear.seed('BT-5395', 'completed', { comments: ['Root cause: commit abc1234 introduced it.'] });
+  const gh = new FakeGitHub();
+  expect(await run(redsOn(), linear, ctx(gh))).toMatchObject([{ kind: 'commented' }]);
+  expect(gh.calls).toEqual([]);
+  expect(done.comments[0]).toContain('fix commit unknown');
+  // "fixed in <sha>" and "merged as <sha>" do name it
+  for (const text of ['Fixed in 1234abcd on main.', 'Merged as 1234abcd.']) {
+    const l = new FakeLinear();
+    l.seed('BT-5395', 'completed', { comments: [text] });
+    const g = new FakeGitHub({}, { [`1234abcd...${CANDIDATE}`]: true });
+    expect(await run(redsOn(), l, ctx(g)), text).toMatchObject([{ kind: 'created' }]);
+  }
+});
+
+test('a commit URL attached to the Done issue is its fix', async () => {
+  const linear = new FakeLinear();
+  linear.seed('BT-5395', 'completed', { links: ['https://github.com/jamesc/beamtalk/commit/6e0b18c'] });
+  const gh = new FakeGitHub({}, { [`6e0b18c...${CANDIDATE}`]: false });
+  expect(await run(redsOn(), linear, ctx(gh))).toMatchObject([{ kind: 'commented' }]);
+  expect(gh.calls).toEqual([`compare jamesc/beamtalk 6e0b18c...${CANDIDATE}`]);
+});
+
+test('a release candidate tag (vX.Y.Z-rc.N) is a candidate commit when no sha is recorded; a rolling tag never is', () => {
+  const base = { channel: 'release', version: '0.6.0-rc.1', asset: undefined, sha256: undefined } as const;
+  expect(triage.candidateCommit({ ...base, tag: 'v0.6.0-rc.1' })).toBe('v0.6.0-rc.1');
+  expect(triage.candidateCommit({ ...base, tag: 'v0.6.0' , version: '0.6.0' })).toBe('v0.6.0');
+  expect(triage.candidateCommit({ ...base, channel: 'edge', tag: 'edge', version: '0.6.0-edge' })).toBeNull();
+  expect(triage.candidateCommit({ ...base, tag: 'v0.6.0', sha: 'ABC1234' })).toBe('ABC1234');
+});
+
+test('one Linear and one GitHub lookup per Done issue in a run, however many reds and legs link it', async () => {
+  const linear = new FakeLinear();
+  linear.seed('BT-5395', 'completed', { links: [PR] });
+  let evidence = 0;
+  const ev = linear.fixEvidence.bind(linear);
+  linear.fixEvidence = async (id: string) => (evidence++, ev(id));
+  const gh = new FakeGitHub({ 5937: FIXSHA }, { [`${FIXSHA}...${CANDIDATE}`]: false });
+  const [red] = redsOn();
+  const many = Array.from({ length: 5 }, (_, i) => ({ ...red!, fingerprint: String(i).repeat(16) }));
+  const out = await run(many, linear, ctx(gh));
+  expect(out.map((o) => o.kind)).toEqual(Array(5).fill('commented'));
+  expect(evidence).toBe(1);
+  expect(gh.calls).toEqual(['pull jamesc/beamtalk#5937', `compare jamesc/beamtalk ${FIXSHA}...${CANDIDATE}`]);
+});
+
+test('a lookup that failed is asked again by the next red (an outage is not cached)', async () => {
+  const linear = new FakeLinear();
+  linear.seed('BT-5395', 'completed', { links: [PR] });
+  let n = 0;
+  const flaky: CommitLookup = {
+    mergeCommit: async () => (n++ === 0 ? Promise.reject(new Error('GitHub HTTP 502')) : FIXSHA),
+    contains: async () => true,
+  };
+  const [red] = redsOn();
+  const out = await run([red!, { ...red!, fingerprint: '1'.repeat(16) }], linear, ctx(flaky));
+  expect(out.map((o) => o.kind)).toEqual(['commented', 'created']);
+});
+
+test('a regression that joins an open Bug carries the fix evidence in its comment', async () => {
+  const linear = new FakeLinear();
+  linear.seed('BT-5395', 'completed', { links: [PR] });
+  const gh = new FakeGitHub({ 5937: FIXSHA }, { [`${FIXSHA}...${CANDIDATE}`]: true });
+  const [red] = redsOn();
+  expect(await run([red!], linear, ctx(gh))).toMatchObject([{ kind: 'created' }]);
+  const bug = linear.issues.at(-1)!;
+  expect(await run([red!], linear, ctx(gh, { runId: 2 }))).toMatchObject([{ kind: 'commented', issue: { identifier: bug.identifier } }]);
+  expect(bug.comments[0]).toContain(`Fix in the candidate (BT-5599): BT-5395: fix ${FIXSHA}`);
+});
+
+test('the GitHub lookup never puts a ref with `..` or a path in a URL', async () => {
+  const urls: string[] = [];
+  const f = (async (u: string) => (urls.push(u), new Response(JSON.stringify({ status: 'ahead' }), { status: 200 }))) as unknown as typeof fetch;
+  const gh = commitLookup(undefined, f);
+  for (const bad of ['v1..main', 'v1.2.3/../x', 'main', '../x']) expect(await gh.contains('jamesc/beamtalk', 'abcdef1', bad), bad).toBeNull();
+  expect(await gh.contains('jamesc/beamtalk', 'abcdef1', 'v0.6.0-rc.1')).toBe(true);
+  expect(urls).toEqual(['https://api.github.com/repos/jamesc/beamtalk/compare/abcdef1...v0.6.0-rc.1']);
+});
+
+test('J9/J3 triage legs carry the candidate sha when report.yml has it', () => {
+  const root = join(import.meta.dirname, '..', '..');
+  expect(readFileSync(join(root, 'scripts', 'j9-report.ts'), 'utf8')).toContain('sha: process.env.BEAMTALK_UAT_SHA');
+  expect(readFileSync(join(root, '.github', 'workflows', 'report.yml'), 'utf8')).toMatch(/BEAMTALK_UAT_SHA: \$\{\{ inputs\.status-ref \}\}/);
+});
+
+test('the Linear query leaves triage\'s own comments out server-side', async () => {
+  const bodies: string[] = [];
+  const f = (async (_u: string, init: RequestInit) => (bodies.push(String(init.body)), new Response(JSON.stringify({ data: { issue: null } }), { status: 200 }))) as unknown as typeof fetch;
+  expect(await linearClient('k', f).fixEvidence!('BT-1')).toEqual({ links: [], comments: [] });
+  expect(bodies[0]).toMatch(/notContains:\\?"uat-run-\\?"/);
+});
