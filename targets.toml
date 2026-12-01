@@ -2216,6 +2216,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["POSIX: chmod -R a-w; Windows: icacls deny write to Everyone. Cannot be set up as root (CI runners are not root)."]
+issues = ["BT-5447"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt registry cache: deps update recovers it or gives a structured error with a hint"
