@@ -141,6 +141,34 @@ test.describe('env isolation', () => {
     }
   });
 
+  test('a forced-colour setting from the runner never reaches the toolchain; NO_COLOR does (BT-5634)', async () => {
+    const saved = { FORCE_COLOR: process.env.FORCE_COLOR, CLICOLOR_FORCE: process.env.CLICOLOR_FORCE };
+    process.env.FORCE_COLOR = '1'; // what Playwright's worker sets
+    process.env.CLICOLOR_FORCE = '1';
+    const env = await UatEnv.create();
+    try {
+      const c = env.childEnv();
+      expect(c.FORCE_COLOR).toBeUndefined();
+      expect(c.CLICOLOR_FORCE).toBeUndefined();
+      expect(c.NO_COLOR).toBe('1');
+      // A test that wants colour can still ask for it explicitly.
+      expect(env.childEnv({ FORCE_COLOR: '3' }).FORCE_COLOR).toBe('3');
+      // Windows names are case-insensitive: any casing is stripped (as BEAMTALK_ and npm_ are).
+      process.env.Force_Color = '1';
+      try {
+        expect(Object.keys(env.childEnv()).filter((k) => /^force_color$/i.test(k))).toEqual([]);
+      } finally {
+        delete process.env.Force_Color;
+      }
+    } finally {
+      await env.dispose();
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
   test('ports, node names and cookies never repeat across tests', async () => {
     const [a, b] = await Promise.all([UatEnv.create(), UatEnv.create()]);
     try {
