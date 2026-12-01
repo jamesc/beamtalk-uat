@@ -189,3 +189,52 @@ export function parseGateResultFile(text: string): GateResult | undefined {
   const r = GateResultFile.safeParse(json);
   return r.success ? r.data : undefined;
 }
+
+/**
+ * One completed nightly, for the private security tests (BT-5433): its candidate's `sha` and the
+ * security results recorded for that sha (lib/security-tie.ts). `sha` is undefined for a red night
+ * that recorded no handshake input; `results` is undefined when no results arrived for the sha.
+ */
+export interface SecurityNight {
+  runId: number;
+  sha?: string;
+  results?: Record<string, 'pass' | 'fail' | 'skip'>;
+}
+
+/**
+ * `[[security.test]]` IDs that earned `blocking`: `pass` in each of the last GRADUATION_STREAK
+ * nightlies, tied by sha (owner decision on BT-5433). The newest nights whose results have not
+ * arrived yet are pending, not counted either way; a night with no results behind a later one that
+ * has them, a `fail`, a `skip` or a missing ID breaks the streak.
+ */
+export function findSecurityGraduations(targetsText: string, history: SecurityNight[], streak = GRADUATION_STREAK): string[] {
+  const targets = parseTargets(targetsText);
+  let start = 0;
+  while (start < history.length && history[start]!.sha !== undefined && history[start]!.results === undefined) start++;
+  const recent = history.slice(start, start + streak);
+  if (recent.length < streak) return [];
+  return targets.security.test.filter((t) => t.status === 'incubating' && recent.every((n) => n.results?.[t.id] === 'pass')).map((t) => t.id);
+}
+
+/** Flip each `[[security.test]]` block's `status` to `blocking`, keeping every comment. */
+export function applySecurityGraduations(targetsText: string, ids: string[]): string {
+  const lines = targetsText.split('\n');
+  for (const id of ids) {
+    const want = `id = ${JSON.stringify(id)}`;
+    let done = false;
+    for (let i = 0; i < lines.length && !done; i++) {
+      if (lines[i]!.trim() !== '[[security.test]]') continue;
+      let end = i + 1;
+      while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end++;
+      if (!lines.slice(i, end).some((l) => l.trim() === want)) continue;
+      const at = lines.slice(i, end).findIndex((l) => /^\s*status\s*=/.test(l));
+      if (at < 0) throw new Error(`targets.toml: [[security.test]] ${id} has no status`);
+      lines[i + at] = lines[i + at]!.replace(/(status\s*=\s*)"[^"]*"/, '$1"blocking"');
+      done = true;
+    }
+    if (!done) throw new Error(`targets.toml: no [[security.test]] block with ${want}`);
+  }
+  const text = lines.join('\n');
+  parseTargets(text); // never emit a file the runner cannot read
+  return text;
+}

@@ -8,15 +8,25 @@
 //   HANDSHAKE_INPUT  the Gate run's handshake.json (from its `handshake-input-<attempt>` artifact)
 //   RUN_ID           the Gate run's id (github.event.workflow_run.id)
 //   RUN_CONCLUSION   its conclusion (github.event.workflow_run.conclusion)
+//   CANDIDATE_RUN_ID, CANDIDATE_CONCLUSION
+//                    set when the completed run is a `Gate · security results` run: the release
+//                    candidate run to plan instead (scripts/handshake-security.ts, BT-5433)
+//   SECURITY_RECORD  the candidate's recorded security results, if any (handshake-security.ts)
 //   OUT_DIR          where dispatch.json is written (default: handshake)
 //
-// GITHUB_OUTPUT: sha, status (true/false), context, state, description, dispatch (true/false).
+// Once a security test is `blocking` (targets.toml, this checkout), a release candidate's result
+// folds in its security verdict: absent or mismatched results are `inconclusive` (BT-5433).
+//
+// GITHUB_OUTPUT: sha, run_id, status (true/false), context, state, description, dispatch (true/false).
 // Exits 1 when the input is unusable (no input, a malformed payload): beamtalk hears nothing,
 // so the run must be red and say why.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeOutput } from '../lib/gh-output.ts';
 import { HandshakeInput, planHandshake } from '../lib/handshake.ts';
+import { securityGate } from '../lib/security-results.ts';
+import { loadTargets } from '../lib/targets.ts';
+import { ArtifactPayload, SecurityResultsPayload } from '../schemas/index.ts';
 
 function output(k: string, v: string): void {
   writeOutput(k, v.replace(/[\r\n]/g, ' '));
@@ -34,13 +44,19 @@ try {
   process.exit(1);
 }
 
+const runId = Number(process.env.CANDIDATE_RUN_ID || process.env.RUN_ID);
+const recordPath = process.env.SECURITY_RECORD || '';
+// The record is data the security-results job wrote from a parsed payload; check it again here.
+const record = recordPath && existsSync(recordPath) ? SecurityResultsPayload.parse(JSON.parse(readFileSync(recordPath, 'utf8'))) : undefined;
+const payload = ArtifactPayload.safeParse(input.payload);
 const plan = planHandshake({
   eventName: input.event_name,
   action: input.action,
   payload: input.payload,
   result: input.result,
-  runId: Number(process.env.RUN_ID),
-  runConclusion: process.env.RUN_CONCLUSION || '',
+  runId,
+  runConclusion: process.env.CANDIDATE_CONCLUSION || process.env.RUN_CONCLUSION || '',
+  security: payload.success ? securityGate(loadTargets(), record, payload.data.sha) : undefined,
 });
 
 if (plan.note) console.log(`::warning title=handshake::${cmd(plan.note)}`);
@@ -51,6 +67,7 @@ if (plan.skip) {
   if (plan.error) process.exit(1);
 } else {
   output('sha', plan.sha ?? '');
+  output('run_id', String(runId));
   output('status', plan.status ? 'true' : 'false');
   if (plan.status) {
     output('context', plan.status.context);

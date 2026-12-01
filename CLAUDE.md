@@ -253,20 +253,27 @@ a cookie, TLS or bind check in a public log would be a disclosed vulnerability, 
 
 - **This repository knows only an ID, its category and pass/fail/skip.** The tests are listed in
   `targets.toml` as `[[security.test]]` by ID only (`SEC-D<nn>` distribution, `SEC-L<nn>`
-  leakage), every one landing `incubating`. Nothing graduates them automatically yet (BT-5433):
-  the owner promotes one to `blocking` by hand. The schema refuses any other field
+  leakage), every one landing `incubating`. Like any test, one graduates to `blocking` after 10
+  consecutive green nightlies, counted by the nightly's sha (graduate.yml, BT-5433; a newest
+  night whose results have not arrived yet is pending). The schema refuses any other field
   (`lib/targets.ts` `SecurityTestEntry`). Never add a description of what a test checks: not in
   `targets.toml`, a comment, a commit message, a PR or an issue here.
 - **Results arrive as data.** The private run sends `repository_dispatch` `security-results` with
-  exactly `{run_id, results: {ID: pass|fail|skip}}` (`schemas/dispatch.ts`
-  `SecurityResultsPayload`, strict). gate.yml's `security-results` job checks it against
+  exactly `{run_id, sha, results: {ID: pass|fail|skip}}` (`schemas/dispatch.ts`
+  `SecurityResultsPayload`, strict). **Since BT-5433 the results arrive with the candidate's
+  `sha`** (owner decision, 2026-12-01: the private run echoes it from the payload it was sent).
+  gate.yml's `security-results` job checks it against
   `targets.toml` (`scripts/security-results.ts`): an unlisted or missing ID fails it, a
   `blocking` test that did not pass (a `fail` or a `skip`) fails it, an `incubating` red never
   does. No other gate job runs for that event, and triage.yml skips those runs (their title is
-  `Gate · security results`, with nothing from the payload in it).
-- **They do not gate the promotion handshake yet.** The results arrive in their own Gate run,
-  after the candidate's, and carry no version: a `blocking` security red fails that run but cannot
-  hold back a release. BT-5433 ties them to the candidate first.
+  `Gate · security results`, with nothing from the payload in it). The job records the parsed
+  payload as its `security-results` artifact, the only thing it uploads.
+- **They gate the release handshake by sha, once a security test is `blocking`** (BT-5433,
+  `lib/security-tie.ts`). handshake.yml folds the newest results recorded for the candidate's
+  `sha` into its `uat-gate`: a blocking red or a contract error is `failure`, and absent results
+  are `inconclusive`, never `success`. When the results arrive after the candidate's run completed,
+  their own run's handshake finds the candidate by that sha and sends a fresh `uat-gate`. While
+  every security test is `incubating`, the handshake is unchanged.
 - **The gate starts the private run.** For a `release` or `nightly` `beamtalk-artifact` payload,
   gate.yml's `security-dispatch` job forwards the same payload to the private repository, once
   resolve has verified it. It can never change the gate's result (`continue-on-error` on the job).
