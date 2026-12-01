@@ -57,6 +57,11 @@ on:
         required: false
         type: string
         default: ''
+      sha:
+        description: 'The jamesc/beamtalk commit under test, for triage (BT-5630); empty when unknown'
+        required: false
+        type: string
+        default: ''
     outputs:
       verdict:
         description: 'pass | fail'
@@ -187,6 +192,7 @@ jobs:
           BEAMTALK_UAT_CHANNEL: ${{ inputs.channel }}
           BEAMTALK_UAT_VERSION_LABEL: ${{ inputs.version }}
           BEAMTALK_UAT_TAG: ${{ inputs.tag }}
+          BEAMTALK_UAT_SHA: ${{ inputs.sha }}
         run: npx tsx scripts/perf-report.ts
 
       # triage.yml (BT-5309) files Bugs from `report-*` artifacts: one per perf leg, shaped like

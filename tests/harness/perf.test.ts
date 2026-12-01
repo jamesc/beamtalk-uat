@@ -509,3 +509,12 @@ test('replTimings measures start-up and an eval round trip from the REPL output'
     await done();
   }
 });
+
+test('a perf triage leg carries the candidate sha when the report job has it (BT-5630)', () => {
+  const inputs: PerfLegInput[] = [{ leg: LEG, report: perfReport(), records: records() }];
+  const r = buildPerfReport(inputs, loadTargets(), GATED);
+  const [t] = perfTriageLegs(inputs, r, { channel: 'nightly', version: '0.7.0-nightly+abc1234', tag: 'nightly', sha: 'c'.repeat(40) });
+  expect((t!.gate as { toolchain: { sha?: string } }).toolchain.sha).toBe('c'.repeat(40));
+  const [u] = perfTriageLegs(inputs, r, { channel: 'nightly' });
+  expect((u!.gate as { toolchain: { sha?: string } }).toolchain.sha).toBeUndefined();
+});

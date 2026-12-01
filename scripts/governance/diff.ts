@@ -3,7 +3,7 @@
 //
 // OWNER-GATED (ADR 0154 § 2). Git plumbing and the report text for the tripwire.
 import { execFileSync } from 'node:child_process';
-import { analyze, BENCH_FILE, parseDiff, WATCHED, type Violation } from './rules.ts';
+import { analyze, BENCH_FILE, parseDiff, TRIAGE_FILE, WATCHED, type Violation } from './rules.ts';
 
 const git = (repo: string, args: string[]): string =>
   execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -23,6 +23,8 @@ export function violationsBetween(repo: string, base: string, head: string): Vio
     changes: parseDiff(diff),
     benchBase: show(repo, base, BENCH_FILE),
     benchHead: show(repo, head, BENCH_FILE),
+    triageBase: show(repo, base, TRIAGE_FILE),
+    triageHead: show(repo, head, TRIAGE_FILE),
   });
 }
 

@@ -78,7 +78,7 @@ writeFileSync(
   join(out, 'perf-report.json'),
   JSON.stringify({ verdict: r.verdict, complete: r.complete, breaches: r.breaches, rows: r.rows.map((x) => ({ ...x.record, problems: x.problems })) }, null, 2),
 );
-for (const t of perfTriageLegs(inputs, r, { channel: process.env.BEAMTALK_UAT_CHANNEL || null, version: process.env.BEAMTALK_UAT_VERSION_LABEL || undefined, tag: process.env.BEAMTALK_UAT_TAG || undefined })) {
+for (const t of perfTriageLegs(inputs, r, { channel: process.env.BEAMTALK_UAT_CHANNEL || null, version: process.env.BEAMTALK_UAT_VERSION_LABEL || undefined, tag: process.env.BEAMTALK_UAT_TAG || undefined, sha: process.env.BEAMTALK_UAT_SHA || undefined })) {
   const dir = join(out, 'triage', t.dir, 'test-results');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'report.json'), JSON.stringify(t.report));

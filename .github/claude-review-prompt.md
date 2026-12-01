@@ -150,7 +150,7 @@ real service ever receives an injection payload).
 GOVERNANCE TRIPWIRE (`governance.yml`, `scripts/governance/**`) — a tripwire, not proof.
 It diffs `tests/**` and `lib/**` and fails, pending an owner APPROVED review on the head SHA,
 if a PR deletes a line with `expect(` or `.parse(`, deletes a `test(` or `step(` block, adds
-`.skip`/`.fixme`/`.only`, or changes the constants in `lib/bench.ts`. A determined refactor
+`.skip`/`.fixme`/`.only`, or changes the constants in `lib/bench.ts` or `lib/triage.ts`. A determined refactor
 can evade it, so YOU are the other half of the gate: when a diff does the same thing in a
 different shape (an assertion moved into a helper that no longer asserts, a `.parse(`
 replaced by a cast, an `expect` made unconditional-true, a step wrapped in a try/catch that

@@ -40,7 +40,7 @@ on:
         type: string
         default: ''
       status-ref:
-        description: 'The jamesc/beamtalk commit (full or short sha) the status goes on'
+        description: 'The jamesc/beamtalk commit under test (full or short sha): the status goes on it when status-context is set, and triage uses it as the candidate (BT-5599, BT-5630)'
         required: false
         type: string
         default: ''

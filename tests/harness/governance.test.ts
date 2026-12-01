@@ -260,3 +260,29 @@ test('AGENTS.md carries the same rules 1 to 5 as CLAUDE.md, verbatim', () => {
   const first = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8').indexOf('## ');
   expect(readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8').indexOf('## The rules')).toBe(first);
 });
+
+// ── BT-5630: triage's filing constants are governed like lib/bench.ts's ────────────────
+
+const TRIAGE = `// triage
+export const UNKNOWN_FIX_GRACE_DAYS = 3;
+const MAX_DUPLICATE_HOPS = 5;
+export function decide(): number {
+  return 1;
+}
+`;
+
+test('changing a lib/triage.ts constant (the unknown-fix grace period, the duplicate hops) fires; comments and functions do not (BT-5630)', () => {
+  const t = (head: string) => fixture({ 'lib/triage.ts': TRIAGE }, { 'lib/triage.ts': head });
+  expect(t(TRIAGE.replace('GRACE_DAYS = 3', 'GRACE_DAYS = 0'))).toEqual(['changed-triage-constant']);
+  expect(t(TRIAGE.replace('HOPS = 5', 'HOPS = 1'))).toEqual(['changed-triage-constant']);
+  expect(t(TRIAGE.replace('export const UNKNOWN_FIX_GRACE_DAYS = 3;\n', ''))).toEqual(['changed-triage-constant']);
+  expect(t(TRIAGE.replace('// triage', '// triage policy'))).toEqual([]);
+  expect(t(TRIAGE.replace('return 1;', 'return 2;'))).toEqual([]);
+});
+
+test('the real lib/triage.ts: UNKNOWN_FIX_GRACE_DAYS and MAX_DUPLICATE_HOPS are among the watched constants (BT-5630)', async () => {
+  const { governedConstants, TRIAGE_FILE } = await import('../../scripts/governance/rules.ts');
+  expect(TRIAGE_FILE).toBe('lib/triage.ts');
+  const watched = governedConstants(readFileSync(join(ROOT, TRIAGE_FILE), 'utf8'));
+  expect([...watched.keys()]).toEqual(expect.arrayContaining(['UNKNOWN_FIX_GRACE_DAYS', 'MAX_DUPLICATE_HOPS', 'CLOSED_STATES']));
+});

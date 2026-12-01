@@ -512,3 +512,60 @@ test('the grace period applies whichever lookup fails: a KNOWN fix whose ancestr
     expect(await run(redsOn(), linear, ctx(outage)), completedAt).toMatchObject([{ kind }]);
   }
 });
+
+// ───────────────────────────── BT-5630 ─────────────────────────────
+
+test('a comment that NEGATES the fix ("not fixed by <sha>", "isn\'t fixed in <sha>") never names it (BT-5630)', async () => {
+  for (const text of ['Turns out this is not fixed by 6e0b18c, still broken.', "Reopening: isn't fixed in 1234abcd on main.", 'Was NOT fixed by 6e0b18c', 'never fixed in 1234abcd', "wasn't fixed by 6e0b18c"]) {
+    const linear = new FakeLinear();
+    const done = linear.seed('BT-5395', 'completed', { comments: [text] });
+    const gh = new FakeGitHub();
+    expect(await run(redsOn(), linear, ctx(gh)), text).toMatchObject([{ kind: 'commented' }]);
+    expect(gh.calls, text).toEqual([]);
+    expect(done.comments[0], text).toContain('fix commit unknown');
+  }
+  // a plain "fixed by" still names it
+  const l = new FakeLinear();
+  l.seed('BT-5395', 'completed', { comments: ['Fixed by 6e0b18c.'] });
+  const g = new FakeGitHub({}, { [`6e0b18c...${CANDIDATE}`]: true });
+  expect(await run(redsOn(), l, ctx(g))).toMatchObject([{ kind: 'created' }]);
+});
+
+test('gate.yml hands the candidate sha to J9 (report.yml status-ref) and perf (perf.yml sha); resolve outputs it (BT-5630)', () => {
+  const root = join(import.meta.dirname, '..', '..');
+  const read = (...p: string[]) => readFileSync(join(root, ...p), 'utf8');
+  expect(read('scripts', 'resolve.ts')).toMatch(/output\('sha', manifest\.sha \?\? ''\)/);
+  const gate = read('.github', 'workflows', 'gate.yml');
+  expect(gate).toMatch(/^\s+sha: \$\{\{ steps\.resolve\.outputs\.sha \}\}$/m);
+  const j9 = gate.slice(gate.indexOf('uses: ./.github/workflows/report.yml'));
+  expect(j9.slice(0, j9.indexOf('\n\n'))).toMatch(/status-ref: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
+  const perf = gate.slice(gate.indexOf('uses: ./.github/workflows/perf.yml'));
+  expect(perf.slice(0, perf.indexOf('\n\n'))).toMatch(/\n\s+sha: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
+  // no status is posted from gate.yml's J9 report: that needs a status-context too
+  expect(read('.github', 'workflows', 'report.yml')).toMatch(/if: inputs\.status-context != '' && inputs\.status-ref != ''/);
+  const perfYml = read('.github', 'workflows', 'perf.yml');
+  expect(perfYml).toMatch(/\n {6}sha:\n/);
+  expect(perfYml).toMatch(/BEAMTALK_UAT_SHA: \$\{\{ inputs\.sha \}\}/);
+  expect(read('scripts', 'perf-report.ts')).toContain('sha: process.env.BEAMTALK_UAT_SHA || undefined');
+});
+
+test('negation, the cases a reviewer found: a denied URL, a newer denial of an older fix, more phrasings; a confirming "not seen since fixed" is still a fix (BT-5630)', async () => {
+  const pick = async (comments: string[], links: string[] = []) => (await triage.fixCommits({ links, comments }, 'jamesc/beamtalk', new FakeGitHub())).commits;
+  // a negated commit URL, with or without its scheme or markdown
+  expect(await pick(['Not fixed by https://github.com/jamesc/beamtalk/commit/abc1234def'])).toEqual([]);
+  expect(await pick(['Not fixed by [this](https://github.com/jamesc/beamtalk/commit/abc1234def)'])).toEqual([]);
+  // a later URL in the same comment is still read when the first is denied
+  expect(await pick(['not fixed by https://github.com/jamesc/beamtalk/commit/aaaaaaa; real fix https://github.com/jamesc/beamtalk/commit/bbbbbbb'])).toEqual(['bbbbbbb']);
+  // newest first: a newer denial disowns the older "Fixed by" of the same commit
+  expect(await pick(['Reopening: not fixed by abc1234, still broken', 'Fixed by abc1234.'])).toEqual([]);
+  expect(await pick(['Reopening: not fixed by abc1234567890, still broken', 'Fixed by abc1234.'])).toEqual([]);
+  // ...but not another commit an older comment names
+  expect(await pick(['not fixed by abc1234', 'Fixed by def5678.'])).toEqual(['def5678']);
+  // more ways to deny
+  for (const text of ["hasn't been fixed by abc1234", 'isn’t fixed in abc1234', "didn't get fixed by abc1234", 'cannot be fixed by abc1234', "won't be fixed by abc1234", 'not yet fixed in abc1234'])
+    expect(await pick([text]), text).toEqual([]);
+  // a "not" that does not deny the fix
+  expect(await pick(['Not seen since fixed in abc1234.'])).toEqual(['abc1234']);
+  expect(await pick(['Not reproducible since fixed by abc1234'])).toEqual(['abc1234']);
+  expect(await pick(['Knot: fixed by abc1234'])).toEqual(['abc1234']);
+});
