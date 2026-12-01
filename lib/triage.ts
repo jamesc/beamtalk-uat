@@ -375,8 +375,9 @@ export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'f
 
 export type Outcome =
   | { kind: 'created'; red: Red; issue: LinearIssue }
-  | { kind: 'commented'; red: Red; issue: LinearIssue }
-  | { kind: 'noop'; red: Red; issue: LinearIssue }
+  /** `via`: which match absorbed the red (BT-5449); absent for an outcome made before it. */
+  | { kind: 'commented'; red: Red; issue: LinearIssue; via?: 'linked' | 'fingerprint' | 'test' }
+  | { kind: 'noop'; red: Red; issue: LinearIssue; via?: 'linked' | 'fingerprint' | 'test' }
   | { kind: 'skipped'; red: Red; reason: string }
   | { kind: 'rerun'; reds: Red[] }
   /** Linear refused this one; the rest of the plan still ran. */
@@ -499,7 +500,7 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
   }
   const open = d.issue;
   const rt = runToken(ctx, red);
-  if (open.description?.includes(rt) || (await linear.hasComment(open.id, rt))) return { kind: 'noop', red, issue: open };
+  if (open.description?.includes(rt) || (await linear.hasComment(open.id, rt))) return { kind: 'noop', red, issue: open, via: d.via };
   await linear.addComment(open.id, commentFor(red, ctx, d));
   // A package issue filed since the Bug was created corrects its stale "NOT filed" note.
   // Only real links, and each once (a token per link), never "NOT filed" text.
@@ -507,7 +508,16 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
     const tok = `uat-related-${createHash('sha256').update(r).digest('hex').slice(0, 12)}`;
     if (!(await linear.hasComment(open.id, tok))) await linear.addComment(open.id, `Related: ${r}\n\n${tok}`);
   }
-  return { kind: 'commented', red, issue: open };
+  return { kind: 'commented', red, issue: open, via: d.via };
+}
+
+/**
+ * Whether a red gets no analysis note (BT-5449): postAnalyses finds the Bug by the red's
+ * `uat-fp-` token, which a Bug reached through a link or the same-test marker does not
+ * carry, so a note would never be posted. An exact repeat (`fingerprint`) still gets one.
+ */
+export function skipsAnalysis(o: Outcome): boolean {
+  return (o.kind === 'commented' || o.kind === 'noop') && (o.via === 'linked' || o.via === 'test');
 }
 
 /**

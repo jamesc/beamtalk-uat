@@ -328,8 +328,30 @@ test('a dry run whose lookup fails reports it and never errors', async () => {
   expect(out).toMatchObject([{ kind: 'skipped', reason: expect.stringContaining('could not check (Linear HTTP 503)') }]);
 });
 
-test('no analysis note is prepared for a red that only commented on an existing Bug', () => {
-  expect(readFileSync(join(ROOT, 'scripts', 'triage', 'run.ts'), 'utf8')).toMatch(/if \(landedOnExisting\.has\(a\.red\.fingerprint\)\) continue;/);
+test('the analysis note is skipped only where it could never be posted: linked or same-test, not an exact repeat', async () => {
+  // exact repeat on a later run: the Bug carries this red's uat-fp- token, so the note is posted
+  const linear = new FakeLinear();
+  const [red] = redsOn();
+  const first = await run([red!], linear);
+  expect(first).toMatchObject([{ kind: 'created' }]);
+  expect(triage.skipsAnalysis(first[0]!)).toBe(false);
+  const repeat = await run([red!], linear, ctx({ runId: 101 }));
+  expect(repeat).toMatchObject([{ kind: 'commented', via: 'fingerprint' }]);
+  expect(triage.skipsAnalysis(repeat[0]!)).toBe(false);
+  expect(await triage.postAnalyses(linear, [{ fingerprint: red!.fingerprint, text: 'note' }], 101)).toEqual([{ fingerprint: red!.fingerprint, posted: true }]);
+  // another leg (same-test marker): that Bug lacks the new fingerprint, so no note is prepared
+  const mac = redsOn(loadTargets(), MAC)[0]!;
+  const other = await run([mac], linear, ctx({ runId: 101 }));
+  expect(other).toMatchObject([{ kind: 'commented', via: 'test' }]);
+  expect(triage.skipsAnalysis(other[0]!)).toBe(true);
+  // linked open issue: no note either
+  const l2 = new FakeLinear();
+  l2.seed('BT-5371', 'backlog');
+  const linked = await run(redsOn(withLinks('BT-5371')), l2);
+  expect(linked).toMatchObject([{ kind: 'commented', via: 'linked' }]);
+  expect(triage.skipsAnalysis(linked[0]!)).toBe(true);
+  // run.ts drops exactly those reds' notes
+  expect(readFileSync(join(ROOT, 'scripts', 'triage', 'run.ts'), 'utf8')).toContain('outcomes.filter(skipsAnalysis)');
 });
 
 test('the CLI dry run (no LINEAR_API_KEY) prints "would comment on BT-n" for a linked test', () => {
