@@ -121,6 +121,13 @@ test('a green leg yields no reds; a report error is infra; an unlisted test is a
   expect(extractReds(unlisted, targets, LEG, 1)).toMatchObject([{ cls: 'harness', status: 'unlisted' }]);
 });
 
+test('a global timeout is a harness red (a leg budget), never infra: a re-run would hit the same wall (BT-5424)', () => {
+  const timeout: DetailedReport = { suites: [], errors: [{ message: 'Timed out waiting 1500s for the test suite to run' }] };
+  const reds = extractReds(timeout, targets, LEG, 1);
+  expect(reds).toMatchObject([{ cls: 'harness', status: 'leg' }]);
+  expect(planTriage(reds.map((r) => ({ ...r, flaky: false })), { attempt: 1 }).map((x) => x.kind)).toEqual(['file']);
+});
+
 test('plan: superseded files nothing; infra re-runs once then notifies; the rest files', () => {
   const base = attemptOne()[0]!;
   const as = (cls: Red['cls'], flaky = false) => ({ ...base, cls, flaky, fingerprint: `${cls}${flaky}`.padEnd(16, '0') });

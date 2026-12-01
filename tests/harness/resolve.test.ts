@@ -178,7 +178,8 @@ test.describe('matrix', () => {
 
   test('nightly: the per-target OTP assignment of ADR § 3', async () => {
     const legs = buildMatrix(await manifestFor('nightly', TARGET_NAMES), loadTargets());
-    const key = legs.map((l) => `${l.target}@${l.otp}${l.grep ? ` ${l.grep}` : ''}`).sort();
+    // The OTP assignment is per (target, role); a sharded leg repeats it once per shard (BT-5424).
+    const key = [...new Set(legs.map((l) => `${l.target}@${l.otp}${l.grep ? ` ${l.grep}` : ''}`))].sort();
     expect(key).toEqual(
       [
         'linux-x86_64@28',
@@ -192,6 +193,11 @@ test.describe('matrix', () => {
     expect(legs.find((l) => l.target === 'macos-x86_64')?.runner).toBe('macos-15-intel');
     expect(legs.find((l) => l.target === 'windows-x86_64')?.runner).toBe('windows-2022');
     expect(legs.find((l) => l.target === 'linux-x86_64')?.runner).toBe('ubuntu-24.04');
+  });
+
+  test('windows is sharded so its leg fits the global timeout (BT-5424)', async () => {
+    const legs = buildMatrix(await manifestFor('nightly', TARGET_NAMES), loadTargets()).filter((l) => l.target === 'windows-x86_64');
+    expect(legs.map((l) => `${l.shard}/${l.shards}`)).toEqual(Array.from({ length: 12 }, (_, i) => `${i + 1}/12`));
   });
 
   test('an OTP window bump in the payload needs no uat edit', async () => {

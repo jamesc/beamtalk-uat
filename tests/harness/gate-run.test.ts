@@ -13,6 +13,7 @@ import {
   legResultArtifact,
   LegResultFile,
   parseLegResultArtifact,
+  renderLeg,
   runVerdict,
   type PlannedLeg,
   type PlaywrightReport,
@@ -132,6 +133,47 @@ test('a skipped blocking test fails the gate', () => {
 test('a planned leg with no result, or a report error, is inconclusive', () => {
   expect(run([leg(LINUX, report({}))]).result).toBe('inconclusive');
   expect(run([leg(LINUX, report({}, {}, ['worker crashed'])), leg(MAC, report({}))]).result).toBe('inconclusive');
+});
+
+const GLOBAL_TIMEOUT = '\u001b[31mTimed out waiting 1500s for the test suite to run\u001b[39m';
+
+/** What Playwright writes when globalTimeout stops a run: the test never started (no results). */
+function timedOut(notStarted: Array<'blocking one' | 'incubating one' | 'advisory one'>): PlaywrightReport {
+  const r = report({}, {}, [GLOBAL_TIMEOUT]);
+  for (const spec of r.suites![0]!.specs!) {
+    if (notStarted.includes(spec.title as 'blocking one')) spec.tests![0] = { status: 'skipped', results: [] } as never;
+  }
+  return r;
+}
+
+test('a leg that hit its global timeout with tests not run is a loud FAILURE, not inconclusive (BT-5424)', () => {
+  // Only an incubating test never started, so no blocking test is "skipped": before BT-5424
+  // this was an `infra` report error, i.e. inconclusive, and coverage went missing quietly.
+  const res = evaluateLeg(timedOut(['incubating one']), targets, { target: 'linux-x86_64', otp: 'min' });
+  expect(res.verdict).toBe('fail');
+  expect(res.global_timeout).toBe(true);
+  expect(res.not_started).toEqual(['cli/a.test.ts::incubating one']);
+  const v = run([leg(LINUX, timedOut(['incubating one'])), leg(MAC, report({}))]);
+  expect(v.result).toBe('failure');
+  expect(v.failures.join('\n')).toMatch(/global timeout.*1 test did not run.*incubating one/s);
+  // The summary names it as an error annotation.
+  expect(renderLeg(res).commands.join('\n')).toMatch(/::error title=global timeout/);
+});
+
+test('a test interrupted by the timeout (only `interrupted` results) counts as not run', () => {
+  const r = timedOut([]);
+  r.suites![0]!.specs![1]!.tests![0] = { status: 'skipped', results: [{ status: 'interrupted' }] } as never;
+  expect(evaluateLeg(r, targets, { target: 'linux-x86_64', otp: 'min' }).not_started).toEqual(['cli/a.test.ts::incubating one']);
+});
+
+test('a global timeout fails the gate even when every test that started passed', () => {
+  expect(run([leg(LINUX, timedOut([])), leg(MAC, report({}))]).result).toBe('failure');
+});
+
+test('a result written before BT-5424 (no global_timeout field) reads as not timed out', () => {
+  const old = LegResultFile.parse({ target: 'linux-x86_64', otp: 'min', blocking_failures: [], blocking_not_run: [], unlisted: [], errors: [] });
+  expect(old.global_timeout).toBe(false);
+  expect(old.not_started).toEqual([]);
 });
 
 test('a malformed or mislabelled leg result, or a failed resolve, fails the gate', () => {

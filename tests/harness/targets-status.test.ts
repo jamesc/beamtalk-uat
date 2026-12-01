@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectResults, evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
+import type { GateResult } from '../../lib/gate-result.ts';
 import { applyGraduations, findGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
 import { ISOLATED_SUITES, LISTED_PROJECTS, parseTargets } from '../../lib/targets.ts';
 
@@ -145,7 +146,7 @@ function nightly(n: number, mut: (i: number) => { alphaLinux?: 'passed' | 'faile
     const m = mut(i);
     const id = 'smoke/a.test.ts::alpha';
     const leg = (target: 'linux-x86_64' | 'macos-arm64', otp: 'min' | 'max', o: 'passed' | 'failed') => ({
-      target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], advisory_failures: [], unlisted: [], blocking_not_run: [], errors: [], results: { [id]: o },
+      target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], advisory_failures: [], unlisted: [], blocking_not_run: [], errors: [], global_timeout: false, not_started: [], results: { [id]: o },
     });
     return { runId: 1000 - i, legs: [leg('linux-x86_64', 'min', m.alphaLinux ?? 'passed'), leg('macos-arm64', 'max', m.alphaMac ?? 'passed')] };
   });
@@ -199,6 +200,17 @@ test('shards of one leg merge, and a failure in any shard wins', () => {
   expect(merged).toHaveLength(2);
   expect(merged.find((l) => l.target === 'linux-x86_64')!.results['smoke/a.test.ts::alpha']).toBe('failed');
 });
+test('merging shards keeps a timeout of ANY shard and every shard\'s not-started tests (BT-5424)', () => {
+  const leg = (o: Partial<GateResult>) =>
+    ({ target: 'linux-x86_64', otp: 'min', verdict: 'pass', blocking_failures: [], incubating_failures: [], advisory_failures: [], unlisted: [], blocking_not_run: [], errors: [], global_timeout: false, not_started: [], results: {}, ...o }) as GateResult;
+  const [m] = mergeLegs([leg({}), leg({ verdict: 'fail', global_timeout: true, not_started: ['x::a'] }), leg({ not_started: ['x::b'] })]);
+  expect(m!.global_timeout).toBe(true);
+  expect(m!.not_started).toEqual(['x::a', 'x::b']);
+  // an artifact written before BT-5424 has neither field
+  const old = { ...leg({}), global_timeout: undefined, not_started: undefined } as unknown as GateResult;
+  expect(mergeLegs([old, leg({})])[0]!.global_timeout).toBe(false);
+});
+
 
 // ── Rendering an untrusted report (the J9 report job, ADR § 7) ──────────────
 

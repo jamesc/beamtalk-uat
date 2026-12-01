@@ -17,6 +17,7 @@
 import { createHash } from 'node:crypto';
 import { TargetName as TargetNameSchema, type TargetName } from '../schemas/index.ts';
 import { PUBLIC_CLASSES, classify, normaliseError, type Annotation, type FailureClass } from './classify.ts';
+import { GLOBAL_TIMEOUT_ERROR } from './gate-result.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
 
 // ───────────────────────────── reds ─────────────────────────────
@@ -161,8 +162,11 @@ export function extractReds(report: DetailedReport, targets: TargetsFile, leg: L
   for (const top of report.suites ?? []) walk(top, top.file ?? top.title ?? '', []);
   // Leg-level problems that are not a test: a crashed worker or setup failure is the
   // runner's fault until shown otherwise (`infra`: one re-run, then the owner is told).
+  // A globalTimeout (BT-5424) is the leg's budget, not the runner: a re-run hits the same wall,
+  // so it is `harness` (filed in this repo), never `infra`.
   for (const e of report.errors ?? []) {
-    reds.push(makeRed(leg, attempt, { test: 'gate::report error', step: '', errorMessage: e.message ?? 'unknown error', cls: 'infra', status: 'leg' }));
+    const cls = GLOBAL_TIMEOUT_ERROR.test(e.message ?? '') ? 'harness' : 'infra';
+    reds.push(makeRed(leg, attempt, { test: 'gate::report error', step: '', errorMessage: e.message ?? 'unknown error', cls, status: 'leg' }));
   }
   return reds;
 }
