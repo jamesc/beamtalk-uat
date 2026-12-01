@@ -95,11 +95,25 @@ jobs:
           BEAMTALK_UAT_VERSION: edge
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run install-toolchain
+      # Playwright's exit code is NOT the result (ADR 0154 § 10): as in gate.yml and fast-set.yml,
+      # the gate-result step decides, so an incubating red never fails this required check and a
+      # blocking red always does (owner, BT-5642 #2). Playwright clears test-results/ on each run,
+      # so the smoke report is kept aside for its own gate-result step.
       - name: Smoke
         if: steps.prep.outputs.skipped != 'true'
         env:
           CI: 'true'
-        run: npx playwright test --project=smoke --trace off
+        run: |
+          npx playwright test --project=smoke --trace off || echo "playwright exited $? -- the gate result step decides"
+          cp test-results/report.json "$RUNNER_TEMP/smoke-report.json" || true
+      - name: Smoke gate result (blocking reds fail; incubating reds do not)
+        if: steps.prep.outputs.skipped != 'true'
+        env:
+          BEAMTALK_UAT_TARGET: linux-x86_64
+          BEAMTALK_UAT_OTP_ROLE: min
+          BEAMTALK_UAT_CHANNEL: edge
+          BEAMTALK_UAT_TEST_DIRS: smoke
+        run: npx tsx scripts/governance/gate-result.ts "$RUNNER_TEMP/smoke-report.json" "$RUNNER_TEMP/smoke-gate-result.json"
       # The fast-set journeys (J4 today) against edge too, so a harness change to the
       # journey libs meets a real toolchain before merge. Only `@fast`: the slow,
       # network-heavy journeys run in the gate, not on every PR.
@@ -107,7 +121,15 @@ jobs:
         if: steps.prep.outputs.skipped != 'true'
         env:
           CI: 'true'
-        run: npx playwright test --project=journeys --grep @fast --grep-invert @thirdparty --trace off
+        run: npx playwright test --project=journeys --grep @fast --grep-invert @thirdparty --trace off || echo "playwright exited $? -- the gate result step decides"
+      - name: Fast-set journeys gate result (blocking reds fail; incubating reds do not)
+        if: steps.prep.outputs.skipped != 'true'
+        env:
+          BEAMTALK_UAT_TARGET: linux-x86_64
+          BEAMTALK_UAT_OTP_ROLE: min
+          BEAMTALK_UAT_CHANNEL: edge
+          BEAMTALK_UAT_TEST_DIRS: journeys
+        run: npx tsx scripts/governance/gate-result.ts
       - name: Upload report on failure
         if: failure()
         uses: actions/upload-artifact@v5
