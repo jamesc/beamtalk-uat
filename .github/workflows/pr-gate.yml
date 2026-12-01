@@ -19,8 +19,8 @@
 # a caller granting only `contents: read` would fail to start. A local bundle can never be
 # superseded, so this one needs no write permission at all. fast-set.yml and gate.yml also check
 # out `github.repository`, which in a called workflow is the caller's. gate.yml is also being
-# changed by other work (Windows sharding). The gate commands below are the same as fast-set's;
-# tests/harness/workflow.test.ts pins both.
+# changed by other work (Windows sharding). The gate commands below match fast-set's except that
+# this one also excludes `@install` (J1 and J8 do not run here); tests/harness/workflow.test.ts pins both.
 #
 # Isolation: `contents: read` on every job, no secrets (GITHUB_TOKEN is the caller's automatic
 # token, read-only here), no caches (a called job would write the caller's cache scope), and

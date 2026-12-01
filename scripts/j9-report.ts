@@ -13,6 +13,7 @@
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { writeOutput } from '../lib/gh-output.ts';
 import { buildJ9Report, legArtifact, legSuite, statusFor, triageLegs, type LegInput } from '../lib/j9-report.ts';
 import { loadTargets } from '../lib/targets.ts';
 import { TargetName } from '../schemas/index.ts';
@@ -44,8 +45,7 @@ function readData(path: string): string | undefined {
 }
 
 function output(k: string, v: string): void {
-  console.log(`${k}=${v}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+  writeOutput(k, v);
 }
 
 const matrix = Matrix.parse(JSON.parse(process.env.J9_MATRIX ?? '{"include":[]}'));

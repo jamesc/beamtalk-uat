@@ -17,6 +17,7 @@
 // fails the job unless the result is success, so the output is always set for the handshake.
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeOutput } from '../lib/gh-output.ts';
 import { LegResultFile, parseLegResultArtifact, runVerdict, type PlannedLeg, type RunInputs } from '../lib/gate-result.ts';
 import { TargetName } from '../schemas/index.ts';
 import { ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../lib/targets.ts';
@@ -24,8 +25,7 @@ import { ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../lib/targets
 const targets = loadTargets();
 
 function output(k: string, v: string): void {
-  console.log(`${k}=${v}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+  writeOutput(k, v);
 }
 function summary(md: string): void {
   console.log(md);
