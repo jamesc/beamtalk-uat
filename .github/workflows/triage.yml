@@ -246,8 +246,13 @@ jobs:
             prev=()
             lease="--force-with-lease=${branch}:"
             if git fetch -q --depth=1 "$url" "$branch" 2>/dev/null; then
-              git show FETCH_HEAD:targets.toml > prev.toml && prev=(prev.toml)
               lease="--force-with-lease=${branch}:$(git rev-parse FETCH_HEAD)"
+              # Carry the branch's links only while its PR is open. A closed bot PR was
+              # rejected (BT-5449: #58 linked only duplicates), so start again from main.
+              open_prs=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?head=${GITHUB_REPOSITORY_OWNER}:${branch}&state=open" --jq length)
+              if [ "$open_prs" != "0" ]; then
+                git show FETCH_HEAD:targets.toml > prev.toml && prev=(prev.toml)
+              fi
             fi
             npx tsx scripts/triage/link.ts triage-out/links.json "${prev[@]}"
             if git diff --quiet -- targets.toml; then echo "nothing to link"; exit 0; fi

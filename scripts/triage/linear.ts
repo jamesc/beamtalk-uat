@@ -3,7 +3,7 @@
 //
 // The real Linear client for triage (GraphQL over fetch). The key comes from the
 // LINEAR_API_KEY secret, which only the triage job sees. Everything is scoped to team BT.
-import type { LinearClient, LinearIssue, NewIssue } from '../../lib/triage.ts';
+import type { IssueState, LinearClient, LinearIssue, NewIssue } from '../../lib/triage.ts';
 
 const ENDPOINT = 'https://api.linear.app/graphql';
 const TEAM_KEY = 'BT';
@@ -50,10 +50,29 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
   return {
     async findOpenByToken(token): Promise<LinearIssue | null> {
       const r = await gql<{ issues: { nodes: LinearIssue[] } }>(
-        `query($k:String!,$t:String!){issues(first:1,filter:{team:{key:{eq:$k}},description:{contains:$t},state:{type:{nin:["completed","canceled"]}}}){nodes{id identifier url description}}}`,
+        `query($k:String!,$t:String!){issues(first:1,filter:{team:{key:{eq:$k}},description:{contains:$t},state:{type:{nin:["completed","canceled","duplicate"]}}}){nodes{id identifier url description}}}`,
         { k: TEAM_KEY, t: token },
       );
       return r.issues.nodes[0] ?? null;
+    },
+    // BT-5449: a linked issue's state, and for a Duplicate the issue it duplicates (the
+    // `duplicate` relation this issue holds points at the canonical one).
+    async getIssue(identifier): Promise<IssueState | null> {
+      type Row = { id: string; identifier: string; url: string; state: { type: string; name: string }; relations: { nodes: Array<{ type: string; relatedIssue: { identifier: string } | null }> } };
+      let r: { issue: Row | null };
+      try {
+        r = await gql<{ issue: Row | null }>(
+          `query($id:String!){issue(id:$id){id identifier url state{type name} relations{nodes{type relatedIssue{identifier}}}}}`,
+          { id: identifier },
+        );
+      } catch (e) {
+        if (/not found/i.test((e as Error).message)) return null;
+        throw e;
+      }
+      if (!r.issue) return null;
+      const { state, relations, ...issue } = r.issue;
+      const dup = relations.nodes.find((n) => n.type === 'duplicate' && n.relatedIssue)?.relatedIssue?.identifier ?? null;
+      return { issue: { ...issue, stateType: state.type }, stateType: state.type, stateName: state.name, duplicateOf: dup };
     },
     async createIssue(i: NewIssue): Promise<LinearIssue> {
       const labelIds = await Promise.all(i.labels.map(labelId));

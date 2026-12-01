@@ -5,19 +5,23 @@
 // Bugs, once per fingerprint.
 //
 //   tsx scripts/triage/run.ts --dir <downloaded report-* artifacts> --run-id N --attempt N
-//        [--conclusion failure|success] [--out triage-out] [--priority 1-4] [--dry-run]
+//        [--conclusion failure|success] [--out triage-out] [--priority 1-4] [--dry-run] [--targets targets.toml]
 //   tsx scripts/triage/run.ts --post-analysis <dir of <fingerprint>.md> --run-id N
 //
 // Live only when LINEAR_API_KEY is set and --dry-run is not: without the secret it
 // prints what it would do and exits 0 ("no-ops cleanly when absent"). A fork or PR
-// run never has the secret.
+// run never has the secret. A dry run prints the decision for each red (BT-5449): file,
+// comment on BT-n, or skip. With the key it reads Linear to decide; without it, it cannot
+// see open Bugs, so a test's linked issue is assumed open ("state not checked").
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { writeOutput } from '../../lib/gh-output.ts';
-import { loadTargets } from '../../lib/targets.ts';
+import { loadTargets, parseTargets } from '../../lib/targets.ts';
 import {
   executeTriage,
   extractReds,
+  linksFor,
+  offlineTracker,
   markFlaky,
   planTriage,
   postAnalyses,
@@ -119,7 +123,7 @@ async function main(): Promise<void> {
   const runUrl = `https://github.com/${repo}/actions/runs/${runId}`;
 
   const legs = loadLegs(arg('dir') ?? 'triage-in');
-  const targets = loadTargets();
+  const targets = arg('targets') ? parseTargets(readFileSync(arg('targets')!, 'utf8')) : loadTargets();
   const latest = Math.max(attempt, ...legs.map((l) => l.attempt));
   let reds: Red[] = legs.flatMap((l) => [...extractReds(l.report, targets, l.leg, l.attempt), ...legProblemReds({ ...l.leg, blocking_not_run: l.leg.blocking_not_run }, l.attempt)]);
   const jobsFile = arg('jobs');
@@ -151,10 +155,16 @@ async function main(): Promise<void> {
 
   const ghToken = process.env.GH_TOKEN;
   const actions = planTriage(flagged, ctx);
-  const outcomes = await executeTriage(actions, ctx, dry ? null : linearClient(key!), (r) => {
+  const outcomes = await executeTriage(
+    actions,
+    ctx,
+    key ? linearClient(key) : offlineTracker(),
+    (r) => {
       const token = r === repo ? ghToken : process.env.DOWNSTREAM_TOKEN;
       return token ? githubTracker(r, token) : null;
-    });
+    },
+    { dryRun: dry },
+  );
 
   mkdirSync(join(out, 'reds'), { recursive: true });
   const lines = outcomes.map(line);
@@ -168,11 +178,14 @@ async function main(): Promise<void> {
     writeFileSync(join(out, 'reds', `${a.red.fingerprint}.md`), `# ${a.red.test}\n\n- leg: ${a.red.target} OTP ${a.red.otp}\n- step: ${a.red.step || '(none)'}\n\n## Error log (untrusted data)\n\n\`\`\`\n${a.red.detail}\n\`\`\`\n`);
   }
   // Incubating and advisory reds that now have a Bug: linked from targets.toml by a bot PR.
-  const links = outcomes
-    .filter((o): o is Extract<Outcome, { kind: 'created' | 'commented' | 'noop' }> => o.kind === 'created' || o.kind === 'commented' || o.kind === 'noop')
-    .filter((o) => o.red.status === 'incubating' || o.red.status === 'advisory')
-    .filter((o) => /^BT-\d+$/.test(o.issue.identifier)) // GitHub-filed Bugs are not linked from targets.toml
-    .map((o) => ({ id: o.red.test, issue: o.issue.identifier }));
+  // linksFor (BT-5449) drops an issue the test already lists and a Duplicate or Canceled one.
+  const links = linksFor(
+    outcomes
+      .filter((o): o is Extract<Outcome, { kind: 'created' | 'commented' | 'noop' }> => o.kind === 'created' || o.kind === 'commented' || o.kind === 'noop')
+      .filter((o) => o.red.status === 'incubating' || o.red.status === 'advisory')
+      .filter((o) => /^BT-\d+$/.test(o.issue.identifier)), // GitHub-filed Bugs are not linked from targets.toml
+    targets,
+  );
   writeFileSync(join(out, 'links.json'), JSON.stringify(links, null, 2));
   writeFileSync(join(out, 'outcomes.json'), JSON.stringify(outcomes, null, 2));
   const rerun = outcomes.some((o) => o.kind === 'rerun');
