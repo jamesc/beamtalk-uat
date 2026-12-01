@@ -18,7 +18,7 @@ import { UatEnv } from '../../lib/env.ts';
 import { Uat } from '../../lib/index.ts';
 import { buildPerfReport, CI_RUNNER_CLASS, PERF_FILE, perfArtifact, perfArtifactDir, perfTriageLegs, testIdFor, type PerfLegInput } from '../../lib/perf-report.ts';
 import { loadBaseline, prepareBaseline, replTimings, runBenchmark, Side, waitForFewer } from '../../lib/perf.ts';
-import { findProcessesMentioning, Transcript } from '../../lib/proc.ts';
+import { findProcessesMentioning, sleep, Transcript } from '../../lib/proc.ts';
 import { runInPty } from '../../lib/pty.ts';
 import { buildPerfMatrix, j9Cadence, previousStable, type MatrixLeg } from '../../lib/resolve.ts';
 import { hostTarget, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PROJECT, THIRDPARTY_TAG } from '../../lib/targets.ts';
@@ -517,4 +517,119 @@ test('a perf triage leg carries the candidate sha when the report job has it (BT
   expect((t!.gate as { toolchain: { sha?: string } }).toolchain.sha).toBe('c'.repeat(40));
   const [u] = perfTriageLegs(inputs, r, { channel: 'nightly' });
   expect((u!.gate as { toolchain: { sha?: string } }).toolchain.sha).toBeUndefined();
+});
+
+// ── hardening (BT-5426) ────────────────────────────────────────────────────
+
+test('each side has its own TMPDIR, TEMP and TMP, apart from the test\'s and the other side\'s', async () => {
+  const { uat, done } = await fakeUat();
+  try {
+    const mk = (role: 'candidate' | 'baseline') => new Side(uat, role, { bin: join('/opt', role, 'bin', 'beamtalk'), version: 'v', selector: 'v0.7.0' }).init();
+    const [c, b] = [await mk('candidate'), await mk('baseline')];
+    const ce = c.env();
+    const be = b.env();
+    for (const k of ['TMPDIR', 'TEMP', 'TMP']) {
+      expect(ce[k], `candidate ${k}`).toBe(c.tmp);
+      expect(be[k], `baseline ${k}`).toBe(b.tmp);
+    }
+    expect(c.tmp).not.toBe(b.tmp);
+    expect(c.tmp).not.toBe(uat.env.tmp);
+    expect(b.tmp).not.toBe(uat.env.tmp);
+    expect(c.tmp.startsWith(uat.env.root)).toBe(true);
+    // set up on disk, so a child can use it at once
+    expect((await import('node:fs')).existsSync(c.tmp)).toBe(true);
+    expect((await import('node:fs')).existsSync(b.tmp)).toBe(true);
+    // an explicit override still wins, as for any env
+    expect(c.env({ TMPDIR: '/x' }).TMPDIR).toBe('/x');
+  } finally {
+    await done();
+  }
+});
+
+test('the epmd wait counts only this side\'s own workspace ids', async () => {
+  const { uat, done } = await fakeUat();
+  try {
+    const side = await new Side(uat, 'candidate', { bin: process.execPath, version: 'fake', selector: 'local:fake' }).init();
+    const names = async () => ({ missing: false, raw: '', names: ['beamtalk_workspace_aaa', 'beamtalk_workspace_bbb', 'other_node'] });
+    // unscoped: every workspace registration counts (the old, miscounting behaviour)
+    expect(await side.workspaceRegistrations(undefined, names)).toEqual(['beamtalk_workspace_aaa', 'beamtalk_workspace_bbb']);
+    // scoped: only this side's
+    expect(await side.workspaceRegistrations(['aaa'], names)).toEqual(['beamtalk_workspace_aaa']);
+    // `beamtalk workspace list --format json --project <dir>` of THIS side's toolchain (a fake: `node workspace ...` runs ./workspace)
+    await writeFile(join(side.work, 'workspace'), `console.log(JSON.stringify([{ workspace_id: 'aaa' }, { workspace_id: 'ccc' }, { nope: 1 }]));`);
+    expect(await side.workspaceIds(side.work)).toEqual(['aaa', 'ccc']);
+    // a failing listing leaves the scope empty (unscoped), never throws
+    await writeFile(join(side.work, 'workspace'), `process.exit(3);`);
+    expect(await side.workspaceIds(side.work)).toEqual([]);
+  } finally {
+    await done();
+  }
+});
+
+test('each benchmark\'s measure step is sized from its own per-command budgets', async () => {
+  const { measureBudgetMs, SAMPLE_BUDGET_MS, MEASURE_STEP, BENCH_TEST_TIMEOUT_MS, SETUP_STEP, TEARDOWN_STEP } = await import('../../lib/perf.ts');
+  const { WARMUP_RUNS, MEASURED_RUNS } = await import('../../lib/bench.ts');
+  const runs = WARMUP_RUNS + MEASURED_RUNS;
+  for (const b of BENCHMARKS) {
+    expect(SAMPLE_BUDGET_MS[b], b).toBeGreaterThan(0);
+    // every run of both sides at its full budget fits, so a slow healthy runner is not cut off
+    expect(measureBudgetMs(b, 2), b).toBeGreaterThan(runs * 2 * SAMPLE_BUDGET_MS[b]);
+    expect(measureBudgetMs(b, 1), b).toBeLessThan(measureBudgetMs(b, 2));
+    expect(MEASURE_STEP.timeoutMs, b).toBeGreaterThanOrEqual(measureBudgetMs(b, 2));
+  }
+  expect(Object.keys(SAMPLE_BUDGET_MS).sort()).toEqual([...BENCHMARKS].sort());
+  // the cheap benchmarks are not given the slowest one's budget
+  expect(measureBudgetMs('lsp.hover', 2)).toBeLessThan(measureBudgetMs('lifecycle.new_build_test', 2) / 10);
+  // lifecycle runs new (60 s) + build + test (290 s each) per sample
+  expect(SAMPLE_BUDGET_MS['lifecycle.new_build_test']).toBeGreaterThanOrEqual((60 + 290 + 290) * 1000);
+  expect(BENCH_TEST_TIMEOUT_MS).toBeGreaterThan(2 * SETUP_STEP.timeoutMs + MEASURE_STEP.timeoutMs + 2 * TEARDOWN_STEP.timeoutMs);
+
+  // runBenchmark hands the step its benchmark's own budget (1 side without a baseline)
+  const { uat, done } = await fakeUat();
+  const out = await mkdtemp(join(tmpdir(), 'btuat-bench-'));
+  const saved = process.env.BEAMTALK_UAT_DIR;
+  process.env.BEAMTALK_UAT_DIR = out;
+  try {
+    const seen = new Map<string, number | undefined>();
+    const step = uat.step.bind(uat);
+    uat.step = (async (name: string, fn: () => Promise<unknown>, opts: { timeoutMs?: number } = {}) => (seen.set(name, opts.timeoutMs), step(name, fn, opts))) as typeof uat.step;
+    const info = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
+    await runBenchmark(uat, info, { benchmark: 'lsp.hover', measures: 'x', sample: async () => 5 }, { thresholds: NONE, env: {} });
+    expect(seen.get('lsp.hover: 2 warmup + 5 measured runs, interleaved')).toBe(measureBudgetMs('lsp.hover', 1));
+    await runBenchmark(uat, info, { benchmark: 'lifecycle.new_build_test', measures: 'x', sample: async () => 5 }, { thresholds: NONE, env: {} });
+    expect(seen.get('lifecycle.new_build_test: 2 warmup + 5 measured runs, interleaved')).toBe(measureBudgetMs('lifecycle.new_build_test', 1));
+  } finally {
+    if (saved === undefined) delete process.env.BEAMTALK_UAT_DIR;
+    else process.env.BEAMTALK_UAT_DIR = saved;
+    await rm(out, { recursive: true, force: true });
+    await done();
+  }
+});
+
+test('a perf LSP server is in uat.procs, so the teardown sweep sees one the test left running', async () => {
+  const { uat, done } = await fakeUat();
+  try {
+    const side = await new Side(uat, 'candidate', { bin: process.execPath, version: 'fake', selector: 'local:fake' }).init();
+    const script = join(side.work, 'idle.cjs');
+    await writeFile(script, 'process.stdin.resume();');
+    const server = side.startServer(process.execPath, [script], side.work);
+    try {
+      await sleep(200);
+      expect(server.pid).toBeDefined();
+      expect(uat.procs.map((p) => p.pid)).toContain(server.pid);
+      // not stopped: the sweep names it, and kills it
+      const leaks = await uat.sweep();
+      expect(leaks.join('\n')).toMatch(new RegExp(`process ${server.pid} .*still running`));
+    } finally {
+      await server.stop();
+    }
+    // stopped on purpose: no leak
+    const again = side.startServer(process.execPath, [script], side.work);
+    await sleep(200);
+    await again.stop();
+    expect(again.stopped).toBe(true);
+    expect((await uat.sweep()).filter((l) => l.includes(String(again.pid)))).toEqual([]);
+  } finally {
+    await done();
+  }
 });

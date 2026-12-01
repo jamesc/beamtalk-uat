@@ -22,14 +22,15 @@ import { delimiter, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import { ToolchainInfo, type ThresholdsFile } from '../schemas/index.ts';
-import { buildRecord, loadThresholds, measureInterleaved, resolveMultiplier, runnerClass, type Benchmark, type Role } from './bench.ts';
+import { buildRecord, loadThresholds, MEASURED_RUNS, measureInterleaved, resolveMultiplier, runnerClass, WARMUP_RUNS, type Benchmark, type Role } from './bench.ts';
 import { annotateFailureClass } from './classify.ts';
 import { githubSource } from './github.ts';
 import type { Uat } from './index.ts';
 import { findProcessesMentioning, Proc, run, sleep, type RunResult } from './proc.ts';
 import { runInPty, type PtyStep } from './pty.ts';
 import type { ReleaseHost } from './release.ts';
-import { workspaceEpmdLeaks } from './project.ts';
+import { parseWorkspaceIds, workspaceEpmdLeaks } from './project.ts';
+import { StdioRpc } from './rpc.ts';
 import { resolve } from './resolve.ts';
 import { parseSelector } from './selector.ts';
 import { hostTarget } from './targets.ts';
@@ -91,6 +92,8 @@ export class Side {
   readonly home: string;
   /** This side's work directory (projects are created here). */
   readonly work: string;
+  /** This side's TMPDIR/TEMP/TMP, so neither side sees the other's temporary files. */
+  readonly tmp: string;
   constructor(
     readonly uat: Uat,
     readonly role: Role,
@@ -98,11 +101,13 @@ export class Side {
   ) {
     this.home = join(uat.env.root, `home-${role}`);
     this.work = join(uat.env.work, role);
+    this.tmp = join(uat.env.root, `tmp-${role}`);
   }
 
   async init(): Promise<this> {
     await mkdir(this.home, { recursive: true });
     await mkdir(this.work, { recursive: true });
+    await mkdir(this.tmp, { recursive: true });
     return this;
   }
 
@@ -123,6 +128,9 @@ export class Side {
       XDG_CONFIG_HOME: join(home, '.config'),
       XDG_CACHE_HOME: join(home, '.cache'),
       XDG_DATA_HOME: join(home, '.local', 'share'),
+      TMPDIR: this.tmp,
+      TEMP: this.tmp,
+      TMP: this.tmp,
       [pathKey]: [dirname(this.toolchain.bin), env[pathKey] ?? ''].filter(Boolean).join(delimiter),
       ...extra,
     });
@@ -152,9 +160,34 @@ export class Side {
     return left;
   }
 
-  /** Workspace registrations on the shared epmd (both sides' workspaces register there). */
-  workspaceRegistrations(): Promise<string[]> {
-    return workspaceEpmdLeaks(this.env());
+  /**
+   * Workspace registrations on the epmd this side's children use (both sides' workspaces
+   * register there). With `own` (this side's workspace ids, see {@link workspaceIds}) only
+   * those count, so another workspace on the same epmd never miscounts.
+   */
+  workspaceRegistrations(own?: string[], names?: Parameters<typeof workspaceEpmdLeaks>[2]): Promise<string[]> {
+    return workspaceEpmdLeaks(this.env(), own, names);
+  }
+
+  /** The ids of the workspaces of the project at `cwd`, listed with this side's own toolchain. Empty when the listing fails. */
+  async workspaceIds(cwd: string): Promise<string[]> {
+    const r = await this.bt(['workspace', 'list', '--format', 'json', '--project', cwd], { cwd });
+    return r.code === 0 ? parseWorkspaceIds(r.stdout) : [];
+  }
+
+  /**
+   * Start a stdio JSON-RPC server (an LSP) with this side's environment, tracked in
+   * `uat.procs` so the teardown sweep sees it. The caller stops it.
+   */
+  startServer(cmd: string, args: string[], cwd: string): StdioRpc {
+    const server = new StdioRpc(cmd, args, 'content-length', { cwd, env: this.env(), transcript: this.uat.transcript });
+    this.uat.procs.push(server);
+    return server;
+  }
+
+  /** `beamtalk-lsp` of this side's bundle, started in `cwd` (see {@link startServer}). */
+  startLsp(cwd: string): StdioRpc {
+    return this.startServer(this.sibling('beamtalk-lsp'), [], cwd);
   }
 
   /** What lib/release.ts needs to build and drive a release with this side's toolchain and env. */
@@ -202,8 +235,43 @@ export interface BenchSpec<C> {
  * (tests/bench) covers both set-ups, the measurement and both tear-downs.
  */
 export const SETUP_STEP = { timeoutMs: 10 * 60_000 };
-export const MEASURE_STEP = { timeoutMs: 30 * 60_000 };
 export const TEARDOWN_STEP = { timeoutMs: 3 * 60_000 };
+
+/**
+ * What one SAMPLE of each benchmark may take at most, in ms: the sum of the per-command
+ * timeouts inside it (tests/bench/perf.test.ts: NET 170 s, BUILD 290 s, `new` 60 s, a REPL
+ * wait 120 s, `workspace stop` 120 s + 15 s + 15 s of waits, ...). A new suite's budgets.
+ * A `Record<Benchmark, _>`, so a new benchmark cannot be added without one.
+ */
+export const SAMPLE_BUDGET_MS: Record<Benchmark, number> = {
+  'compile.cold': 290_000,
+  'compile.warm': 290_000,
+  'lifecycle.new_build_test': 60_000 + 290_000 + 290_000,
+  'repl.startup': 120_000 + 30_000 + 150_000,
+  'repl.eval_rtt': 120_000 + 4 * 60_000 + 30_000 + 150_000,
+  'release.start': 90_000 + 30_000 + 180_000,
+  'actor.throughput': 120_000,
+  'actor.latency': 120_000,
+  'cluster.send': 120_000,
+  'registry.resolve.cold': 60_000 + 170_000,
+  'registry.resolve.warm': 60_000 + 170_000,
+  'lsp.hover': 30_000,
+  'lsp.completion': 30_000,
+  'lsp.definition': 30_000,
+};
+const MEASURE_SLACK_MS = 60_000;
+
+/**
+ * The hang guard of one benchmark's measurement: every warmup and measured run of each
+ * toolchain at its full per-command budget, plus a minute. A slow but healthy runner is
+ * never cut off; a step that really hangs is named after at most this long.
+ */
+export function measureBudgetMs(benchmark: Benchmark, sides: 1 | 2): number {
+  return (WARMUP_RUNS + MEASURED_RUNS) * sides * SAMPLE_BUDGET_MS[benchmark] + MEASURE_SLACK_MS;
+}
+
+/** The longest {@link measureBudgetMs}: what the test's own timeout must cover. */
+export const MEASURE_STEP = { timeoutMs: Math.max(...(Object.keys(SAMPLE_BUDGET_MS) as Benchmark[]).map((b) => measureBudgetMs(b, 2))) };
 export const BENCH_TEST_TIMEOUT_MS = 2 * SETUP_STEP.timeoutMs + MEASURE_STEP.timeoutMs + 2 * TEARDOWN_STEP.timeoutMs + 2 * 60_000;
 
 /**
@@ -244,7 +312,7 @@ export async function runBenchmark<C>(
 
     const sides = { candidate, baseline };
     const runs = await uat.step(`${spec.benchmark}: 2 warmup + 5 measured runs, interleaved`, () =>
-      measureInterleaved((role, i) => spec.sample(sides[role]!, ctx.get(role) as C, i), { baseline: baseline !== undefined }), MEASURE_STEP);
+      measureInterleaved((role, i) => spec.sample(sides[role]!, ctx.get(role) as C, i), { baseline: baseline !== undefined }), { timeoutMs: measureBudgetMs(spec.benchmark, baseline ? 2 : 1) });
 
     const thresholds = deps.thresholds ?? loadThresholds();
     const runner = runnerClass(deps.env);

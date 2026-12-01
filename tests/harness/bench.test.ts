@@ -301,3 +301,18 @@ test('the report job recomputes an untrusted record against its own thresholds',
   expect(() => verifyRecord({ benchmark: 'compile.cold' }, trusted)).toThrow();
   expect(() => verifyRecord({ ...rec(), extra: 1 }, trusted)).toThrow();
 });
+
+test('a record is valid only with the method\'s run counts; the report job still turns a short one into a breach', async () => {
+  const { BenchRecord } = await import('../../schemas/index.ts');
+  const ok = JSON.parse(JSON.stringify(rec()));
+  expect(() => BenchRecord.parse(ok)).not.toThrow();
+  const withSide = (patch: Record<string, unknown>) => ({ ...ok, candidate: { ...ok.candidate, ...patch } });
+  // samples: exactly MEASURED_RUNS
+  expect(() => BenchRecord.parse(withSide({ samples: [1, 2, 3], p50: 2, p75: 3, p95: 3 }))).toThrow(/exactly 5 measured runs/);
+  expect(() => BenchRecord.parse(withSide({ samples: [...ok.candidate.samples, 1] }))).toThrow(/exactly 5 measured runs/);
+  // warmup: exactly WARMUP_RUNS
+  expect(() => BenchRecord.parse(withSide({ warmup: [] }))).toThrow(/exactly 2 warmup runs/);
+  expect(() => BenchRecord.parse(withSide({ warmup: [1, 2, 3] }))).toThrow(/exactly 2 warmup runs/);
+  // the baseline's side too
+  expect(() => BenchRecord.parse({ ...ok, baseline: { ...ok.candidate, samples: [1] } })).toThrow(/exactly 5 measured runs/);
+});
