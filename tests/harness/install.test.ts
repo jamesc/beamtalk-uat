@@ -21,3 +21,109 @@ test('a tag that is not a documented channel is an error, never a guess', () => 
   expect(() => installerFlags('v1.2.3garbage')).toThrow();
   expect(() => installerFlags('v1.2.3 --edge')).toThrow();
 });
+
+// ── J1 on a rolling tag: a newer build than the candidate is `superseded` (BT-5499) ──────
+
+test('supersededReason: only a rolling tag that moved, with the right asset installed, is superseded', async () => {
+  const { supersededReason } = await import('../../lib/install.ts');
+  const C = 'c'.repeat(64);
+  const N = 'n'.repeat(64);
+  const moved = { tag: 'edge', candidateSha256: C, publishedSha256: N, downloadedSha256: N, installedMatchesPublished: true };
+  expect(supersededReason(moved)).toMatch(/edge release moved on/);
+  expect(supersededReason({ ...moved, tag: 'nightly' })).toMatch(/nightly release moved on/);
+  // A version tag is final: a mismatch there is always a real red.
+  expect(supersededReason({ ...moved, tag: 'v0.6.0' })).toBeUndefined();
+  // The release has not moved: install.sh installed something else than the candidate.
+  expect(supersededReason({ ...moved, publishedSha256: C, downloadedSha256: C })).toBeUndefined();
+  expect(supersededReason({ ...moved, publishedSha256: undefined })).toBeUndefined();
+  // The asset could not be confirmed against its published sha256.
+  expect(supersededReason({ ...moved, downloadedSha256: 'd'.repeat(64) })).toBeUndefined();
+  expect(supersededReason({ ...moved, downloadedSha256: undefined })).toBeUndefined();
+  // The installed binaries are not the published asset's (a wrong asset): a red.
+  expect(supersededReason({ ...moved, installedMatchesPublished: false })).toBeUndefined();
+  expect(supersededReason({ ...moved, installedMatchesPublished: undefined })).toBeUndefined();
+});
+
+test('supersededInstall: decides from the installed bytes and the release as published now (BT-5499)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdirSync, mkdtempSync, writeFileSync } = await import('node:fs');
+  const { readFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { exe, supersededInstall, RELEASES } = await import('../../lib/install.ts');
+  const { sha256File } = await import('../../lib/hash.ts');
+
+  const root = mkdtempSync(join(tmpdir(), 'btuat-superseded-'));
+  const name = 'beamtalk-edge-linux-x86_64.tar.gz';
+  /** A toolchain archive whose three binaries hold `body`. */
+  const archive = async (label: string, body: string) => {
+    const src = join(root, label);
+    mkdirSync(join(src, 'beamtalk-edge', 'bin'), { recursive: true });
+    for (const b of ['beamtalk', 'beamtalk-lsp', 'beamtalk-mcp']) writeFileSync(join(src, 'beamtalk-edge', 'bin', exe(b)), `${b}:${body}`);
+    const tgz = join(root, `${label}.tar.gz`);
+    execFileSync('tar', ['-czf', tgz, '-C', src, 'beamtalk-edge']);
+    return { tgz, sha: (await sha256File(tgz)).sha256 };
+  };
+  /** An install prefix whose binaries hold `body`. */
+  const install = (label: string, body: string) => {
+    const prefix = join(root, label);
+    mkdirSync(join(prefix, 'bin'), { recursive: true });
+    for (const b of ['beamtalk', 'beamtalk-lsp', 'beamtalk-mcp']) writeFileSync(join(prefix, 'bin', exe(b)), `${b}:${body}`);
+    return prefix;
+  };
+  const cand = await archive('cand', 'old');
+  const newer = await archive('newer', 'new');
+  const candidate = (tag: string) => ({ manifest: {} as never, tag, archive: join(root, name), archiveSha256: cand.sha, installerUrl: '' });
+  writeFileSync(join(root, name), await readFile(cand.tgz));
+
+  /** Serve the release as it is published now. */
+  const realFetch = globalThis.fetch;
+  const serve = (published: { tgz: string; sha: string } | 'down') => {
+    globalThis.fetch = (async (url: string) => {
+      if (published === 'down') return new Response('', { status: 503 });
+      if (url === `${RELEASES}/download/edge/${name}.sha256`) return new Response(`${published.sha}  ${name}\n`);
+      if (url === `${RELEASES}/download/edge/${name}`) return new Response(await readFile(published.tgz));
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+  };
+  const tmp = (l: string) => {
+    const d = join(root, `tmp-${l}`);
+    mkdirSync(d, { recursive: true });
+    return d;
+  };
+  try {
+    // edge moved on and install.sh installed the newer edge: superseded.
+    serve(newer);
+    expect(await supersededInstall(candidate('edge'), install('p1', 'new'), tmp('1'))).toMatch(/edge release moved on/);
+    // The install is the candidate: nothing to explain.
+    expect(await supersededInstall(candidate('edge'), install('p2', 'old'), tmp('2'))).toBeUndefined();
+    // edge moved on, but the installed bytes are neither build (a wrong asset): stays a red.
+    expect(await supersededInstall(candidate('edge'), install('p3', 'other'), tmp('3'))).toBeUndefined();
+    // edge did not move, yet the install differs: stays a red.
+    serve(cand);
+    expect(await supersededInstall(candidate('edge'), install('p4', 'new'), tmp('4'))).toBeUndefined();
+    // The release cannot be read: no doubt resolved in superseded's favour.
+    serve('down');
+    expect(await supersededInstall(candidate('edge'), install('p5', 'new'), tmp('5'))).toBeUndefined();
+    // A version tag is final.
+    serve(newer);
+    expect(await supersededInstall(candidate('v0.6.0'), install('p6', 'new'), tmp('6'))).toBeUndefined();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('J1 classes a newer rolling install superseded before it asserts the bytes, and keeps the assertion (BT-5499)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
+  const step = /uat\.step\('the installed bytes are the archive the payload vouches for'[\s\S]*?\n {2}\}\);/.exec(src)?.[0] ?? '';
+  expect(step).toMatch(
+    /const superseded = await supersededInstall\(cand, prefix, uat\.env\.tmp\);\s*if \(superseded\) \{\s*annotateFailureClass\(test\.info\(\), 'superseded'\);/,
+  );
+  // The assertion itself is unchanged, and comes after the classification.
+  const cls = step.indexOf('supersededInstall(');
+  const assertion = step.indexOf("expect((await sha256File(installed)).sha256, `${bin} differs from the verified archive`).toBe(want);");
+  expect(cls).toBeGreaterThan(0);
+  expect(assertion).toBeGreaterThan(cls);
+});
