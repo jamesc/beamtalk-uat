@@ -267,6 +267,17 @@ test('fetchReleaseAsset: a transient failure on a rolling tag is infra; a persis
     expect(pinned.annotations).toEqual([]);
     expect(heads).toBe(0);
 
+    // The headers say 200 but the body fails mid-download: a network error, infra.
+    serve(() => ({ ok: true, status: 200, arrayBuffer: () => Promise.reject(new TypeError('terminated')) }) as unknown as Response);
+    const reset = info();
+    await expect(fetchReleaseAsset(reset, 'edge', url('edge'), join(dir, 'i'), fast)).rejects.toThrow(/terminated/);
+    expect(classify(reset.annotations)).toBe('infra');
+
+    // Two calls in one step (install.sh, then .sha256) set their class before the 60 s hang guard:
+    // a slow success then a probed failure, at the default bounds.
+    const { RELEASE_FETCH } = await import('../../lib/install.ts');
+    expect(RELEASE_FETCH.fetchMs + (RELEASE_FETCH.fetchMs + RELEASE_FETCH.probeDelayMs + RELEASE_FETCH.probeMs)).toBeLessThanOrEqual(40_000);
+
     // Success writes the asset and adds no class.
     serve(() => new Response('#!/bin/sh\n'));
     const ok = info();

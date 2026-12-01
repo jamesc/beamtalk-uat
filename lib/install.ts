@@ -56,13 +56,17 @@ export class AssetFetchError extends Error {
     public readonly status?: number,
     cause?: unknown,
   ) {
-    super(status === undefined ? `GET ${url}: ${(cause as Error | undefined)?.message ?? 'network error'}` : `GET ${url}: ${status}`);
+    super(status === undefined ? `GET ${url}: ${(cause as Error | undefined)?.message ?? 'network error'}` : `GET ${url}: ${status}`, { cause });
     this.name = 'AssetFetchError';
   }
 }
 
-/** Bounds for {@link fetchReleaseAsset}, well inside a step's 60 s hang guard. */
-export const RELEASE_FETCH = { fetchMs: 20_000, probeDelayMs: 3_000, probeMs: 10_000 } as const;
+/**
+ * Bounds for {@link fetchReleaseAsset}. J1 makes two in one step (install.sh, then its
+ * .sha256) under the step's 60 s hang guard: a slow success (12 s) then a failure that is
+ * probed (12 + 2 + 6 s) ends by 32 s, so the class is always set before the guard fires.
+ */
+export const RELEASE_FETCH = { fetchMs: 12_000, probeDelayMs: 2_000, probeMs: 6_000 } as const;
 
 /**
  * Whether a failed fetch of a rolling release's asset was transient (BT-5586). A network
@@ -101,7 +105,13 @@ export async function fetchReleaseAsset(
     throw err;
   }
   if (res.ok) {
-    await writeFile(dest, Buffer.from(await res.arrayBuffer()));
+    try {
+      // The body can still fail after the headers (a reset mid-download): a network error.
+      await writeFile(dest, Buffer.from(await res.arrayBuffer()));
+    } catch (e) {
+      if (isRollingTag(tag)) annotateFailureClass(info, 'infra');
+      throw new AssetFetchError(url, undefined, e);
+    }
     return;
   }
   const err = new AssetFetchError(url, res.status);
