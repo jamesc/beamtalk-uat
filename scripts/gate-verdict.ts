@@ -19,6 +19,9 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } 
 import { join } from 'node:path';
 import { LegResultFile, parseLegResultArtifact, runVerdict, type PlannedLeg, type RunInputs } from '../lib/gate-result.ts';
 import { TargetName } from '../schemas/index.ts';
+import { ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../lib/targets.ts';
+
+const targets = loadTargets();
 
 function output(k: string, v: string): void {
   console.log(`${k}=${v}`);
@@ -36,11 +39,13 @@ if (process.env.SUPERSEDED === 'true' || process.env.SKIPPED === 'true') {
   process.exit(0);
 }
 
-const matrix = JSON.parse(process.env.MATRIX || '{"include":[]}') as { include: Array<{ target: string; otp_role: string; shard: number }> };
+const matrix = JSON.parse(process.env.MATRIX || '{"include":[]}') as { include: Array<{ target: string; otp_role: string; shard: number; shards?: number; grep?: string }> };
 const planned: PlannedLeg[] = matrix.include.map((l) => ({
   target: TargetName.parse(l.target),
   otp_role: l.otp_role === 'max' ? 'max' : 'min',
   shard: Number(l.shard),
+  shards: Number(l.shards ?? 1),
+  grep: l.grep ?? '',
 }));
 
 const dir = process.env.RESULTS_DIR || 'gate-results';
@@ -60,6 +65,8 @@ for (const name of existsSync(dir) ? readdirSync(dir) : []) {
 
 const v = runVerdict({
   resolve: process.env.RESOLVE || 'unknown',
+  // BT-5428: the same scope gate-result.ts uses per leg (J9/J3 and the isolated tests run elsewhere).
+  completeness: { targets, dirs: ['smoke', 'cli', 'journeys', 'editors', 'adversarial'], exclude: Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`).concat(isolatedExclusions(targets)) },
   planned,
   found,
   j9: process.env.J9 === 'true' ? { job: process.env.J9_REPORT || 'unknown', verdict: process.env.J9_VERDICT || '' } : undefined,

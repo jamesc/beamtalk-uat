@@ -176,6 +176,41 @@ test('a result written before BT-5424 (no global_timeout field) reads as not tim
   expect(old.not_started).toEqual([]);
 });
 
+// ── Completeness across the shards of a leg (BT-5428) ──────────────────────
+
+const SH1: PlannedLeg = { ...LINUX, shards: 2 };
+const SH2: PlannedLeg = { ...LINUX, shard: 2, shards: 2 };
+/** A shard's leg result: that shard's tests only, not `complete` (a sharded leg never is). */
+function shard(p: PlannedLeg, ids: Array<'blocking one' | 'incubating one' | 'advisory one'>): RunInputs['found'][number] {
+  const r = report({});
+  r.suites![0]!.specs = r.suites![0]!.specs!.filter((sp) => ids.includes(sp.title as 'blocking one'));
+  const res = evaluateLeg(r, targets, { target: p.target, otp: p.otp_role }, { complete: false });
+  return { ...p, attempt: 1, result: LegResultFile.parse(JSON.parse(JSON.stringify(res))) };
+}
+const sharded = (found: RunInputs['found'], extra: Partial<RunInputs> = {}) =>
+  runVerdict({ resolve: 'success', planned: [SH1, SH2], found, completeness: { targets }, ...extra });
+
+test('a blocking test missing from EVERY shard of a leg fails the run (BT-5428)', () => {
+  const v = sharded([shard(SH1, ['incubating one']), shard(SH2, ['advisory one'])]);
+  expect(v.result).toBe('failure');
+  expect(v.failures.join('\n')).toMatch(/linux-x86_64 · OTP min.*blocking test did not run on any shard.*blocking one/s);
+});
+
+test('a blocking test reported by any one shard is complete; the shards are unioned (BT-5428)', () => {
+  expect(sharded([shard(SH1, ['blocking one']), shard(SH2, ['incubating one', 'advisory one'])]).result).toBe('success');
+});
+
+test('completeness is not judged until every shard reported, nor for a grepped leg or an old artifact (BT-5428)', () => {
+  // shard 2 left no result: inconclusive, and not also a false "missing" failure
+  expect(sharded([shard(SH1, ['incubating one'])]).failures).toEqual([]);
+  // a grepped leg ran a subset on purpose
+  const g = (l: PlannedLeg) => ({ ...l, grep: '@max-otp' });
+  expect(sharded([shard(g(SH1), ['incubating one']), shard(g(SH2), ['advisory one'])], { planned: [g(SH1), g(SH2)] }).failures).toEqual([]);
+  // an artifact written before BT-5428 has no `results`
+  const old = (f: RunInputs['found'][number]) => ({ ...f, result: { ...f.result!, results: undefined } });
+  expect(sharded([old(shard(SH1, ['incubating one'])), old(shard(SH2, ['advisory one']))]).failures).toEqual([]);
+});
+
 test('a malformed or mislabelled leg result, or a failed resolve, fails the gate', () => {
   expect(run([{ ...LINUX, attempt: 1, result: null }, leg(MAC, report({}))]).result).toBe('failure');
   const swapped = { ...leg(MAC, report({})), ...LINUX };

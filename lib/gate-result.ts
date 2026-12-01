@@ -100,6 +100,11 @@ export function collectResults(report: PlaywrightReport): TestResult[] {
   return out;
 }
 
+/** Whether a test id is in a leg's scope: `dirs` (unset: all) minus the `exclude` id prefixes. */
+export function legScope(opts: { dirs?: string[]; exclude?: string[] }): (id: string) => boolean {
+  return (id) => (!opts.dirs || opts.dirs.some((d) => id.startsWith(`${d}/`))) && !(opts.exclude ?? []).some((x) => id.startsWith(x));
+}
+
 /**
  * `complete` says the leg ran the whole project (no `--grep`, one shard), so a blocking
  * test that is absent from the report really did not run (a rename, a removal, a
@@ -114,8 +119,7 @@ export function evaluateLeg(
   // `dirs`: the test directories (under tests/) this leg ran; unset: every listed test.
   // `exclude`: id prefixes this leg never runs (J9 runs only in its own isolated jobs).
   // A test outside the scope is never "absent" from this leg.
-  const inScope = (id: string) =>
-    (!opts.dirs || opts.dirs.some((d) => id.startsWith(`${d}/`))) && !(opts.exclude ?? []).some((x) => id.startsWith(x));
+  const inScope = legScope(opts);
   const listed = new Map(targets.test.map((t) => [t.id, t]));
   const res: GateResult = {
     ...leg,
@@ -232,6 +236,9 @@ export interface PlannedLeg {
   target: TargetName;
   otp_role: 'min' | 'max';
   shard: number;
+  /** The leg's shard count and grep (the matrix's); set by gate-verdict, read by the completeness check. */
+  shards?: number;
+  grep?: string;
 }
 
 /** The leg gate-result artifact name gate.yml uploads: `gate-result-<target>-otp<role>-<shard>-<attempt>`. */
@@ -259,6 +266,8 @@ export const LegResultFile = z.object({
   global_timeout: z.boolean().default(false),
   not_started: z.array(z.string()).default([]),
   failure_classes: z.record(z.string(), z.enum(FAILURE_CLASSES)).default({}),
+  /** id -> outcome of every test that gates on the leg (absent in artifacts written before BT-5428). */
+  results: z.record(z.string(), z.enum(['passed', 'failed', 'skipped'])).optional(),
 });
 export type LegResultFile = z.infer<typeof LegResultFile>;
 
@@ -273,6 +282,12 @@ export interface RunInputs {
   j9?: { job: string; verdict: string };
   /** Perf (BT-5321): set when the run had perf legs; perf.yml's result and its report's verdict. */
   perf?: { job: string; verdict: string };
+  /**
+   * BT-5428: set to check, per sharded leg that ran its whole project (no grep), that every
+   * blocking test that gates on it was reported by SOME shard. A sharded leg is never
+   * `complete` itself, so a test absent from all its shards would otherwise pass unseen.
+   */
+  completeness?: { targets: TargetsFile; dirs?: string[]; exclude?: string[] };
 }
 
 export interface RunVerdict {
@@ -327,6 +342,28 @@ export function runVerdict(i: RunInputs): RunVerdict {
       );
     }
     for (const e of r.errors) inconclusive.push(`${legName(leg)}: report error: ${e.split('\n')[0]}`);
+  }
+
+  if (i.completeness) {
+    const { targets, dirs, exclude } = i.completeness;
+    const inScope = legScope({ dirs, exclude });
+    const roles = new Map<string, PlannedLeg[]>();
+    for (const leg of i.planned) roles.set(`${leg.target}/${leg.otp_role}`, [...(roles.get(`${leg.target}/${leg.otp_role}`) ?? []), leg]);
+    for (const shards of roles.values()) {
+      const first = shards[0]!;
+      // Only a leg that ran its whole project, on more than one shard (one shard is `complete`
+      // itself), and only once every shard reported a result that lists its tests.
+      if (shards.length < 2 || shards.some((l) => l.grep)) continue;
+      const results = shards.map((l) => newest.get(legName(l))?.result);
+      if (results.some((r) => !r?.results)) continue;
+      const seen = new Set(results.flatMap((r) => Object.keys(r!.results!)));
+      for (const entry of targets.test) {
+        if (!gatesOn(entry, first.target, first.otp_role) || statusOn(entry, first.target) !== 'blocking') continue;
+        if (inScope(entry.id) && !seen.has(entry.id)) {
+          failures.push(`${first.target} · OTP ${first.otp_role}: blocking test did not run on any shard: ${entry.id}`);
+        }
+      }
+    }
   }
 
   if (i.j9) {
