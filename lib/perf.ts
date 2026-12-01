@@ -214,8 +214,9 @@ export const SAMPLE_BUDGET_MS: Record<Benchmark, number> = {
   'compile.cold': 290_000,
   'compile.warm': 290_000,
   'lifecycle.new_build_test': 60_000 + 290_000 + 290_000,
-  'repl.startup': 120_000 + 30_000 + 150_000,
-  'repl.eval_rtt': 120_000 + 4 * 60_000 + 30_000 + 150_000,
+  // runInPty's own guard is the sum of its waits + exit wait + 30 s (lib/pty.ts), then `workspace stop`
+  'repl.startup': 120_000 + 30_000 + 30_000 + 150_000,
+  'repl.eval_rtt': 120_000 + 4 * 60_000 + 30_000 + 30_000 + 150_000,
   'release.start': 90_000 + 30_000 + 180_000,
   'actor.throughput': 120_000,
   'actor.latency': 120_000,
