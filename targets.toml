@@ -1311,12 +1311,14 @@ id = "cli/workspace/logs.test.ts::workspace logs prints the workspace log on std
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5646"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs with a --log-format json --level filter drops lower-severity lines"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5647"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs with no workspace for the directory, or an unknown name, exits 1 with the reason on stderr"
@@ -2171,6 +2173,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["fixtures/counter_load: LiveCounter bump answers #v1, rewritten to #v2 and synced mid-load"]
+issues = ["BT-5484"]
 
 [[test]]
 id = "adversarial/concurrency.test.ts::five MCP sessions save_method one class at once: every save lands, and the flush output holds them all and compiles"
