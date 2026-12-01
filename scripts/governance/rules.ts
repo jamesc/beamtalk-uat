@@ -61,14 +61,18 @@ export function parseDiff(diff: string): FileChange[] {
 // with an optional type argument (`expect<T>(`, `expect.soft<() => void>(`); `.parse(`.
 // The tripwire is line-based, so the lines of a chain split across lines count too: a line
 // ending in an unfinished `expect` chain (`await expect` before `.poll(...)`, `expect.soft`
-// before `(a)`, BT-5517) or an open type argument (`expect<` before `T>(`), and a line that
+// or `expect.` before the rest, BT-5517) or an open type argument (`expect<` before `T>(`),
+// a trailing comment allowed, and a line that
 // starts with `.soft(`/`.poll(`/`.configure(`.
 // No capturing groups: MEMBER is used twice in one RegExp.
 const MEMBER = String.raw`(?:\?\.|\.)\s*[A-Za-z_$][\w$]*|(?:\?\.)?\s*\[\s*(?:'[\w$]+'|"[\w$]+"|\`[\w$]+\`)\s*\]`;
 const ASSERTION = new RegExp(
   [
     String.raw`\bexpect\s*(?:(?:${MEMBER})\s*)*(?:<.*>\s*)?(?:\?\.\s*)?\(`,
-    String.raw`\bexpect\s*(?:(?:${MEMBER})\s*)*(?:\?\.\s*)?(?:<.*)?$`,
+    // ...an unfinished chain at the end of the line: after a member, a dangling `.`/`?.`/`[`,
+    // or an open type argument (no quotes, so prose like 'we expect <n>' is not one),
+    // before an optional trailing comment and any whitespace (a CRLF line's `\r`).
+    String.raw`\bexpect\s*(?:(?:${MEMBER})\s*)*(?:\?\.|\.|\[)?\s*(?:<[^'"\`]*)?\s*(?:\/\/.*|\/\*.*)?$`,
     String.raw`^\s*(?:\?\.|\.)\s*(?:soft|poll|configure)\s*[<(]`,
     String.raw`\.parse\s*\(`,
   ].join('|'),

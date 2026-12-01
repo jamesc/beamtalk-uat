@@ -99,6 +99,11 @@ test('deleting an expect chain split after the member name or inside a type argu
     "    expect['soft']\n      (1).toBe(1);\n",
     '    expect<\n      number\n    >(1).toBe(1);\n',
     '    expect.soft<\n      number\n    >(1).toBe(1);\n',
+    '    expect.\n      soft(1).toBe(1);\n',
+    "    expect[\n      'soft'](1).toBe(1);\n",
+    '    expect.soft  // flaky on win\n      (1).toBe(1);\n',
+    '    await expect // poll\n      .poll(() => 1).toBe(1);\n',
+    '    expect<\r\n      number\r\n    >(1).toBe(1);\r\n',
   ]) {
     const base = SPEC.replace('    expect(1).toBe(1);\n', block);
     const head = base.replace(block, '');
@@ -106,6 +111,12 @@ test('deleting an expect chain split after the member name or inside a type argu
     expect(fired.length, block).toBeGreaterThan(0);
     expect(new Set(fired), block).toEqual(new Set(['deleted-assertion']));
   }
+});
+
+test('prose or a string with "expect <" in it is not an assertion line (BT-5517)', () => {
+  const base = SPEC.replace('    expect(1).toBe(1);\n', "    expect(1).toBe(1);\n    log('we expect <n> results');\n");
+  const head = base.replace("    log('we expect <n> results');\n", "    log('n results expected');\n");
+  expect(fixture({ 'tests/x.test.ts': base }, { 'tests/x.test.ts': head })).toEqual([]);
 });
 
 test('changing an expect.soft( line fires; moving it does not (BT-5496)', () => {
