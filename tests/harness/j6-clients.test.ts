@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { Transcript, Uat, UatEnv } from '../../lib/index.ts';
 import { LspClient, positionOf } from '../../lib/lsp.ts';
 import { McpAgent, serverEnv } from '../../lib/mcp.ts';
-import { firstPrompt, promptAfter, ReplSession, resultText } from '../../lib/repl.ts';
+import { firstPrompt, PROMPT, promptAfter, ReplSession, resultText } from '../../lib/repl.ts';
 import { McpFlushResult, McpTestRun, toolJson } from '../../schemas/mcp.ts';
 
 async function makeUat(): Promise<Uat> {
@@ -64,13 +64,85 @@ test('a ConPTY prompt counts without its trailing space, before an OSC title (wh
   // Seen on the windows-2022 runner: ConPTY renders the line without its trailing blank, then
   // sets the window title.
   const first = 'tty=true\r\n>\x1b]0;C:\\hostedtoolcache\\windows\\node\\22.23.5\\x64\\node.exe\x07';
-  expect(firstPrompt(first)).toBe('tty=true\r\n'.length);
+  expect(firstPrompt(first, PROMPT, true)).toBe('tty=true\r\n'.length);
   const out = `${first}1 + 1\r\n\x1b[33m2\x1b[0m\r\n>\x1b[?25h`;
-  const at = promptAfter(out, first.length);
+  const at = promptAfter(out, first.length, PROMPT, true);
   expect(at).toBe(out.lastIndexOf('>'));
   expect(resultText(out, first.length, at)).toBe('2');
   // A `>` that starts a printed value is not a prompt.
-  expect(promptAfter('x\r\n>foo\r\n', 0)).toBe(-1);
+  expect(promptAfter('x\r\n>foo\r\n', 0, PROMPT, true)).toBe(-1);
+});
+
+test('a prompt without its blank is taken only where asked (ConPTY), and only as the last thing shown (BT-5419)', () => {
+  const first = 'tty=true\r\n>\x1b]0;node.exe\x07';
+  // not asked (the default): the full prompt only
+  expect(firstPrompt(first)).toBe(-1);
+  expect(promptAfter(`${first}1 + 1\r\n2\r\n>`, first.length)).toBe(-1);
+  // A printed value that is exactly `>` is not the next prompt, however it is coloured, asked or not.
+  const value = 'x\r\n\x1b[33m>\x1b[0m\r\n';
+  expect(promptAfter(value, 0)).toBe(-1);
+  expect(promptAfter(value, 0, PROMPT, true)).toBe(value.indexOf('>')); // the last thing shown so far: waits for the grace
+  // ...but once anything visible follows it, it never is
+  expect(promptAfter(`${value}more\r\n`, 0, PROMPT, true)).toBe(-1);
+  const next = `${value}>`;
+  expect(promptAfter(next, 0, PROMPT, true)).toBe(next.length - 1); // the later `>` is the prompt
+  // the end of output: `>` that other text follows is the first byte of that text
+  expect(promptAfter('x\r\n>', 0, PROMPT, true)).toBe(3);
+  expect(promptAfter('x\r\n>foo', 0, PROMPT, true)).toBe(-1);
+  // other escapes after it (cursor shape, keypad mode, charset) are no visible text either
+  expect(promptAfter('x\r\n>\x1b[2 q\x1b=\x1b(B', 0, PROMPT, true)).toBe(3);
+  // a prompt that has no blank of its own is complete before an escape, a line break or the end
+  expect(promptAfter('x\r\n>', 0, '>')).toBe(3);
+  expect(firstPrompt('>', '>')).toBe(0);
+  expect(promptAfter('x\r\n>foo', 0, '>')).toBe(-1);
+  // the full prompt is a prompt regardless
+  expect(promptAfter('x\r\n> ', 0)).toBe(3);
+});
+
+test('a prompt after an OSC title sequence is found, with either terminator, with and without its blank', () => {
+  expect(firstPrompt('banner\r\n\x1b]0;a title\x07> ')).toBe('banner\r\n\x1b]0;a title\x07'.length);
+  expect(firstPrompt('banner\r\n\x1b]0;a title\x1b\\> ')).toBe('banner\r\n\x1b]0;a title\x1b\\'.length);
+  const out = '> ';
+  const typed = `${out}1 + 1\r\n2\r\n\x1b]0;node\x07\x1b]2;again\x07> `;
+  expect(promptAfter(typed, out.length)).toBe(typed.length - 2);
+  expect(resultText(typed, out.length, promptAfter(typed, out.length))).toBe('2');
+  // an OSC with the blank missing (ConPTY), then end of output
+  const bare = '\n\x1b]0;title\x07>';
+  expect(promptAfter(bare, 0, PROMPT, true)).toBe(bare.length - 1);
+  expect(promptAfter(bare, 0)).toBe(-1);
+});
+
+test('ReplSession believes a space-less prompt only when asked and after the grace; a bare `>` value is a value', async () => {
+  // A fake whose prompt has no blank, and whose line `value` prints a bare `>` value.
+  const fake = String.raw`
+process.stdout.write('hi\n>');
+let buf = '';
+process.stdin.on('data', (d) => {
+  buf += d.toString();
+  for (let i = buf.search(/[\r\n]/); i >= 0; i = buf.search(/[\r\n]/)) {
+    const line = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!line) continue;
+    if (line === ':exit') process.exit(0);
+    process.stdout.write('\x1b[33m' + (line === 'value' ? '>' : String(eval(line))) + '\x1b[0m\n');
+    setTimeout(() => process.stdout.write('>'), 100);
+  }
+});
+`;
+  await withUat(async (uat) => {
+    // not asked: no full prompt ever comes
+    const err = await ReplSession.launch(uat, process.execPath, ['-e', fake], { cwd: uat.env.work, timeoutMs: 1500, spaceless: false }).catch((e: Error) => e);
+    expect(String(err)).toMatch(/no prompt within 1500ms/);
+    // asked: the prompt counts once the output is still, and the bare `>` value is the result, not the prompt
+    const repl = await ReplSession.launch(uat, process.execPath, ['-e', fake], { cwd: uat.env.work, timeoutMs: 30_000, spaceless: true, graceMs: 800 });
+    try {
+      expect(await repl.eval('1 + 1', 10_000)).toBe('2');
+      expect(await repl.eval('value', 10_000)).toBe('>');
+      expect(await repl.eval('3 + 4', 10_000)).toBe('7');
+    } finally {
+      await repl.stop();
+    }
+  });
 });
 
 test('firstPrompt finds the prompt at the start of the output or of a line, not inside the banner', () => {
