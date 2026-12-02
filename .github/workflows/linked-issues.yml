@@ -1,0 +1,52 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Linked issues of incubating tests (ADR 0154 § 10, BT-5715)
+# ==========================================================
+# An `incubating` test may stay out of the gate because of a filed Bug only while that Bug
+# exists and is open. This checks every incubating entry of targets.toml that links issues
+# (`issues = ["BT-n"]`): each linked issue must exist, and at least one must be open (a
+# Duplicate counts when its original is open). A red here means: graduate the test, or link
+# the open Bug that keeps it red (scripts/governance/linked-issues.ts).
+#
+# Linear is not reachable from the hermetic harness tests (tests/harness/blocking-set.test.ts
+# stays hermetic), so this is a workflow with LINEAR_API_KEY. It runs on main and on a
+# schedule ONLY: never for a pull request (no pull_request / pull_request_target trigger), so
+# a fork never sees the secret. Without the secret it warns and checks nothing.
+
+name: Linked issues
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 10 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: linked-issues
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linked-issues:
+    name: Linked issues are open
+    # main only: a dispatch from another branch does not get the key.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Every incubating test's linked issue exists and is open
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+        run: npx tsx scripts/governance/check-linked-issues.ts

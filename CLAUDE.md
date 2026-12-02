@@ -42,22 +42,39 @@ meant to compound. Making it weaker does, and it is enforced (next section).
 `CLAUDE.md` alone is not a gate. Two things back it up, and the owner has decided that
 **these checks are the enforced gate; a required code-owner review is not**:
 
-- **`governance.yml` (a tripwire, not proof; required check `Governance`).** It diffs
-  `tests/**` and `lib/**` and fails, pending an APPROVED review from the owner (a
-  user, not an App) on the head SHA, if a PR deletes a line with `expect(` or
-  `.parse(`, deletes a `test(` or `step(` block, adds `.skip`/`.fixme`/`.only`, or
-  changes the constants in `lib/bench.ts` or `lib/triage.ts` (triage's filing policy, such as
-  `UNKNOWN_FIX_GRACE_DAYS`, BT-5630). A determined refactor can evade it. Do not
-  restructure code to dodge it. If it fires on a legitimate change, say so in the PR
-  and let the owner decide.
+- **`governance.yml` (a tripwire, not proof; required check `Governance`).** It diffs the
+  PR against its merge base and fails, pending an APPROVED review from the owner (a user, not
+  an App) on the head SHA, if a PR (BT-5715 widened it; README § Governance has the full list):
+  - in `tests/**`/`lib/**`: deletes a line with `expect(` or `.parse(` or changes a line inside a
+    multi-line one, deletes a `test(` or `step(` block, adds `.skip` (`test.skip(cond)` too),
+    `.fixme`, `.only`, `test.fail`, `test.describe.fail` or `test.slow`, downgrades an assertion
+    to `expect.soft`, removes a `@fast`/`@max-otp` tag or adds `@thirdparty`/`@install`, or
+    changes the constants in `lib/bench.ts` or `lib/triage.ts` (triage's filing policy, such as
+    `UNKNOWN_FIX_GRACE_DAYS`, BT-5630);
+  - weakens `targets.toml` (a semantic diff): lowers a status, adds a new entry that does not land
+    `incubating`, removes a blocking entry, adds an
+    `exclude`, narrows `targets` or `otp`, leaves the blocking set, removes a leg or changes its
+    channels or `grep`. Raising a status or adding an issue link does not fire;
+  - touches `.github/**`, `scripts/governance/**`, `playwright.config.ts`, `package*.json`,
+    `CODEOWNERS` or `bench/thresholds.toml` at all;
+  - changes or loosens an existing `schemas/**` file, or deletes a `fixtures/**` file or a
+    BUnit assertion in one.
+
+  A bot PR (`bot/graduation`, `bot/triage-links`) may only raise statuses or only add issue
+  links in `targets.toml`; anything else fails, approval or not. A determined refactor can
+  evade the tripwire. Do not restructure code to dodge it. If it fires on a legitimate change,
+  say so in the PR and let the owner decide.
 - **The Claude review (`Claude BeamTalk Review`, required).**
+- **Linked issues (`linked-issues.yml`, on main and daily, BT-5715).** An `incubating` test's
+  linked issues must exist and one must be open; otherwise graduate it or link the open Bug.
 - **`CODEOWNERS` is advisory.** Every expected value that is not written inline in a
   test step lives in an owner-gated path: `schemas/**`, `bench/thresholds.toml`,
-  `targets.toml`, `playwright.config.ts`, `.github/**`, `CODEOWNERS`, and
-  `scripts/governance/**` (the tripwire's own code). The owner is auto-requested as
-  reviewer on them, but branch protection does not require that review. Treat these
-  paths as owner-gated anyway (rule 2). Branch protection is a repo setting only the
-  owner changes (see [README § Governance](./README.md#governance)); do **not** try.
+  `targets.toml`, `playwright.config.ts`, `package*.json`, `fixtures/**`, `.github/**`,
+  `CODEOWNERS`, and `scripts/governance/**` (the tripwire's own code). The owner is
+  auto-requested as reviewer on them, but branch protection does not require that review.
+  Treat these paths as owner-gated anyway (rule 2); the tripwire watches every one of them.
+  Branch protection is a repo setting only the owner changes (see
+  [README § Governance](./README.md#governance)); do **not** try.
 
 **Agents open PRs as the Claude GitHub App, never under the owner's user account.**
 GitHub does not let an author approve their own PR, so a PR opened as the owner can

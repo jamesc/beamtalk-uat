@@ -3,12 +3,24 @@
 #
 # Governance tripwire (ADR 0154 § 2, BT-5304)
 # ===========================================
-# A REQUIRED check. It diffs tests/** and lib/** against the base and fails, pending an
-# owner APPROVED review on the head SHA, when a PR:
-#   * deletes a line with `expect(` or `.parse(`;
+# A REQUIRED check. It diffs the PR against its merge base and fails, pending an owner
+# APPROVED review on the head SHA, when a PR (scripts/governance/rules.ts):
+#   * deletes a line with `expect(` or `.parse(`, or changes a line inside a multi-line one;
 #   * deletes a `test(` or `step(` block;
-#   * adds `.skip`, `.fixme` or `.only`;
-#   * changes the constants in lib/bench.ts or lib/triage.ts (triage's filing policy, BT-5630).
+#   * adds `.skip` (a conditional `test.skip(cond)` too), `.fixme`, `.only`, `test.fail`,
+#     `test.describe.fail`, `test.slow`, or downgrades an assertion to `expect.soft`;
+#   * removes a `@fast`/`@max-otp` tag or adds `@thirdparty`/`@install` (a `tag:` line too);
+#   * changes the constants in lib/bench.ts or lib/triage.ts (triage's filing policy, BT-5630);
+#   * weakens targets.toml (targets-diff.ts, BT-5715): lowers a status, removes a blocking
+#     entry, adds an exclusion, narrows targets or OTP roles, leaves the blocking set, removes
+#     a leg or changes its channels or grep. Raising a status or adding a link does not fire;
+#   * touches .github/**, scripts/governance/**, playwright.config.ts, package*.json,
+#     CODEOWNERS or bench/thresholds.toml at all (BT-5715);
+#   * changes or loosens an existing schemas/** file, or deletes a fixtures/** file or a BUnit
+#     assertion in one (BT-5715).
+# A bot PR (head branch bot/graduation or bot/triage-links) may change only targets.toml, and
+# only by raising statuses (graduation) or adding issue links (triage). Anything else fails,
+# and an owner approval does not waive that (BT-5715).
 #
 # This is a TRIPWIRE, not proof: a determined refactor can evade it. With the Claude
 # review it is the enforced gate (CODEOWNERS is advisory). A PR that touches none
@@ -20,10 +32,9 @@
 # `pull_request_review` run is not reliably attached to the PR head).
 #
 # The checker runs from the BASE revision, so a PR cannot edit scripts/governance to
-# pass itself. Editing scripts/governance/** to weaken a FUTURE check is NOT blocked by
-# CODEOWNERS (advisory only, see README): the tripwire watches only tests/** and lib/**,
-# so the Claude review is the only gate on that path. Do NOT add a `paths:` filter: a
-# required check that is skipped never reports.
+# pass itself. Since BT-5715 an edit to scripts/governance/** or to this workflow (a weaker
+# FUTURE check) fires the tripwire like any owner-gated path, so it needs the owner too. Do
+# NOT add a `paths:` filter: a required check that is skipped never reports.
 
 name: Governance
 

@@ -3,7 +3,10 @@
 # Every expected value that is not written inline in a test step lives in a path below.
 # The owner is auto-requested as reviewer on them. ADVISORY: by owner decision branch
 # protection does not require a code-owner review; the enforced gate is the Governance
-# tripwire plus the Claude review (see "Governance" in README.md).
+# tripwire plus the Claude review (see "Governance" in README.md). Since BT-5715 the tripwire
+# itself watches every path below: any change to the workflows, the tripwire, the Playwright
+# config, the dependency manifests, this file and the perf thresholds; targets.toml
+# semantically; schemas/** and fixtures/** by line.
 # Last matching pattern wins, so the default rule comes first.
 #
 # scripts/governance/check-diff.ts reads the owner from the `*` rule: keep it first.
@@ -18,6 +21,11 @@
 /targets.toml             @jamesc
 # Timeouts and retries.
 /playwright.config.ts     @jamesc
+# The dependency manifests: the harness and the real clients J6 uses (BT-5715).
+/package.json             @jamesc
+/package-lock.json        @jamesc
+# BUnit fixtures: their assertions are expected values too (BT-5715).
+/fixtures/**              @jamesc
 # Workflows, including governance.yml itself.
 /.github/**               @jamesc
 # This file.
