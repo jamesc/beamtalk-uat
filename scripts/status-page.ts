@@ -84,7 +84,8 @@ const api: StatusApi = {
   },
 };
 
-const body = renderStatusPage(loadTargets(), await gatherStatus(api, repo, new Date()));
+const targets = loadTargets();
+const body = renderStatusPage(targets, await gatherStatus(api, targets, repo, new Date()));
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
 if (dry) {
   process.stdout.write(body);

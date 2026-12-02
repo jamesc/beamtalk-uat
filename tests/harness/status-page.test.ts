@@ -165,7 +165,7 @@ test('gatherStatus: the newest decided run per channel, read only from trusted n
     run(60, 'Gate · release · 0.7.0', 'success', { 'handshake-input-1': hsFile(handshake('release', 'success')) }),
     run(50, 'Gate · nightly · 0.8.0-nightly.5', 'failure', {}),
   ]);
-  const data = await gatherStatus(api, 'jamesc/beamtalk-uat', new Date('2026-12-09T12:00:00Z'));
+  const data = await gatherStatus(api, targets, 'jamesc/beamtalk-uat', new Date('2026-12-09T12:00:00Z'));
   expect(data.channels.edge).toMatchObject({ runId: 80, result: 'failure', version: '0.8.0-edge.8', sha: SHA });
   expect(data.channels.nightly).toMatchObject({ runId: 70, result: 'success' });
   expect(data.channels.release).toMatchObject({ runId: 60, result: 'success', version: '0.7.0' });
@@ -192,9 +192,33 @@ test('gatherStatus: a payload whose channel is not its title is not shown; a mal
       'gate-result-linux-x86_64-otpmin-1-1': json(leg('linux-x86_64', 'min')),
     }),
   ]);
-  const data = await gatherStatus(api, 'jamesc/beamtalk-uat', new Date('2026-12-09T12:00:00Z'));
+  const data = await gatherStatus(api, targets, 'jamesc/beamtalk-uat', new Date('2026-12-09T12:00:00Z'));
   expect(data.channels.release).toMatchObject({ runId: 20, result: 'unknown' });
   expect(data.channels.release!.version).toBeUndefined();
+});
+
+// The Claude review on #103: a release row must show what handshake.yml SENDS, which folds the
+// candidate's security results in once a security test is blocking (BT-5433), not the raw gate verdict.
+test('gatherStatus: a release row folds in the security results for its sha, as the handshake does', async () => {
+  const withSec = (status: string) => parseTargets(`${TOML}\n[[security.test]]\nid = "SEC-D01"\ncategory = "distribution"\nstatus = "${status}"\n`);
+  const sec = (id: number, results: Record<string, string>, sha = SHA) =>
+    run(id, 'Gate · security results · ', 'success', { 'security-results': [{ path: 'security-results.json', text: JSON.stringify({ run_id: 9, sha, results }) }] });
+  const candidate = run(60, 'Gate · release · 0.7.0', 'success', { 'handshake-input-1': hsFile(handshake('release', 'success')) });
+  const release = async (targetsFile: ReturnType<typeof parseTargets>, runs: FakeRun[]) =>
+    (await gatherStatus(new FakeApi(runs), targetsFile, 'jamesc/beamtalk-uat', new Date('2026-12-09T12:00:00Z'))).channels.release!.result;
+  // while every security test is incubating the gate result stands, and nothing is looked up
+  expect(await release(withSec('incubating'), [candidate])).toBe('success');
+  // blocking: no results for the sha yet is inconclusive, never success
+  expect(await release(withSec('blocking'), [candidate])).toBe('inconclusive');
+  expect(await release(withSec('blocking'), [sec(65, { 'SEC-D01': 'pass' }, 'f'.repeat(40)), candidate])).toBe('inconclusive');
+  // results recorded BEFORE the candidate's run are another bundle's
+  expect(await release(withSec('blocking'), [candidate, sec(55, { 'SEC-D01': 'pass' })])).toBe('inconclusive');
+  // the newest results for the sha decide
+  expect(await release(withSec('blocking'), [sec(66, { 'SEC-D01': 'fail' }), sec(65, { 'SEC-D01': 'pass' }), candidate])).toBe('failure');
+  expect(await release(withSec('blocking'), [sec(65, { 'SEC-D01': 'pass' }), candidate])).toBe('success');
+  // a red gate stays red
+  const red = run(60, 'Gate · release · 0.7.0', 'failure', { 'handshake-input-1': hsFile(handshake('release', 'failure')) });
+  expect(await release(withSec('blocking'), [sec(65, { 'SEC-D01': 'pass' }), red])).toBe('failure');
 });
 
 test('shownResult mirrors the handshake: success only for a run that concluded success', () => {

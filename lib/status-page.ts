@@ -24,6 +24,8 @@ import { ArtifactPayload, type Channel, type TargetName } from '../schemas/index
 import { RunResult, parseLegResultArtifact, type GateResult } from './gate-result.ts';
 import { GRADUATION_STREAK, isGraduationArtifact, mergeLegs, parseGateResultFile, targetOutcome, type NightlyRun } from './graduation.ts';
 import { HandshakeInput } from './handshake.ts';
+import { combineResults, securityGate } from './security-results.ts';
+import { findSecurityRecord, type GateRunsApi } from './security-tie.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
 
 /** The issue's title, label and hidden marker (the marker identifies the issue the bot owns). */
@@ -90,7 +92,11 @@ export interface ChannelStatus {
   channel: Channel;
   runId: number;
   createdAt: string;
-  /** `success | failure | inconclusive`, or `unknown` when the run recorded no usable result. */
+  /**
+   * `success | failure | inconclusive` as handshake.yml sends it, or `unknown` when the run recorded
+   * no usable result. For a release candidate, once a security test is `blocking`, the security
+   * results recorded for its sha are folded in exactly as handshake.yml folds them (BT-5433).
+   */
   result: RunResult | 'unknown';
   version?: string;
   sha?: string;
@@ -197,11 +203,41 @@ export function shownResult(recorded: string | undefined, conclusion: string | n
 }
 
 /**
+ * The security-tie lookups (lib/security-tie.ts) on top of a {@link StatusApi}: the same REST calls,
+ * the same untrusted-data reading (a file is parsed as JSON, then Zod-checked by the caller).
+ */
+export function gateRunsApi(api: StatusApi): GateRunsApi {
+  return {
+    runs: (page) => api.gateRuns(page),
+    artifacts: (runId, page) => api.artifacts(runId, page),
+    async readJson(runId, artifact, file) {
+      const art = (await allArtifacts(api, runId)).find((a) => a.name === artifact && readable(a));
+      if (!art) throw new Error(`run ${runId} has no readable artifact ${artifact}`);
+      const f = (await api.readArtifact(art)).find((x) => x.path === file);
+      if (!f) throw new Error(`${artifact} of run ${runId} has no ${file}`);
+      return JSON.parse(f.text) as unknown;
+    },
+  };
+}
+
+/**
+ * A release candidate's result with its security verdict folded in, as handshake.yml's `tie` and
+ * `plan` steps do (scripts/handshake-security.ts, `planHandshake`): the newest results recorded for
+ * its sha since its run was created. While no security test is blocking, nothing is looked up and
+ * the gate result stands; absent results are `inconclusive`, never `success`.
+ */
+export async function foldSecurity(api: StatusApi, targets: TargetsFile, result: RunResult, sha: string, runCreatedAt: string): Promise<RunResult> {
+  if (!targets.security.test.some((t) => t.status === 'blocking')) return result;
+  const found = await findSecurityRecord(gateRunsApi(api), sha, runCreatedAt);
+  return combineResults(result, securityGate(targets, found?.record, sha));
+}
+
+/**
  * Everything the page shows. Runs are read newest first: the first decided run of each channel is
  * its latest; nightlies are counted the way graduate.yml counts them (a nightly with no result that
  * concluded `failure` is a red night; one that concluded `success` with none was skipped).
  */
-export async function gatherStatus(api: StatusApi, repo: string, now: Date, streak = GRADUATION_STREAK): Promise<StatusData> {
+export async function gatherStatus(api: StatusApi, targets: TargetsFile, repo: string, now: Date, streak = GRADUATION_STREAK): Promise<StatusData> {
   const channels: Partial<Record<Channel, ChannelStatus>> = {};
   const history: NightlyRun[] = [];
   const done = () => STATUS_CHANNELS.every((c) => channels[c]) && history.length >= streak;
@@ -227,11 +263,13 @@ export async function gatherStatus(api: StatusApi, repo: string, now: Date, stre
       if (hs && hs.payload.channel !== channel) continue; // the title and the payload disagree: not shown
       if (hs && (hs.result === 'skipped' || hs.result === 'superseded')) continue; // nothing was decided
       if (!hs && !legs) continue; // a skipped run: no release to test, no result
+      let result = shownResult(hs?.result, run.conclusion);
+      if (hs && channel === 'release' && result !== 'unknown') result = await foldSecurity(api, targets, result, hs.payload.sha, run.created_at);
       channels[channel] = {
         channel,
         runId: run.id,
         createdAt: run.created_at,
-        result: shownResult(hs?.result, run.conclusion),
+        result,
         version: hs?.payload.version,
         sha: hs?.payload.sha,
         ...(GRID_CHANNELS.includes(channel) ? { legs: legs ?? [] } : {}),
