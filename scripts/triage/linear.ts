@@ -58,11 +58,11 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
     // BT-5449: a linked issue's state, and for a Duplicate the issue it duplicates (the
     // `duplicate` relation this issue holds points at the canonical one).
     async getIssue(identifier): Promise<IssueState | null> {
-      type Row = { id: string; identifier: string; url: string; completedAt?: string | null; state: { type: string; name: string }; relations: { nodes: Array<{ type: string; relatedIssue: { identifier: string } | null }> } };
+      type Row = { id: string; identifier: string; url: string; completedAt?: string | null; state: { type: string; name: string }; labels?: { nodes: Array<{ name: string }> }; relations: { nodes: Array<{ type: string; relatedIssue: { identifier: string } | null }> } };
       let r: { issue: Row | null };
       try {
         r = await gql<{ issue: Row | null }>(
-          `query($id:String!){issue(id:$id){id identifier url completedAt state{type name} relations{nodes{type relatedIssue{identifier}}}}}`,
+          `query($id:String!){issue(id:$id){id identifier url completedAt state{type name} labels{nodes{name}} relations{nodes{type relatedIssue{identifier}}}}}`,
           { id: identifier },
         );
       } catch (e) {
@@ -70,9 +70,9 @@ export function linearClient(apiKey: string, fetchImpl: typeof fetch = fetch): L
         throw e;
       }
       if (!r.issue) return null;
-      const { state, relations, ...issue } = r.issue;
+      const { state, relations, labels, ...issue } = r.issue;
       const dup = relations.nodes.find((n) => n.type === 'duplicate' && n.relatedIssue)?.relatedIssue?.identifier ?? null;
-      return { issue: { ...issue, stateType: state.type }, stateType: state.type, stateName: state.name, duplicateOf: dup };
+      return { issue: { ...issue, labels: labels?.nodes.map((l) => l.name), stateType: state.type }, stateType: state.type, stateName: state.name, duplicateOf: dup };
     },
     // BT-5599: where a Done issue's fix is recorded: an attached PR, or a commit a comment names.
     async fixEvidence(identifier): Promise<FixEvidence> {

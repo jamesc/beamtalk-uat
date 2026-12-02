@@ -12,7 +12,7 @@
  * first error line)`. The Bug carries `uat-fp-<fingerprint>` and the per-test marker
  * `uat-test-<sha(test, class)>` in its description. Before filing, triage ({@link decide},
  * BT-5449) comments instead on, in order: an OPEN issue the test's targets.toml entry links
- * (toolchain reds); the open Bug with this fingerprint; the open Bug for this test and class
+ * (toolchain reds, and docs reds for docs-labelled links, BT-5643); the open Bug with this fingerprint; the open Bug for this test and class
  * (another leg or error line). Each comment carries `uat-run-<run>-<attempt>-<fingerprint>`,
  * so triaging the same run again is a no-op.
  */
@@ -281,6 +281,8 @@ export interface LinearIssue {
   stateType?: string;
   /** When it was completed (ISO 8601), for a Done issue whose fix commit is unknown (BT-5599). */
   completedAt?: string | null;
+  /** Label names, when the client has them (BT-5643: a docs red follows docs-labelled Bugs only). */
+  labels?: string[];
 }
 /** An issue looked up by identifier: its state and, for a Duplicate, the issue it duplicates. */
 export interface IssueState {
@@ -474,20 +476,26 @@ export function matchesByTest(red: Pick<Red, 'test' | 'cls' | 'status'>): boolea
 }
 
 /**
- * Whether a red may be absorbed by an issue its test links. Only the default class: a
- * `security` red must get its own priority-2 Bug, a `performance` one its label, `docs` its
- * area (CLAUDE.md § Filing a Bug), and a linked Bug is a toolchain Bug. Not in a run with a
- * priority floor (Post-promotion, BT-5314): users already have that release, so its red is
- * filed at priority 2 rather than folded into a lower-priority Bug.
+ * Whether a red may be absorbed by an issue its test links. A `toolchain` red follows any
+ * link. A `docs` red follows links to docs-labelled Bugs only (BT-5643, `linkLabelFor`): with
+ * only non-docs links it files its own Bug in the `docs` area. A `security` red must get its
+ * own priority-2 Bug, a `performance` one its label, and a `downstream` one its package repo
+ * (CLAUDE.md § Filing a Bug). Not in a run with a priority floor (Post-promotion, BT-5314):
+ * users already have that release, so its red is filed at priority 2 rather than folded into
+ * a lower-priority Bug.
  */
 export function followsLinks(red: Pick<Red, 'cls'>, ctx: Pick<RunContext, 'priority'>): boolean {
-  return red.cls === 'toolchain' && ctx.priority === undefined;
+  return (red.cls === 'toolchain' || red.cls === 'docs') && ctx.priority === undefined;
 }
+
+/** The label a linked issue must carry for this red to follow it (BT-5643); none for toolchain. */
+export const linkLabelFor = (red: Pick<Red, 'cls'>): string | undefined => (red.cls === 'docs' ? 'docs' : undefined);
 
 /** The first OPEN issue among `ids`, following Duplicates; else what each closed one was. */
 export async function resolveLinked(
   tracker: LinearClient,
   ids: string[],
+  label?: string,
 ): Promise<{ open: { issue: LinearIssue; from: string; checked: boolean } | null; closed: string[]; done: Array<{ issue: LinearIssue; from: string }> }> {
   const closed: string[] = [];
   /** BT-5599: the Done issues (a Duplicate's canonical one) whose fix decides a regression. */
@@ -502,12 +510,17 @@ export async function resolveLinked(
         closed.push(cur === id ? `${id} (not found)` : `${id} (Duplicate of ${cur}, not found)`);
         break;
       }
+      // BT-5643: the issue the chain ENDS on must carry the label (a Duplicate is followed first);
+      // one without it, or whose labels are unknown, is not followed.
+      const labelled = !label || !!st.issue.labels?.some((l) => l.toLowerCase() === label);
+      if (isOpenState(st.stateType) && !labelled) break;
       if (isOpenState(st.stateType)) return { open: { issue: { ...st.issue, stateType: st.stateType }, from: id, checked: st.stateType !== 'unknown' }, closed, done };
       const next = st.duplicateOf;
       if (next && !seen.has(next) && hop < MAX_DUPLICATE_HOPS) {
         cur = next;
         continue;
       }
+      if (!labelled) break;
       closed.push(cur === id ? `${id} (${st.stateName})` : `${id} (Duplicate of ${cur}, ${st.stateName})`);
       if (st.stateType === 'completed' && !done.some((d) => d.issue.identifier === st.issue.identifier)) done.push({ issue: { ...st.issue, stateType: st.stateType }, from: id });
       break;
@@ -667,7 +680,7 @@ export async function decide(
   let fixedIn: string[] = [];
   const linked = dest.where === 'linear' && kind === 'file' && tracker.getIssue && followsLinks(red, ctx) ? (red.linked ?? []) : [];
   if (linked.length) {
-    const r = await resolveLinked(tracker, linked);
+    const r = await resolveLinked(tracker, linked, linkLabelFor(red));
     if (r.open) return { kind: 'comment', issue: r.open.issue, via: 'linked', from: r.open.from, regressedFrom };
     regressedFrom = r.closed;
     // BT-5599: a Done link whose fix is not in the candidate explains the red: not a regression.
@@ -715,7 +728,7 @@ export function commentFor(red: Red & { flaky: boolean }, ctx: RunContext, d: Ex
 
 /**
  * BT-5599: the comment on a Done linked issue whose fix is not (or not known to be) in the
- * candidate. Only toolchain reds get here (followsLinks), so the test and error are named.
+ * candidate. Only toolchain and docs reds get here (followsLinks), so the test and error are named.
  */
 export function pendingCommentFor(red: Red & { flaky: boolean }, ctx: RunContext, p: PendingFix): string {
   const tc = ctx.toolchain(red.target);

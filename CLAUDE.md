@@ -328,8 +328,9 @@ dedicated third-party user: BT-5380, above). Never pass
 **`triage.yml` files the reds of Gate runs for you** (ADR 0154 § 11, `lib/triage.ts`).
 After each Gate run it files one Bug per defect, so do not file those by hand. Before filing
 a red it comments instead (BT-5449, `decide`) on: an **open issue the test's `targets.toml`
-entry links** (`issues`; a Duplicate is followed to its original; toolchain reds outside a
-Post-promotion run only); the open Bug with the same fingerprint
+entry links** (`issues`; a Duplicate is followed to its original; toolchain reds, and docs
+reds for **docs-labelled** links only (BT-5643; a docs red with only non-docs links files its
+own `docs` Bug), outside a Post-promotion run only); the open Bug with the same fingerprint
 `(layer, test, step, target, otp, normalised first error line)`; or the open Bug for the same
 test and class (`uat-test-` marker: another leg or error line). When every linked issue is
 closed it files again, naming the issue it regressed from, but a **Done** link counts only
