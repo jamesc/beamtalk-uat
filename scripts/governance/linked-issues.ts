@@ -12,14 +12,17 @@
 //   - an open link holds the entry;
 //   - with no open link, a Done link holds only if the test was green on every leg it ran in the
 //     latest completed nightly Gate run. The link stays (triage's BT-5599 regression logic reads
-//     it). A red on any leg fails: link the open Bug that keeps it red. A test that did not run
-//     in that nightly, or a nightly that could not be read, fails closed: it is never a silent pass.
+//     it). A red on any leg fails: link the open Bug that keeps it red. "Green" is per target: the
+//     test must have passed on every target it is incubating on that has a nightly leg for its
+//     suite in targets.toml (a target whose leg reported no result is not green, whatever the
+//     other targets did). A test that did not run there, or a nightly that could not be read,
+//     fails closed: it is never a silent pass.
 //
 // Linear is not reachable from the hermetic harness tests, so this runs from
 // `linked-issues.yml` (main and schedule only, with LINEAR_API_KEY; never for a PR or a fork).
 // tests/harness/blocking-set.test.ts stays hermetic and checks only that a link is present.
 import type { GateResult } from '../../lib/gate-result.ts';
-import { statusOn, type TargetsFile } from '../../lib/targets.ts';
+import { gatesOn, inIsolatedSuite, ISOLATED_SUITES, ISOLATED_TEST_SUITES, statusOn, type IsolatedSuite, type TargetsFile } from '../../lib/targets.ts';
 
 /** What the check needs to know about one issue; null when it does not exist. */
 export interface LinkedIssue {
@@ -37,26 +40,31 @@ const MAX_HOPS = 5;
 
 export type Lookup = (identifier: string) => Promise<LinkedIssue | null>;
 
-/** A test's result in one nightly: red if it failed on any leg, green if it passed on every leg it ran. */
+/** A test's result on one target in one nightly: red if it failed on any leg there, green if it passed on every leg it ran there. */
 export type NightlyOutcome = 'green' | 'red';
+/** test id -> target -> outcome. A target where the test never ran (or was only skipped) is absent. */
+export type NightlyOutcomes = ReadonlyMap<string, ReadonlyMap<string, NightlyOutcome>>;
 
 /**
  * The latest completed nightly Gate run, as the check sees it: each test's outcome, or why the
  * run could not be read (then every Done link that needs it fails closed).
  */
-export type Nightly = { runId: number; outcomes: ReadonlyMap<string, NightlyOutcome> } | { error: string };
+export type Nightly = { runId: number; outcomes: NightlyOutcomes } | { error: string };
 
 /**
- * Each test's outcome over every leg of one nightly (its `gate-result-*` files, shards and all):
- * `red` if it failed on any leg, else `green` if it passed on at least one. A test that was only
- * skipped, or never appears, is absent: it did not run.
+ * Each test's outcome per target over every leg of one nightly (its `gate-result-*` files, shards
+ * and OTP roles and all): `red` on a target if it failed on any leg there, else `green` if it
+ * passed on at least one. A target where it was only skipped, or never appears, is absent.
  */
-export function nightlyOutcomes(legs: GateResult[]): Map<string, NightlyOutcome> {
-  const out = new Map<string, NightlyOutcome>();
+export function nightlyOutcomes(legs: GateResult[]): Map<string, Map<string, NightlyOutcome>> {
+  const out = new Map<string, Map<string, NightlyOutcome>>();
   for (const leg of legs) {
     for (const [id, o] of Object.entries(leg.results)) {
-      if (o === 'failed') out.set(id, 'red');
-      else if (o === 'passed' && !out.has(id)) out.set(id, 'green');
+      if (o === 'skipped') continue;
+      const byTarget = out.get(id) ?? new Map<string, NightlyOutcome>();
+      out.set(id, byTarget);
+      if (o === 'failed') byTarget.set(leg.target, 'red');
+      else if (!byTarget.has(leg.target)) byTarget.set(leg.target, 'green');
     }
   }
   return out;
@@ -103,10 +111,35 @@ export function latestNightlyFrom(list: () => NightlyRow[], read: (row: NightlyR
 }
 
 /** The entries with links that must hold: a test incubating on some target, or an incubating security test. */
-export function linkedEntries(targets: TargetsFile): Array<{ id: string; issues: string[] }> {
-  const tests = targets.test.filter((t) => t.issues.length > 0 && t.targets.some((x) => statusOn(t, x) === 'incubating'));
-  const sec = targets.security.test.filter((t) => t.issues.length > 0 && t.status === 'incubating');
-  return [...tests, ...sec].map((t) => ({ id: t.id, issues: t.issues }));
+type TestEntryOf<T> = T extends { test: Array<infer E> } ? E : never;
+
+/**
+ * The targets on which a nightly runs `entry`: those with a leg of its suite whose cadence (or
+ * channel) includes `nightly` and an OTP role the entry gates on. The suite is its isolated one
+ * (J9, J3, perf, adversarial `isolated`), else the gate's `[[leg]]`s.
+ */
+export function nightlyTargets(targets: TargetsFile, entry: TestEntryOf<TargetsFile>): string[] {
+  const suites = [...Object.keys(ISOLATED_SUITES), ...Object.keys(ISOLATED_TEST_SUITES)] as IsolatedSuite[];
+  const suite = suites.find((x) => inIsolatedSuite(entry, x));
+  const legs = suite ? targets[suite].leg.filter((l) => l.cadences.includes('nightly')) : targets.leg.filter((l) => l.channels.includes('nightly'));
+  return [...new Set(legs.filter((l) => gatesOn(entry, l.target, l.otp)).map((l) => l.target))];
+}
+
+/**
+ * `incubatingOn`: the targets the test is incubating on and a nightly runs it on
+ * ({@link nightlyTargets}): where a Done link must be shown green. A security test runs in no gate
+ * leg, so it has none.
+ */
+export function linkedEntries(targets: TargetsFile): Array<{ id: string; issues: string[]; incubatingOn: string[] }> {
+  const tests = targets.test
+    .filter((t) => t.issues.length > 0 && t.targets.some((x) => statusOn(t, x) === 'incubating'))
+    .map((t) => ({
+      id: t.id,
+      issues: t.issues,
+      incubatingOn: nightlyTargets(targets, t).filter((x) => statusOn(t, x as (typeof t.targets)[number]) === 'incubating'),
+    }));
+  const sec = targets.security.test.filter((t) => t.issues.length > 0 && t.status === 'incubating').map((t) => ({ id: t.id, issues: t.issues, incubatingOn: [] }));
+  return [...tests, ...sec];
 }
 
 /**
@@ -156,11 +189,14 @@ export async function linkedIssueProblems(targets: TargetsFile, lookup: Lookup, 
       out.push(`${e.id}: linked issue ${list} is Done, and the latest nightly could not be read (${nightly.error}), so the test cannot be shown green; failing closed`);
       continue;
     }
-    const o = nightly.outcomes.get(e.id);
-    if (o === 'red') {
-      out.push(`${e.id}: linked issue ${list} is Done, but the test was red in the latest nightly (run ${nightly.runId}); link the open Bug that keeps it red`);
-    } else if (o === undefined) {
-      out.push(`${e.id}: linked issue ${list} is Done, and the test did not run in the latest nightly (run ${nightly.runId}), so it cannot be shown green; link the open Bug that keeps it out, or graduate it`);
+    const byTarget = nightly.outcomes.get(e.id) ?? new Map<string, NightlyOutcome>();
+    const red = [...byTarget].filter(([, o]) => o === 'red').map(([t]) => t).sort();
+    const notRun = e.incubatingOn.filter((t) => byTarget.get(t) !== 'green');
+    if (red.length) {
+      out.push(`${e.id}: linked issue ${list} is Done, but the test was red in the latest nightly (run ${nightly.runId}, on ${red.join(', ')}); link the open Bug that keeps it red`);
+    } else if (byTarget.size === 0 || notRun.length) {
+      const where = byTarget.size === 0 ? '' : ` on ${notRun.join(', ')}, where it is incubating`;
+      out.push(`${e.id}: linked issue ${list} is Done, and the test did not run in the latest nightly (run ${nightly.runId})${where}, so it cannot be shown green; link the open Bug that keeps it out, or graduate it`);
     }
   }
   return out;

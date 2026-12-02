@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkPr, report, type PrCheck } from '../../scripts/governance/diff.ts';
-import { latestNightlyFrom, linkedIssueProblems, nightlyOutcomes, type LinkedIssue, type Nightly, type NightlyRow } from '../../scripts/governance/linked-issues.ts';
+import { latestNightlyFrom, linkedIssueProblems, nightlyOutcomes, nightlyTargets, type LinkedIssue, type Nightly, type NightlyRow } from '../../scripts/governance/linked-issues.ts';
 import type { GateResult } from '../../lib/gate-result.ts';
 import { BOT_BRANCHES, botKind } from '../../scripts/governance/targets-diff.ts';
 import { applyGraduations, applySecurityGraduations } from '../../lib/graduation.ts';
@@ -162,7 +162,7 @@ function lookup(states: Record<string, LinkedIssue | null>) {
 }
 
 /** The latest nightly, with cli/a.test.ts::a green, red or not run in it. */
-const nightlyWith = (o?: 'green' | 'red'): Nightly => ({ runId: 7, outcomes: new Map(o ? [['cli/a.test.ts::a', o]] : []) });
+const nightlyWith = (o?: 'green' | 'red'): Nightly => ({ runId: 7, outcomes: new Map(o ? [['cli/a.test.ts::a', new Map([['linux-x86_64', o]])]] : []) });
 const GREEN = nightlyWith('green');
 
 test('linked issues: an open link holds; a missing one is a problem; blocking tests are not checked', async () => {
@@ -192,7 +192,7 @@ test('linked issues (BT-5736 rule 2): a Done link fails when the test was red in
   const t = parseTargets(T);
   const l = lookup({ 'BT-1': DONE, 'BT-2': DONE, 'BT-4': { stateType: 'backlog' } });
   expect(await linkedIssueProblems(t, l.f, nightlyWith('red'))).toEqual([
-    'cli/a.test.ts::a: linked issue BT-1, BT-2 is Done, but the test was red in the latest nightly (run 7); link the open Bug that keeps it red',
+    'cli/a.test.ts::a: linked issue BT-1, BT-2 is Done, but the test was red in the latest nightly (run 7, on linux-x86_64); link the open Bug that keeps it red',
   ]);
 });
 
@@ -205,6 +205,54 @@ test('linked issues (BT-5736 rule 2): a Done link fails when the test did not ru
     // A security test never appears in a gate result: a Done link on one never holds.
     expect.stringMatching(/^SEC-L01: linked issue BT-4 is Done, and the test did not run in the latest nightly/),
   ]);
+});
+
+// Green is per target: a pass on a blocking target says nothing about the target the Done link is about.
+const T2 = `[targets.linux-x86_64]
+runner = "ubuntu-24.04"
+required = ["release"]
+[targets.windows-x86_64]
+runner = "windows-2022"
+required = ["release"]
+[[leg]]
+target = "linux-x86_64"
+otp = "min"
+channels = ["nightly", "release"]
+[[leg]]
+target = "windows-x86_64"
+otp = "max"
+channels = ["nightly", "release"]
+[[test]]
+id = "cli/w.test.ts::w"
+status = "blocking"
+status_by_target = { windows-x86_64 = "incubating" }
+targets = ["linux-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-1"]
+`;
+
+test('linked issues (BT-5736 rule 1): green must cover every target the test is incubating on; a red on any target fails', async () => {
+  const t = parseTargets(T2);
+  const l = lookup({ 'BT-1': DONE });
+  const at = (m: Record<string, 'green' | 'red'>): Nightly => ({ runId: 7, outcomes: new Map([['cli/w.test.ts::w', new Map(Object.entries(m))]]) });
+  expect(await linkedIssueProblems(t, l.f, at({ 'linux-x86_64': 'green', 'windows-x86_64': 'green' }))).toEqual([]);
+  // The windows leg reported nothing (an infra crash): linux's pass does not make the Done link hold.
+  expect(await linkedIssueProblems(t, l.f, at({ 'linux-x86_64': 'green' }))).toEqual([
+    'cli/w.test.ts::w: linked issue BT-1 is Done, and the test did not run in the latest nightly (run 7) on windows-x86_64, where it is incubating, so it cannot be shown green; link the open Bug that keeps it out, or graduate it',
+  ]);
+  // Red on any leg fails, even on a target where it is blocking (the owner's "red on any leg").
+  expect(await linkedIssueProblems(t, l.f, at({ 'linux-x86_64': 'red', 'windows-x86_64': 'green' }))).toEqual([expect.stringContaining('was red in the latest nightly (run 7, on linux-x86_64)')]);
+});
+
+test('linked issues: a Done link is judged only on the targets a nightly runs the test on', async () => {
+  // J9's macOS and Windows legs are weekly: a nightly runs J9 on linux only.
+  const j9 = real.test.find((t) => t.id === 'journeys/j9-canaries.test.ts::J9 canaries › latest tag › consumer: build and test')!;
+  expect(nightlyTargets(real, j9)).toEqual(['linux-x86_64']);
+  // Windows runs only for a release: green on linux is enough, and a missing windows result is not a miss.
+  const t = parseTargets(T2.replace('otp = "max"\nchannels = ["nightly", "release"]', 'otp = "max"\nchannels = ["release"]'));
+  expect(nightlyTargets(t, t.test[0]!)).toEqual(['linux-x86_64']);
+  const at = (m: Record<string, 'green' | 'red'>): Nightly => ({ runId: 7, outcomes: new Map([['cli/w.test.ts::w', new Map(Object.entries(m))]]) });
+  expect(await linkedIssueProblems(t, lookup({ 'BT-1': DONE }).f, at({ 'linux-x86_64': 'green' }))).toEqual([]);
 });
 
 test('linked issues (BT-5736 rule 3): a Duplicate link always fails, naming the original, even when the original is open', async () => {
@@ -240,9 +288,11 @@ const leg = (results: GateResult['results']): GateResult => ({
   unlisted: [], blocking_not_run: [], errors: [], global_timeout: false, not_started: [], results,
 });
 
-test('linked issues: a test is red if it failed on any leg, green if it passed on every leg it ran, absent if it never ran', () => {
-  const o = nightlyOutcomes([leg({ a: 'passed', b: 'failed', c: 'skipped', d: 'passed' }), leg({ a: 'failed', b: 'passed', d: 'skipped' })]);
-  expect(Object.fromEntries(o)).toEqual({ a: 'red', b: 'red', d: 'green' });
+test('linked issues: per target, a test is red if it failed on any leg there, green if it passed on every leg it ran there, absent if it never ran', () => {
+  const win = (r: GateResult['results']): GateResult => ({ ...leg(r), target: 'windows-x86_64', otp: 'max' });
+  const o = nightlyOutcomes([leg({ a: 'passed', b: 'failed', c: 'skipped', d: 'passed' }), { ...leg({ a: 'failed', b: 'passed', d: 'skipped' }), otp: 'max' }, win({ a: 'passed', d: 'skipped' })]);
+  const plain = Object.fromEntries([...o].map(([id, m]) => [id, Object.fromEntries(m)]));
+  expect(plain).toEqual({ a: { 'linux-x86_64': 'red', 'windows-x86_64': 'green' }, b: { 'linux-x86_64': 'red' }, d: { 'linux-x86_64': 'green' } });
 });
 
 test('linked issues: the latest completed nightly is read; anything unreadable fails closed', () => {
@@ -250,10 +300,10 @@ test('linked issues: the latest completed nightly is read; anything unreadable f
   const ok = [leg({ 'cli/a.test.ts::a': 'passed' })];
   // The newest night with results is read; an older one is not.
   let n = latestNightlyFrom(() => [row(3, 'failure'), row(2, 'success')], (r) => (r.databaseId === 3 ? ok : []));
-  expect(n).toEqual({ runId: 3, outcomes: new Map([['cli/a.test.ts::a', 'green']]) });
+  expect(n).toEqual({ runId: 3, outcomes: new Map([['cli/a.test.ts::a', new Map([['linux-x86_64', 'green']])]]) });
   // A `success` with no artifacts is a skipped night (graduation's rule): the one before is read.
   n = latestNightlyFrom(() => [row(3, 'success'), row(2, 'success')], (r) => (r.databaseId === 3 ? undefined : ok));
-  expect(n).toEqual({ runId: 2, outcomes: new Map([['cli/a.test.ts::a', 'green']]) });
+  expect(n).toEqual({ runId: 2, outcomes: new Map([['cli/a.test.ts::a', new Map([['linux-x86_64', 'green']])]]) });
   // A failed night with no result is not skipped: the check cannot see the latest results.
   expect(latestNightlyFrom(() => [row(3, 'failure'), row(2, 'success')], (r) => (r.databaseId === 3 ? undefined : ok))).toEqual({ error: 'nightly run 3 has no readable gate result' });
   // Every file failed the schema.

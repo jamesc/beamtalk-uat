@@ -66,7 +66,11 @@ export function nightlyGateResults(row: NightlyRow, warn: (msg: string) => void 
   for (const art of readdirSync(dir, { withFileTypes: true })) {
     if (!art.isDirectory() || !isGraduationArtifact(art.name, row.attempt)) continue;
     for (const f of walk(join(dir, art.name))) {
-      if (!f.endsWith('.json') || lstatSync(f).size > MAX_RESULT_BYTES) continue;
+      if (!f.endsWith('.json')) continue;
+      if (lstatSync(f).size > MAX_RESULT_BYTES) {
+        warn(`run ${row.databaseId}: ${art.name}: a gate-result file is over ${MAX_RESULT_BYTES} bytes; not read`);
+        continue;
+      }
       const res = parseGateResultFile(readFileSync(f, 'utf8'));
       if (res) parts.push(res);
       else warn(`run ${row.databaseId}: ${art.name}: a gate-result file does not match the schema; not read`);
