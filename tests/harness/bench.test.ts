@@ -316,3 +316,16 @@ test('a record is valid only with the method\'s run counts; the report job still
   // the baseline's side too
   expect(() => BenchRecord.parse({ ...ok, baseline: { ...ok.candidate, samples: [1] } })).toThrow(/exactly 5 measured runs/);
 });
+
+// ── BT-5657: the bench fixture only sends selectors Beamtalk's String defines ──────────────
+
+test('cluster.send names its peer with String asAtom: Beamtalk has no String asSymbol (BT-5657)', () => {
+  // `asSymbol` is a Pharo selector; Beamtalk's String converts with `asAtom` (stdlib
+  // string.bt; docs/stdlib-implementation-status.md lists `asSymbol` as not defined). With
+  // it, every candidate's `rpc "Bench clusterSend"` failed "String does not understand
+  // 'asSymbol'" (nightly 0.6.0-nightly+fe5c138, and edge c813cd8 by hand).
+  const src = readFileSync(join(import.meta.dirname, '..', '..', 'fixtures', 'bench_app', 'src', 'bench.bt'), 'utf8');
+  expect(src).not.toMatch(/\basSymbol\b/);
+  const clusterSend = /class clusterSend =>\n([\s\S]*?)\n\n/.exec(src)?.[1] ?? '';
+  expect(clusterSend).toContain('(Node named: (System getEnv: "BENCH_PEER") asAtom) unwrap');
+});
