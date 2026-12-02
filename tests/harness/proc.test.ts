@@ -10,6 +10,7 @@ import {
   Proc,
   Transcript,
   descendantsOf,
+  epmdExecutable,
   epmdNames,
   findEpmdUnder,
   findOnPath,
@@ -258,5 +259,85 @@ test('epmdNames treats "no epmd daemon running" as clean: nothing can be registe
     expect(found.names).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ── epmd behind a version manager's shim (BT-5654) ──────────────────────────
+
+/**
+ * A fake asdf: `<data>/shims/{erl,epmd}` pick the erlang version from the `.tool-versions`
+ * nearest the working directory, else `$HOME/.tool-versions`, as asdf does, and fail with
+ * asdf's message when that version is not installed. One version (29.9) is installed, and its
+ * `epmd` reports `leaked_n1` registered. HOME selects 29.9 (`asdf set -u`); `project` is a
+ * directory whose own `.tool-versions` names a version that is not installed, as the uat
+ * checkout's does on a J1 runner.
+ */
+async function fakeAsdf(root: string): Promise<{ env: NodeJS.ProcessEnv; project: string; realEpmd: string }> {
+  const home = join(root, 'home');
+  const data = join(home, '.asdf');
+  const otp = join(data, 'installs', 'erlang', '29.9');
+  const shims = join(data, 'shims');
+  const project = join(root, 'project');
+  for (const d of [shims, join(otp, 'bin'), join(otp, 'erts-16.0', 'bin'), project]) await mkdir(d, { recursive: true });
+  await writeFile(join(home, '.tool-versions'), 'erlang 29.9\n');
+  await writeFile(join(project, '.tool-versions'), 'erlang 1.0\n');
+  const shim = [
+    '#!/bin/sh',
+    'cmd=$(basename "$0"); v=; d=$PWD',
+    'while :; do',
+    '  if [ -f "$d/.tool-versions" ]; then v=$(sed -n "s/^erlang //p" "$d/.tool-versions"); break; fi',
+    '  [ "$d" = / ] && break; d=$(dirname "$d")',
+    'done',
+    '[ -z "$v" ] && [ -f "$HOME/.tool-versions" ] && v=$(sed -n "s/^erlang //p" "$HOME/.tool-versions")',
+    'real="$ASDF_DATA_DIR/installs/erlang/$v/bin/$cmd"',
+    '[ -n "$v" ] && [ -x "$real" ] && exec "$real" "$@"',
+    'echo "No version is set for command $cmd" >&2',
+    'exit 126',
+    '',
+  ].join('\n');
+  const epmd = '#!/bin/sh\nprintf "epmd: up and running on port 4369 with data:\\nname leaked_n1 at port 40001\\n"\n';
+  for (const cmd of ['erl', 'epmd']) await writeFile(join(shims, cmd), shim, { mode: 0o755 });
+  await writeFile(join(otp, 'bin', 'erl'), `#!/bin/sh\nprintf '%s' '${otp}'\n`, { mode: 0o755 });
+  await writeFile(join(otp, 'bin', 'epmd'), epmd, { mode: 0o755 });
+  const realEpmd = join(otp, 'erts-16.0', 'bin', 'epmd');
+  await writeFile(realEpmd, epmd, { mode: 0o755 });
+  return { env: { PATH: `${shims}:/usr/bin:/bin`, HOME: home, ASDF_DATA_DIR: data }, project, realEpmd };
+}
+
+test('epmd behind an asdf shim is found from a cwd whose .tool-versions names another version, and still reports a leak (BT-5654)', async () => {
+  // POSIX only: the fakes are shell scripts, which execFile cannot launch on Windows.
+  if (process.platform === 'win32') return;
+  const root = await mkdtemp(join(tmpdir(), 'btuat-asdf-'));
+  const cwd = process.cwd();
+  try {
+    const { env, project, realEpmd } = await fakeAsdf(root);
+    // The harness runs from a checkout with its own .tool-versions (J1's red on linux).
+    process.chdir(project);
+    // The real epmd under the OTP root that `erl` reports, not the shim.
+    expect(await epmdExecutable(env)).toBe(realEpmd);
+    const found = await epmdNames(env);
+    expect(found.missing, found.raw).toBeFalsy();
+    // Strength: a node still registered is still found (the sweep then reports it as a leak).
+    expect(found.names).toEqual(['leaked_n1']);
+  } finally {
+    process.chdir(cwd);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('an asdf shim with no version selected anywhere is could-not-check, never clean (BT-5654)', async () => {
+  if (process.platform === 'win32') return;
+  const root = await mkdtemp(join(tmpdir(), 'btuat-asdf-'));
+  const cwd = process.cwd();
+  try {
+    const { env, project } = await fakeAsdf(root);
+    await rm(join(env.HOME!, '.tool-versions'));
+    process.chdir(project);
+    const found = await epmdNames(env);
+    expect(found.missing, found.raw).toBe(true);
+    expect(found.raw).toMatch(/No version is set for command epmd/);
+  } finally {
+    process.chdir(cwd);
+    await rm(root, { recursive: true, force: true });
   }
 });
