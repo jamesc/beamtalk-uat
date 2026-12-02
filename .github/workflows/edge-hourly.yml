@@ -101,6 +101,7 @@ jobs:
           VERSION: ${{ steps.identity.outputs.version }}
           FORCE: ${{ inputs.force }}
           MAX_ATTEMPTS: 3
+          MAX_PAGES: 200
         run: |
           if [ "$SKIPPED" = "true" ] || [ "$SUPERSEDED" = "true" ]; then
             echo "::notice title=edge-hourly::edge is not published or moved while resolving; next hour"
@@ -127,8 +128,21 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           # An edge that never reports cleanly gets MAX_ATTEMPTS tries, not one an hour forever.
-          tries="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
-            --jq "[.artifacts[] | select((.expired | not) and (.name | startswith(\"${MARKER}-attempt-\"))) | .workflow_run.id]" | from_edge_hourly)"
+          # BT-5650: the attempt markers are named per run, so they are found among ALL the repo's
+          # artifacts: every page, not the first 100. A listing that cannot be read to its end
+          # stops the run (fail closed): a short count would re-test a broken edge every hour.
+          all_artifacts() {
+            local page body acc='[]'
+            for page in $(seq 1 "$MAX_PAGES"); do
+              body="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100&page=${page}")" || return 1
+              acc="$(jq -c --argjson acc "$acc" '$acc + [.artifacts[] | {name, expired, workflow_run: {id: .workflow_run.id}}]' <<<"$body")" || return 1
+              if [ "$(jq '.artifacts | length' <<<"$body")" -lt 100 ]; then echo "$acc"; return 0; fi
+            done
+            echo "::error title=edge-hourly::more than ${MAX_PAGES} pages of artifacts; the attempts cannot be counted" >&2
+            return 1
+          }
+          arts="$(all_artifacts)" || { echo "::error title=edge-hourly::could not list the artifacts to count edge ${VERSION}'s attempts"; exit 1; }
+          tries="$(jq <<<"$arts" "[.[] | select((.expired | not) and (.name | startswith(\"${MARKER}-attempt-\"))) | .workflow_run.id]" | from_edge_hourly)"
           if [ "$tries" -ge "$MAX_ATTEMPTS" ] && [ "$FORCE" != "true" ]; then
             echo "::warning title=edge-hourly::edge ${VERSION} did not report cleanly in ${tries} attempts; not retrying (see the earlier runs' J9 report)"
             echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
