@@ -171,7 +171,8 @@ test('J5: two farm_cluster releases: connect, named send, a class over the wire,
       expect(onB.stdout).toMatch(/cow[\s\S]*pig/);
       const onA = await na.rel.rpc('Farm localAnimals');
       expect(onA.code, onA.stdout + onA.stderr).toBe(0);
-      expect(onA.stdout.trim()).toBe('[]');
+      // An empty List prints as `#()` since beamtalk #5959 (BT-5377; owner decision 2026-12-02).
+      expect(onA.stdout.trim()).toBe('#()');
     });
 
     await uat.step("3. a class reference crosses the wire: Crop, sent to b's barn, runs as b's Crop", async () => {

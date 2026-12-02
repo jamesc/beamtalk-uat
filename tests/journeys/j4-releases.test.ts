@@ -258,7 +258,9 @@ test('once ping answers, rpc reaches the release\'s own classes (BT-5406)', { ta
     await uat.step('the first rpc after pong reaches Counter (a class of the release)', async () => {
       const r = await rel.rpc('Counter spawn');
       expect(r.code, r.stdout + r.stderr).toBe(0);
-      expect(r.stdout).toContain("'Counter'");
+      // rpc prints a Beamtalk value as its print string since beamtalk #5959 (BT-5377); the owner
+      // made that the contract on 2026-12-02. A Counter actor prints as `Actor(Counter, <pid>)`.
+      expect(r.stdout.trim()).toMatch(/^Actor\(Counter, \d+\.\d+\.\d+\)$/);
     });
   } finally {
     await uat.step('stop: the node exits cleanly', () => stop(rel, node));
