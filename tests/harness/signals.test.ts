@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isAlive, listProcesses, Proc } from '../../lib/proc.ts';
-import { exitWithin, interrupt, interruptWhen, isEmulatorFor, survivors, workspaceRecords } from '../../lib/signals.ts';
+import { exitWithin, interrupt, interruptWhen, isEmulatorFor, isNodeProcessFor, survivors, workspaceRecords } from '../../lib/signals.ts';
 
 const node = (src: string, label: string) => Proc.spawn(process.execPath, ['-e', src], { label });
 
@@ -100,6 +100,25 @@ test('isEmulatorFor picks the emulator of the node, not a wrapper that names it,
   expect(isEmulatorFor(`/bin/sh -c beam.smp -sname ${short}`, short), 'a shell').toBe(false);
   expect(isEmulatorFor(`/opt/otp/erts-16.4/bin/beam.smp -- -sname ${short}0@localhost`, short), 'another workspace whose id extends this one').toBe(false);
   expect(isEmulatorFor(`/opt/otp/erts-16.4/bin/beam.smp -- -name ${short}@127.0.0.1`, short), '-name').toBe(true);
+});
+
+test('on Windows the workspace node is the erl.exe hosting beam.smp.dll; elsewhere only the emulator is (gh #91)', () => {
+  const short = 'beamtalk_workspace_a8f3ce9ba0e8';
+  // How beamtalk starts a workspace on Windows (startup_command.rs: no -detached), as
+  // Win32_Process.CommandLine shows it. OTP for Windows has no beam.smp process: its
+  // erts-<vsn>\bin holds beam.smp.dll, which erl.exe loads (otp_win64_29.1.3.zip).
+  const win = `"C:\\Program Files\\Erlang OTP\\bin\\erl.exe" -noshell -sname ${short}@localhost -pa "C:\\Users\\r\\beamtalk\\ebin"`;
+  expect(isNodeProcessFor(win, short, 'win32')).toBe(true);
+  expect(isNodeProcessFor(`D:\\otp\\erts-17.1.2\\bin\\werl.exe -sname ${short}`, short, 'win32')).toBe(true);
+  // On Linux and macOS `erl` is a script that execs beam.smp: only the emulator counts there.
+  expect(isNodeProcessFor(win, short, 'linux')).toBe(false);
+  expect(isNodeProcessFor(`/opt/otp/bin/erl -sname ${short}@localhost`, short, 'darwin')).toBe(false);
+  expect(isNodeProcessFor(`/opt/otp/erts-16.4/bin/beam.smp -- -sname ${short}@localhost`, short, 'linux')).toBe(true);
+  // Never another node, a longer name, or another program naming it.
+  expect(isNodeProcessFor(win.replace(short, `${short}0`), short, 'win32'), 'a workspace whose id extends this one').toBe(false);
+  expect(isNodeProcessFor(`"C:\\otp\\bin\\erl.exe" -noshell -sname probe_1@localhost -eval "${short}"`, short, 'win32'), 'another node').toBe(false);
+  expect(isNodeProcessFor(`D:\\a\\uat\\.uat\\install\\bin\\beamtalk.exe workspace stop -sname ${short}`, short, 'win32'), 'beamtalk.exe').toBe(false);
+  expect(isNodeProcessFor(`cmd.exe /c erl.exe -sname ${short}`, short, 'win32'), 'a shell').toBe(false);
 });
 
 test('survivors does not count a recycled PID: the PID must still run the command it was snapshotted with', async () => {
