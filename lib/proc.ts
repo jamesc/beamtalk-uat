@@ -6,9 +6,10 @@
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createConnection } from 'node:net';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, appendFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const execP = promisify(execFile);
@@ -410,25 +411,54 @@ function pathOf(env: NodeJS.ProcessEnv): string {
 }
 
 /**
+ * A version manager's shim (asdf, mise: `<data dir>/shims/<cmd>`), not an OTP's own binary.
+ * A shim picks its version from the `.tool-versions` nearest its working directory, so what
+ * it runs depends on where it is run from (BT-5654).
+ */
+export function isVersionManagerShim(file: string): boolean {
+  return basename(dirname(file)) === 'shims';
+}
+
+/**
+ * Where the epmd helpers run their commands: `env`'s HOME, as a user's shell starts there,
+ * else the system temp dir. Never the harness's own cwd: the uat checkout has a
+ * `.tool-versions` of its own, which a version manager's shim would obey instead of the
+ * version the user (or J1's documented install, `asdf set -u`) chose (BT-5654).
+ */
+export function neutralCwd(env: NodeJS.ProcessEnv): string {
+  const home = env.HOME || env.USERPROFILE;
+  try {
+    if (home && statSync(home).isDirectory()) return home;
+  } catch {
+    // no such HOME: fall through
+  }
+  return tmpdir();
+}
+
+/**
  * The `epmd` that `env` would run: on its `PATH` (Linux and macOS installs put it in
  * `<otp>/bin`), else under the root of the `erl` on that `PATH`. A Windows OTP install
  * has `erl.exe` in `<otp>/bin` but `epmd.exe` only in `<otp>/erts-<vsn>/bin`, so
- * `epmd` is not on PATH there. `undefined` when there is no Erlang at all.
+ * `epmd` is not on PATH there. When the `epmd` on PATH is a version manager's shim, the
+ * real one under the OTP root that `erl` (asked from {@link neutralCwd}) reports is
+ * preferred, and the shim is the fallback (BT-5654). `undefined` when there is no Erlang at all.
  */
 export async function epmdExecutable(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
   const path = pathOf(env);
   const found = findOnPath('epmd', path);
-  if (found) return found;
+  if (found && !isVersionManagerShim(found)) return found;
   const erl = findOnPath('erl', path);
-  if (!erl) return undefined;
-  let p = erlRootEpmd.get(erl);
+  if (!erl) return found;
+  const cwd = neutralCwd(env);
+  const key = `${erl}\0${cwd}`;
+  let p = erlRootEpmd.get(key);
   if (!p) {
-    p = execP(erl, ['-noshell', '-eval', 'io:format("~ts",[code:root_dir()]),halt().'], { env, timeout: 60_000 })
+    p = execP(erl, ['-noshell', '-eval', 'io:format("~ts",[code:root_dir()]),halt().'], { env, cwd, timeout: 60_000 })
       .then(({ stdout }) => findEpmdUnder(stdout.trim()))
       .catch(() => undefined);
-    erlRootEpmd.set(erl, p);
+    erlRootEpmd.set(key, p);
   }
-  return p;
+  return (await p) ?? found;
 }
 
 /**
@@ -443,7 +473,7 @@ export async function epmdNames(env: NodeJS.ProcessEnv): Promise<{ names: string
   const epmd = await epmdExecutable(env);
   if (!epmd) return { names: [], raw: 'no epmd executable found (not on PATH, nor under the root of `erl`)', missing: true };
   try {
-    const { stdout } = await execP(epmd, ['-names'], { env, timeout: 10_000 });
+    const { stdout } = await execP(epmd, ['-names'], { env, cwd: neutralCwd(env), timeout: 10_000 });
     return { names: parseEpmdNames(stdout), raw: stdout };
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string; message: string };
@@ -457,13 +487,13 @@ export async function epmdNames(env: NodeJS.ProcessEnv): Promise<{ names: string
 /** Deregister a leaked node name so one leak doesn't cascade into later tests. */
 export async function epmdStop(name: string, env: NodeJS.ProcessEnv): Promise<void> {
   const epmd = await epmdExecutable(env);
-  if (epmd) await execP(epmd, ['-stop', name], { env, timeout: 10_000 }).catch(() => {});
+  if (epmd) await execP(epmd, ['-stop', name], { env, cwd: neutralCwd(env), timeout: 10_000 }).catch(() => {});
 }
 
 /** Kill the epmd that `env` points at (its `ERL_EPMD_PORT`). Ignores an epmd that isn't running. */
 export async function epmdKill(env: NodeJS.ProcessEnv): Promise<void> {
   const epmd = await epmdExecutable(env);
-  if (epmd) await execP(epmd, ['-kill'], { env, timeout: 10_000 }).catch(() => {});
+  if (epmd) await execP(epmd, ['-kill'], { env, cwd: neutralCwd(env), timeout: 10_000 }).catch(() => {});
 }
 
 /** The epmd operations the teardown sweep uses; injectable so the harness can test the sweep. */
