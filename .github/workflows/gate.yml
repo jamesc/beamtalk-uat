@@ -403,7 +403,7 @@ jobs:
       # attempt counts, BT-5716). One directory per artifact. J9's are not read here: the J9
       # report job's verdict is.
       - name: Download the legs' reports
-        if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true'
+        if: needs.resolve.result == 'success' && needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true'
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           pattern: leg-report-*

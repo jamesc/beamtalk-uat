@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Keeps the workflows' actions current (BT-5716). Every `uses:` is pinned to a commit SHA with its
-# version in a comment (tests/harness/workflow-lint.test.ts); Dependabot bumps both together, as a PR
+# version in a comment (tests/harness/gate-integrity.test.ts); Dependabot bumps both together, as a PR
 # that the Governance check and the owner's review see like any other change to .github/**.
 version: 2
 updates:

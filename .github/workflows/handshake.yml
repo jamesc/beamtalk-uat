@@ -181,6 +181,9 @@ jobs:
       # owner has installed the App (README § Secrets).
       - name: 'Mint a token for jamesc/beamtalk (contents: write)'
         id: dispatch-token
+        # Never stops the job: the dispatch step below must still run, and falls back to
+        # BEAMTALK_STATUS_TOKEN (with a warning) when no App token was minted.
+        continue-on-error: true
         if: vars.BEAMTALK_GATE_APP_ID != '' && steps.plan.outputs.dispatch == 'true'
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:

@@ -257,6 +257,9 @@ test('the beamtalk token: an App token scoped to jamesc/beamtalk when configured
     for (const m of y.matchAll(/GH_TOKEN: \$\{\{ (.*?) \}\}/g)) {
       if (m[1]!.includes('BEAMTALK_STATUS_TOKEN')) expect(m[1], f).toMatch(/^steps\.[\w-]+\.outputs\.token \|\| secrets\.BEAMTALK_STATUS_TOKEN$/);
     }
+    // A failed mint never stops the job: the step after it must still run and fall back (the
+    // `uat-gate` dispatch is what promotion waits on).
+    for (const m of y.matchAll(/\n( +)- name: 'Mint a token[^\n]*\n((?:\1  [^\n]*\n)+)/g)) expect(m[2], f).toMatch(/\n? +continue-on-error: true/);
     for (const mint of y.split('uses: actions/create-github-app-token@').slice(1)) {
       const w = mint.slice(0, 600);
       expect(w, f).toContain('owner: jamesc');

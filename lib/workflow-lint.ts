@@ -7,7 +7,7 @@
  * a workflow input, a resolve output or a step output goes through `env:` and is quoted as a
  * shell variable, so a `$( )`, a quote or a space in it is data, never a command.
  *
- * Read by tests/harness/workflow-lint.test.ts. Plain text, no YAML library: a `run:` script is
+ * Read by tests/harness/gate-integrity.test.ts. Plain text, no YAML library: a `run:` script is
  * the value of a `run:` key, a block scalar (`run: |`) or one line.
  */
 
