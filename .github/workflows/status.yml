@@ -1,0 +1,61 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The "UAT status" issue (owner request, 2026-12-02)
+# ==================================================
+# One issue, labelled `uat-status` and marked with a hidden comment, that this workflow rewrites
+# after every Gate run: the latest run per channel, the newest nightly and edge legs as a grid,
+# the targets.toml counts and green streaks, the latest nightly's incubating reds and the
+# linked-issues check (lib/status-page.ts). Pinning the issue is a one-time owner action.
+#
+# Only this repository's own code runs here (workflow_run runs the default branch's copy). The
+# Gate run's `gate-result-*` (since BT-5716 the `result` job's `gate-result-verdict-<attempt>`, every
+# reached attempt counting) and `handshake-input-*` artifacts are UNTRUSTED data (BT-5380): only
+# the names the trusted jobs upload are read, each file is Zod-checked, nothing is executed, and
+# the page prints only listed test ids, targets, counts, statuses and BT-n links: never an error
+# line or any other free text from an artifact.
+#
+# No secret but the run's own token: contents: read (targets.toml), actions: read (the runs and
+# their artifacts), issues: write (the issue and its label).
+
+name: Status page
+
+on:
+  workflow_run:
+    workflows: [Gate]
+    types: [completed]
+  schedule:
+    - cron: '41 11 * * *'
+  workflow_dispatch:
+
+# The newest picture wins: a rewrite still running when the next Gate run completes is redundant.
+concurrency:
+  group: status-page
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  status:
+    name: Rewrite the UAT status issue
+    # main only: never for another branch, a fork or a PR.
+    if: github.repository == 'jamesc/beamtalk-uat' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Rewrite the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npx tsx scripts/status-page.ts

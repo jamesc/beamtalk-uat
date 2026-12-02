@@ -406,6 +406,15 @@ A `repository_dispatch` of any other type (the retired `beamtalk-release` includ
 `gate.yml` calls `perf.yml` (user-level perf, BT-5321) on a nightly, a release candidate and
 the weekly run, never on edge.
 
+`status.yml` rewrites the **UAT status** issue (label `uat-status`, a hidden marker) after
+every Gate run, daily, and by hand: the latest run per channel, the newest nightly and edge
+legs as a target × OTP grid, the targets.toml counts and the green streaks toward graduation,
+the latest nightly's incubating reds with their linked issues, and the linked-issues check
+(`lib/status-page.ts`, `scripts/status-page.ts`). It has only the run's token (`contents: read`,
+`actions: read`, `issues: write`). The Gate artifacts are read as untrusted data, exactly as
+graduate.yml reads them, and the page prints only listed test ids, targets, counts, statuses
+and `BT-n` links, never an error line. Pinning the issue is a one-time owner action.
+
 The fast set (ADR § 10, through `fast-set.yml`): `edge-fast.yml` runs on every
 `beamtalk-artifact` dispatch for the **edge** channel (linux-x86_64, OTP min-major,
 2 shards; a newer edge cancels the run in flight). `edge-hourly-macos.yml` runs hourly
