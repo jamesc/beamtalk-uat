@@ -297,7 +297,7 @@ test('CLAUDE.md says the dedicated third-party user is Linux-only for now (BT-53
 // BT-5380: the verdict must never read a leg report named for an attempt the run has not reached:
 // no leg of this run uploaded it. BT-5716: the verdict reads the legs' raw reports (leg-report-*),
 // and every attempt it does read counts.
-test('the gate verdict ignores a leg report named for a later attempt than the run (BT-5380)', () => {
+test('the gate verdict ignores a leg result named for a later attempt than the run (BT-5380)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'verdict-'));
   try {
     const leg = (attempt: number, status: 'expected' | 'skipped') => {
