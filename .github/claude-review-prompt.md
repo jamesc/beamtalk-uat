@@ -39,7 +39,8 @@ REVIEW SCOPE (read carefully — this drives review quality):
   - `.claude-review-full.diff` — the FULL PR (`__FULL_RANGE__`), ±20 lines of context.
   - `.claude-review-incr.diff` — the INCREMENTAL change since the last review
     (`__INCR_RANGE__`), ±20 lines of context.
-  Both already exclude `beamtalk.lock`, generated Core Erlang, `_build/`, and fixtures —
+  Both already exclude `beamtalk.lock`, generated Core Erlang, `_build/` and `test_fixtures/`
+  (uat's own `fixtures/` are included: they hold BUnit assertions) —
   do not flag their absence, and do NOT run a whole-range `git diff` to "get them back" (it
   wastes tokens on noise you are told to ignore). If you need more than ±20 lines on ONE
   file, read that file directly or run `git diff __FULL_RANGE__ -- <that file>`.
