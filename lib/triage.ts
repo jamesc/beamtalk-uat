@@ -975,6 +975,17 @@ export async function postAnalyses(trackers: LinearClient | LinearClient[], note
   return out;
 }
 
+/**
+ * A leg artifact triage could not read as data (BT-5717): not a regular file, too large, or not
+ * the shape a leg writes. It is never silently dropped; it is uat's own problem (`harness`),
+ * filed in this repository, since a gate leg should never write one.
+ */
+export function malformedLegRed(name: string, attempt: number, reason: string): Red {
+  const m = /^report-(linux-x86_64|macos-arm64|macos-x86_64|windows-x86_64)-/.exec(name);
+  const target = m ? TargetNameSchema.parse(m[1]) : 'linux-x86_64';
+  return makeRed({ target, otp: 'min' }, attempt, { test: 'gate::malformed leg artifact', step: '', errorMessage: `${name}: ${reason}`, cls: 'harness', status: 'leg' });
+}
+
 /** Reds a leg reports that are not a test: a blocking test that never ran. */
 export function legProblemReds(leg: Leg & { blocking_not_run?: string[] }, attempt: number): Red[] {
   return (leg.blocking_not_run ?? []).map((id) =>

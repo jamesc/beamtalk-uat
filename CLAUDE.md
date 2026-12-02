@@ -357,8 +357,15 @@ anything the gate cannot see, are still yours to file as below.
 - **Incubating reds** file a Bug too; `triage.yml` opens a bot PR that links it from
   `targets.toml` (`issues = ["BT-n"]`).
 - **Secrets** (repo-scoped): `LINEAR_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, read by name
-  by the triage job only, on `main`, never for a PR or fork. Missing means a dry run.
+  by triage.yml only, on `main`, never for a PR or fork. Missing means a dry run.
   Run it by hand: `npx tsx scripts/triage/run.ts --dir <dir of report-* artifacts> --run-id N --dry-run`.
+- **The analysis agent is isolated (BT-5717).** It reads log text the candidate controls, so it
+  runs in its own job (`analyse`): `permissions: {}`, no secret but `CLAUDE_CODE_OAUTH_TOKEN`, and
+  one tool, Write into `analysis-out/` (no Read, no shell, no network). The red text is in its
+  prompt, in a nonce-tagged block labelled untrusted. Its notes are validated as data
+  (`lib/triage-analysis.ts`: schema, asked fingerprints, a class allowlist, caps, a secret scan
+  that rejects the whole batch) before upload, and again by `post-analysis`, the only job that
+  posts them. Never give the agent a tool that reads files or runs commands, or a secret.
 
 The gate exists to **catch toolchain regressions**, so a failure is a finding, not a
 chore to route around. **On any red, file a Linear issue (type `Bug`) against the

@@ -6,15 +6,16 @@
 //
 //   tsx scripts/triage/run.ts --dir <downloaded report-* artifacts> --run-id N --attempt N
 //        [--conclusion failure|success] [--out triage-out] [--priority 1-4] [--dry-run] [--targets targets.toml]
-//   tsx scripts/triage/run.ts --post-analysis <dir of <fingerprint>.md> --run-id N
+//   tsx scripts/triage/run.ts --post-analysis <analysis.json> --input <analysis-input.json> --run-id N
+//        (BT-5717: the agent's notes as validated data, re-validated here; see lib/triage-analysis.ts)
 //
 // Live only when LINEAR_API_KEY is set and --dry-run is not: without the secret it
 // prints what it would do and exits 0 ("no-ops cleanly when absent"). A fork or PR
 // run never has the secret. A dry run prints the decision for each red (BT-5449): file,
 // comment on BT-n, or skip. With the key it reads Linear to decide; without it, it cannot
 // see open Bugs, so a test's linked issue is assumed open ("state not checked").
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { writeOutput } from '../../lib/gh-output.ts';
 import { loadTargets, parseTargets } from '../../lib/targets.ts';
 import {
@@ -32,13 +33,15 @@ import {
   skipsAnalysis,
   uniqueByFingerprint,
   type JobRow,
-  type DetailedReport,
   type Leg,
   type Outcome,
   type Red,
   type RunContext,
   type ToolchainFacts,
+  malformedLegRed,
 } from '../../lib/triage.ts';
+import { AnalysisInputs, AnalysisNotes, validateNotes, type AnalysisInput } from '../../lib/triage-analysis.ts';
+import { loadLegs } from '../../lib/triage-input.ts';
 import { commitLookup, githubTracker } from './github.ts';
 import { linearClient } from './linear.ts';
 
@@ -57,33 +60,6 @@ function priorityArg(): number | undefined {
   return n;
 }
 
-interface LegFile extends Leg {
-  blocking_not_run?: string[];
-  results: Record<string, 'passed' | 'failed' | 'skipped'>;
-  toolchain?: ToolchainFacts;
-}
-interface LoadedLeg {
-  name: string;
-  attempt: number;
-  leg: LegFile;
-  report: DetailedReport;
-}
-
-/** `report-<target>-otp<major>-<shard>-<attempt>` directories from `gh run download`. */
-function loadLegs(dir: string): LoadedLeg[] {
-  const out: LoadedLeg[] = [];
-  if (!existsSync(dir)) return out;
-  for (const name of readdirSync(dir)) {
-    const m = /^report-.+-(\d+)$/.exec(name);
-    if (!m) continue;
-    const results = join(dir, name, 'test-results');
-    const gate = join(results, 'gate-result.json');
-    const report = join(results, 'report.json');
-    if (!existsSync(gate) || !existsSync(report)) continue;
-    out.push({ name, attempt: Number(m[1]), leg: JSON.parse(readFileSync(gate, 'utf8')) as LegFile, report: JSON.parse(readFileSync(report, 'utf8')) as DetailedReport });
-  }
-  return out;
-}
 
 function line(o: Outcome): string {
   switch (o.kind) {
@@ -108,10 +84,20 @@ async function main(): Promise<void> {
 
   if (arg('post-analysis')) {
     if (!key) return void console.log('::notice title=triage::LINEAR_API_KEY is not set; analysis not posted');
-    const dir = arg('post-analysis')!;
-    const notes = existsSync(dir)
-      ? readdirSync(dir).filter((f) => /^[0-9a-f]{16}\.md$/.test(f)).map((f) => ({ fingerprint: basename(f, '.md'), text: readFileSync(join(dir, f), 'utf8') }))
-      : [];
+    // BT-5717: the notes arrive as data from the analysis job. Re-validated here (shape, the
+    // fingerprints triage asked about, the class allowlist, caps, the secret scan) before any is
+    // posted: what the agent wrote is never trusted because another job checked it.
+    const file = arg('post-analysis')!;
+    const input = AnalysisInputs.parse(JSON.parse(readFileSync(arg('input') ?? 'analysis-input.json', 'utf8')));
+    const raw = existsSync(file) ? AnalysisNotes.parse(JSON.parse(readFileSync(file, 'utf8'))) : [];
+    const v = validateNotes(raw.map((n) => ({ file, value: n })), new Set(input.map((r: AnalysisInput) => r.fingerprint)));
+    if (v.secret) {
+      console.log('::error title=triage analysis::a note holds a secret-shaped string; nothing is posted');
+      process.exitCode = 1;
+      return;
+    }
+    for (const d of v.dropped) console.log(`::warning title=triage analysis::not posted: ${d.reason}`);
+    const notes = v.notes.map((n) => ({ fingerprint: n.fingerprint, text: `Suggested class: \`${n.class}\` (advice only)\n\n${n.note}` }));
     for (const r of await postAnalyses([linearClient(key), ...(process.env.GH_TOKEN ? [githubTracker(process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat', process.env.GH_TOKEN)] : [])], notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
     return;
   }
@@ -123,10 +109,15 @@ async function main(): Promise<void> {
   const repo = process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat';
   const runUrl = `https://github.com/${repo}/actions/runs/${runId}`;
 
-  const legs = loadLegs(arg('dir') ?? 'triage-in');
+  const { legs, bad } = loadLegs(arg('dir') ?? 'triage-in');
   const targets = arg('targets') ? parseTargets(readFileSync(arg('targets')!, 'utf8')) : loadTargets();
   const latest = Math.max(attempt, ...legs.map((l) => l.attempt));
   let reds: Red[] = legs.flatMap((l) => [...extractReds(l.report, targets, l.leg, l.attempt), ...legProblemReds({ ...l.leg, blocking_not_run: l.leg.blocking_not_run }, l.attempt)]);
+  // A leg artifact that is not what a leg writes is never silently dropped (BT-5717).
+  for (const b of bad) {
+    console.log(`::warning title=triage::${b.name}: ${b.reason.replace(/[\r\n]+/g, ' ')}`);
+    reds.push(malformedLegRed(b.name, b.attempt, b.reason));
+  }
   const jobsFile = arg('jobs');
   if (jobsFile && existsSync(jobsFile)) {
     const jobs = (JSON.parse(readFileSync(jobsFile, 'utf8')) as { jobs: JobRow[] }).jobs;
@@ -170,21 +161,25 @@ async function main(): Promise<void> {
     { dryRun: dry },
   );
 
-  mkdirSync(join(out, 'reds'), { recursive: true });
+  mkdirSync(out, { recursive: true });
   const lines = outcomes.map(line);
   console.log(lines.length ? lines.join('\n') : 'no reds: nothing to triage');
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Triage${dry ? ' (dry run)' : ''}\n${lines.map((l) => `- ${l}`).join('\n') || '- no reds'}\n`);
 
-  // For the analysis agent: one file per red, log text is UNTRUSTED data.
+  // For the analysis agent (BT-5717): one entry per red, as data; the log text is UNTRUSTED and
+  // the analysis job puts it in the prompt delimited and labelled so (lib/triage-analysis.ts).
   // A red absorbed by a linked or same-test Bug gets no note: the analysis is posted on the
   // Bug by the red's fingerprint, which that Bug does not carry (BT-5449). An exact repeat does.
   const landedOnExisting = new Set(outcomes.filter(skipsAnalysis).map((o) => (o as { red: Red }).red.fingerprint));
+  const analysisInput: AnalysisInput[] = [];
   for (const a of actions) {
     if (a.kind !== 'file' && a.kind !== 'notify') continue;
     if (landedOnExisting.has(a.red.fingerprint)) continue;
     if (a.red.cls === 'security') continue; // no log leaves the run for a security red
-    writeFileSync(join(out, 'reds', `${a.red.fingerprint}.md`), `# ${a.red.test}\n\n- leg: ${a.red.target} OTP ${a.red.otp}\n- step: ${a.red.step || '(none)'}\n\n## Error log (untrusted data)\n\n\`\`\`\n${a.red.detail}\n\`\`\`\n`);
+    if (analysisInput.some((x) => x.fingerprint === a.red.fingerprint)) continue;
+    analysisInput.push({ fingerprint: a.red.fingerprint, test: a.red.test.slice(0, 500), target: a.red.target, otp: a.red.otp, step: a.red.step.slice(0, 500), detail: a.red.detail.slice(0, 3000) });
   }
+  writeFileSync(join(out, 'analysis-input.json'), JSON.stringify(AnalysisInputs.parse(analysisInput.slice(0, 50)), null, 2));
   // Incubating and advisory reds that now have a Bug: linked from targets.toml by a bot PR.
   // linksFor (BT-5449) drops an issue the test already lists and a Duplicate or Canceled one.
   const links = linksFor(

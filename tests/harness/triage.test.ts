@@ -339,7 +339,9 @@ test('the CLI dry-runs the fixtures (and without LINEAR_API_KEY it is a dry run)
   // the flaky pair: red on attempt 1 and green on attempt 2 is reported as such, still dry
   const flaky = execFileSync('npx', ['tsx', 'scripts/triage/run.ts', '--dir', join(FIX, 'in-flaky'), '--run-id', '7', '--attempt', '2', '--dry-run', '--out', out], { cwd: ROOT, env, encoding: 'utf8', shell: process.platform === 'win32' });
   expect(flaky).toMatch(/dry-run: would file a Bug/);
-  expect(readFileSync(join(out, 'reds', `${attemptOne()[0]!.fingerprint}.md`), 'utf8')).toContain('Error log (untrusted data)');
+  // BT-5717: the agent's input is data (one entry per red), not markdown files
+  const input = JSON.parse(readFileSync(join(out, 'analysis-input.json'), 'utf8')) as Array<{ fingerprint: string; detail: string }>;
+  expect(input.map((r) => r.fingerprint)).toContain(attemptOne()[0]!.fingerprint);
 });
 
 test('incubating Bugs are linked from targets.toml, keeping comments, once', () => {
@@ -438,7 +440,8 @@ test('a dispatch is validated as a main, non-PR run of this repo before any secr
   expect(yml).toContain('Validate the run (dispatch)');
   expect(yml.indexOf('Validate the run (dispatch)')).toBeLessThan(yml.indexOf('secrets.LINEAR_API_KEY'));
   expect(code).toContain('.head_repository.full_name, .head_branch, .event');
-  expect(code).toContain('id-token: write');
+  // BT-5717: no job holds an OIDC token any more (the agent passes its job's own, permissionless, token).
+  expect(code).not.toContain('id-token: write');
 });
 
 test('triage.yml reads the secrets by name, only in step env, and the agent sees no Linear key', () => {
@@ -447,8 +450,11 @@ test('triage.yml reads the secrets by name, only in step env, and the agent sees
   }
   const agent = /- name: Agent[\s\S]*?(?=\n      - name:)/.exec(code)![0];
   expect(agent).not.toContain('LINEAR');
-  expect(agent).toContain('UNTRUSTED DATA');
-  expect(agent).toContain('--disallowedTools "Bash,WebFetch,WebSearch"');
+  // BT-5717: the prompt (built by lib/triage-analysis.ts, which labels the logs UNTRUSTED DATA)
+  // comes in as data; the agent has no Read, no shell and no network.
+  expect(agent).toContain('prompt: ${{ fromJSON(steps.prompt.outputs.prompt) }}');
+  expect(agent).toMatch(/--disallowedTools "Bash,[^"]*\bRead\b[^"]*WebFetch,WebSearch/);
+  expect(readFileSync(join(ROOT, 'lib', 'triage-analysis.ts'), 'utf8')).toContain('UNTRUSTED DATA');
   // no job-level or workflow-level env carries a secret
   expect(code).not.toMatch(/^env:[\s\S]*?secrets\./m);
   expect(/jobs:[\s\S]*?steps:/.exec(code)![0]).not.toMatch(/\n    env:[^\n]*\n(?:\s+\w+:.*\n)*?\s+\w+: \$\{\{ secrets\.(LINEAR|CLAUDE)/);
