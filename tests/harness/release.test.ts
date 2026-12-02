@@ -10,6 +10,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ErlTermError, parseErlTerm } from '../../lib/erlterm.ts';
+import { PrintStringError, parsePrintString, parseRpcResult } from '../../lib/printstring.ts';
 import { launcherFor, parseBuiltRelease, setPackageVersion } from '../../lib/release.ts';
 import { erlString, renderSslDistOptfile } from '../../lib/tls.ts';
 import { ReleaseInfo } from '../../schemas/index.ts';
@@ -64,6 +65,69 @@ test('the Erlang term reader covers what ~p prints', () => {
 test('the Erlang term reader refuses what it cannot read faithfully', () => {
   for (const bad of ['{a,', '#{a => 1, a => 2}', '[a|b]', 'ok trailing', '<<"x"', '#{{a} => 1}', 'Error']) {
     expect(() => parseErlTerm(bad), bad).toThrow(ErlTermError);
+  }
+});
+
+// ── rpc prints Beamtalk print strings (BT-5377, beamtalk #5959) ─────────────
+
+/** A String's print string, as the runtime spells it (ADR 0138, `escape_string_char/1`). */
+const printString = (s: string) =>
+  `"${[...s].map((c) => ({ '"': '""', '{': '\\{', '\\': '\\\\', '\r': '\\r', '\n': '\\n', '\t': '\\t', '\0': '\\0' })[c] ?? c).join('')}"`;
+
+test('rpc output since BT-5377 reads as data: verbatim lines from nightly 0.6.0-nightly+fe5c138', () => {
+  // injection.test.ts: `rpc "Echo echo: $(node${IFS}...)"` (run 46800323085, linux).
+  expect(parseRpcResult('#("$(node$\\{IFS}/tmp/btuat-npn9Rh/marks/launcher.js)")\n')).toEqual(['$(node${IFS}/tmp/btuat-npn9Rh/marks/launcher.js)']);
+  expect(parseRpcResult('#("ready")')).toEqual(['ready']);
+  // j5-cluster.test.ts: `rpc "Farm whoami"` answers the node name, a Symbol.
+  expect(parseRpcResult('#u3b1536_j5a1@localhost\n')).toBe('u3b1536_j5a1@localhost');
+  // j4-releases.test.ts: `rpc "Counter spawn"` answers an actor's kind-headed label.
+  expect(parseRpcResult('Actor(Counter, 0.450.0)\n')).toBe('Actor(Counter, 0.450.0)');
+  // A plain Erlang result keeps the Erlang term format: releaseInfo's map still reads.
+  expect(ReleaseInfo.parse(parseRpcResult(RELEASE_INFO)).release).toBe('hello_release');
+  // The Erlang reader alone refuses these lines (the red on linux and macOS before this fix).
+  expect(() => parseErlTerm('#("ready")')).toThrow(ErlTermError);
+  expect(() => parseErlTerm('#u3b1536_j5a1@localhost')).toThrow(ErlTermError);
+  // A node running a launcher from before BT-5377 still prints ~tp.
+  expect(parseRpcResult('[{beamtalk_string,<<"ready">>}]')).toEqual([{ tuple: ['beamtalk_string', 'ready'] }]);
+});
+
+test('the print-string reader covers what rpc prints for a Beamtalk value', () => {
+  expect(parsePrintString('"a""b\\\\c\\{d}\\n\\t\\r\\0"')).toBe('a"b\\c{d}\n\t\r\0');
+  expect(parsePrintString('#active')).toBe('active');
+  expect(parsePrintString('#(104, 105)')).toEqual([104, 105]); // a List, never the String "hi"
+  expect(parsePrintString('#()')).toEqual([]);
+  expect(parsePrintString('#[1, -2, 3.5, 1.0e20]')).toEqual([1, -2, 3.5, 1e20]);
+  expect(parsePrintString('#(#(#up, #b1@localhost), #(#skew, #b1@localhost, #Silo, 2, 1))')).toEqual([
+    ['up', 'b1@localhost'],
+    ['skew', 'b1@localhost', 'Silo', 2, 1],
+  ]);
+  expect(parsePrintString('{1, #b, "c"}')).toEqual({ tuple: [1, 'b', 'c'] });
+  expect(parsePrintString('#{#a => "x", "k" => #(1)}')).toEqual({ a: 'x', k: [1] });
+  expect(parsePrintString('true')).toBe(true);
+  expect(parsePrintString('false')).toBe(false);
+  expect(parsePrintString('nil')).toBe('nil');
+  expect(parsePrintString('Counter')).toBe('Counter');
+  expect(parsePrintString('Integer class')).toBe('Integer class');
+  expect(parsePrintString('#(Block/2, Set(1, 2))')).toEqual(['Block/2', 'Set(1, 2)']);
+});
+
+test('every hostile injection argument survives its String print string', () => {
+  // The arguments of injection.test.ts's rpc step, and the characters the runtime escapes.
+  const args = ['$(node${IFS}/t/l.js)', '`node${IFS}/t/l.js`', "a'b\"c\\d", '%PATH%!PATH!%COMSPEC%', '^&node;/t/l.js"&node;/t/l.js&"', 'x>/t/m.redirect', '{}}{', 'a\r\n\t\0b', 'zoë/λ'];
+  for (const a of args) expect(parseRpcResult(`#(${printString(a)})`), a).toEqual([a]);
+});
+
+test('the print-string reader refuses Erlang term text, so rpcTerm falls back to the Erlang reader', () => {
+  // A lowercase atom, an Erlang list, a raw { or a \" in a string, a binary: never a print string.
+  for (const erl of ['ok', 'ok.', '[1,2]', '"a{b"', '"a\\"b"', '<<"x">>', '#{a => 1}', "'Counter'", '{ok, 1}']) {
+    expect(() => parsePrintString(erl), erl).toThrow(PrintStringError);
+  }
+  expect(parseRpcResult('"a{b"')).toBe('a{b');
+  expect(parseRpcResult('"a\\"b"')).toBe('a"b');
+  expect(parseRpcResult('{ok, 1}')).toEqual({ tuple: ['ok', 1] });
+  // Neither format: an error naming both, never a value.
+  for (const bad of ['#(1, 2', '"open', 'Error: boom', '#(1 2)', '42abc']) {
+    expect(() => parseRpcResult(bad), bad).toThrow(PrintStringError);
   }
 });
 

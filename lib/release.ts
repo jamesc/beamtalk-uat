@@ -16,7 +16,7 @@
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseErlTerm } from './erlterm.ts';
+import { parseRpcResult } from './printstring.ts';
 import type { Proc, RunResult } from './proc.ts';
 
 /** Fixture projects (real Beamtalk packages) live under `fixtures/`. */
@@ -175,11 +175,14 @@ export class Release {
     return this.verb('rpc', [expr]);
   }
 
-  /** `rpc` and read the printed Erlang term. */
+  /**
+   * `rpc` and read the printed result as data: a Beamtalk print string (BT-5377), or an
+   * Erlang term for a plain Erlang result such as `releaseInfo`'s map (lib/printstring.ts).
+   */
   async rpcTerm(expr: string): Promise<{ result: RunResult; value: unknown }> {
     const result = await this.rpc(expr);
     if (result.code !== 0) return { result, value: undefined };
-    return { result, value: parseErlTerm(result.stdout.trim()) };
+    return { result, value: parseRpcResult(result.stdout) };
   }
 
   version(): Promise<RunResult> {
