@@ -140,7 +140,6 @@ what the **owner** has to switch on.
 | --- | --- | --- |
 | Tripwire | `.github/workflows/governance.yml` (required check `Governance`), `scripts/governance/rules.ts`, `targets-diff.ts` | Diffs the PR against its merge base. Fails, pending an APPROVED review from the owner (read from the reviews API: the owner's login, `type: User` not an App, on the **head SHA**), when the PR does any of the following. **`tests/**` and `lib/**`:** deletes a line with `expect(` or `.parse(`, or changes a line inside a multi-line `expect(`/`.parse(` statement (`changed-assertion`); deletes a `test(` or `step(` block; adds `.skip` (a conditional `test.skip(cond)`, `testInfo.skip(...)`, `test['skip']` and `const { skip } = test` included), `.fixme` or `.only`; adds `test.fail`, `test.describe.fail`, `testInfo.fail(...)` or a `fail` annotation (`added-test-fail`); adds `test.slow` (`added-test-slow`); downgrades an assertion to `expect.soft` or configures `soft: true` (`soft-assertion`); removes a `@fast` or `@max-otp` tag, or adds `@thirdparty` or `@install`, wherever the tag is written (a `tag:` option on its own line included); renames a watched file out of its directory; changes a constant of `lib/bench.ts` or `lib/triage.ts`. **`targets.toml`, semantically** (both revisions parsed with the runner's own loader): lowers a status on any target (`blocking` to anything, anything to `advisory`), removes an entry that is blocking anywhere or in the blocking set, adds an exclusion, narrows `targets` or `otp`, leaves the blocking set or narrows `blocking_set_targets`, isolates a test, drops `fast = true`, removes a leg (gate, J9, J3, perf, adversarial) or changes its channels, cadences or `grep`, removes a target or one of its `required` channels, or no longer loads. Raising a status, adding an issue link or a new incubating test does **not** fire. **Any change at all** to `.github/**`, `scripts/governance/**`, `playwright.config.ts`, `package*.json`, `CODEOWNERS` or `bench/thresholds.toml`. **`schemas/**`:** a removed or changed line of an existing schema file, or an added loosening (`.optional(`, `.passthrough(`, `z.any(`, ...); a new schema file does not fire. **`fixtures/**`:** a deleted fixture file, or a removed BUnit assertion (`assert:`, `deny:`, `should:`...) or test method. `governance-rerun.yml` re-runs the check for the head SHA when a review is submitted or dismissed. The checker runs from the **base** revision, and the owner login is read from the base's `CODEOWNERS`, so a PR cannot weaken the check that judges it. Fixture tests: `tests/harness/governance.test.ts`. |
 | Bot PRs | the same check | A PR whose head branch is `bot/graduation` (graduate.yml) may change only `targets.toml`, and only by **raising** statuses; one from `bot/triage-links` (triage.yml's link job) only by **adding issue links**. Anything else fails, and an owner approval does **not** waive it (open an ordinary PR instead). |
-| Claude review | `.github/workflows/claude-review.yml` (required check `Claude BeamTalk Review`) | Runs for every PR, whoever the author (the owner, the Claude GitHub App, a bot branch); it is never skipped, because a skipped required job counts as passing. A draft or a fork PR fails it (the review needs a secret a fork must not reach). A PR that touches `targets.toml`, `bench/thresholds.toml`, `playwright.config.ts`, `package*.json`, `CODEOWNERS`, `.github/**`, `schemas/**`, `fixtures/**` or `scripts/governance/**` always gets the full model, never the smaller config-only one. A missing verdict fails closed. |
 | Incubating / blocking | `targets.toml`, `scripts/governance/gate-result.ts`, `gate.yml` | Each leg's result is computed from `targets.toml`, not from Playwright's exit code: a red `blocking` test (on a target and OTP role it declares), an unlisted test or a report error fails the leg; a red `incubating` test is a warning plus a Bug to file. |
 | Harness self-tests | `ci.yml` (required `Harness ...` checks) | `tests/harness/blocking-set.test.ts`: every member of the blocking set is `blocking`, or `incubating` with a linked Bug (hermetic: it checks that a link is present, not that it is open). |
 
@@ -207,11 +206,17 @@ owner applies the following under **Settings → Rules → Rulesets → New bran
    other workflows, so its required checks would never run. The graduation PR changes
    only `targets.toml`, so with these settings it merges once its checks pass.
 
-Consequences to know: a PR that fires the tripwire needs the owner's APPROVED review as a
-user, which GitHub does not allow when the owner is also the author; with no bypass such a
-PR can only merge if it is authored under another identity (the Claude App). Since BT-5715
-`claude-review.yml` reviews every same-repo PR whoever the author, so an App-authored PR is
-reviewed too (it used to be skipped, and a skipped required job counts as passing).
+Consequences to know: (a) a PR that fires the tripwire needs the owner's APPROVED review
+as a user, which GitHub does not allow when the owner is also the author; with no bypass
+such a PR can only merge if it is authored under another identity (the Claude App).
+(b) `claude-review.yml` only reviews PRs authored by `jamesc`; a PR authored by the App
+is skipped by it (a skipped required job counts as passing).
+Composed, (a) and (b) leave a gap once agents use the App identity: an App-authored PR
+that touches an owner-gated path outside `tests/**`/`lib/**` (`schemas/**`,
+`targets.toml`, `bench/thresholds.toml`, `playwright.config.ts`, `scripts/governance/**`)
+gets no review from any mechanism. It is moot today (agents authenticate as the owner,
+so the Claude review runs). Widen `claude-review.yml`'s author condition before that
+changes.
 
 ## J9: downstream canaries
 

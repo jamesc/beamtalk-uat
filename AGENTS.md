@@ -48,7 +48,7 @@ meant to compound. Making it weaker does, and it is enforced (next section).
   `lib/triage.ts` constants, weakens `targets.toml` (a semantic diff), touches `.github/**`,
   `scripts/governance/**`, `playwright.config.ts`, `package*.json`, `CODEOWNERS` or
   `bench/thresholds.toml`, or changes an existing `schemas/**` file or deletes a `fixtures/**`
-  file or BUnit assertion (BT-5715); and the Claude review, which runs for every author. A bot
+  file or BUnit assertion (BT-5715); and the Claude review. A bot
   PR (`bot/graduation`, `bot/triage-links`) may only raise statuses or add issue links.
   `CODEOWNERS` (`schemas/**`, `bench/thresholds.toml`, `targets.toml`,
   `playwright.config.ts`, `package*.json`, `fixtures/**`, `.github/**`, `CODEOWNERS`,

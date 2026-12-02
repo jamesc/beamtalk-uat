@@ -63,8 +63,7 @@ meant to compound. Making it weaker does, and it is enforced (next section).
   links in `targets.toml`; anything else fails, approval or not. A determined refactor can
   evade the tripwire. Do not restructure code to dodge it. If it fires on a legitimate change,
   say so in the PR and let the owner decide.
-- **The Claude review (`Claude BeamTalk Review`, required).** It runs for every PR author and
-  is never skipped (a draft or fork PR fails it); owner-gated files always get the full model.
+- **The Claude review (`Claude BeamTalk Review`, required).**
 - **Linked issues (`linked-issues.yml`, on main and daily, BT-5715).** An `incubating` test's
   linked issues must exist and one must be open; otherwise graduate it or link the open Bug.
 - **`CODEOWNERS` is advisory.** Every expected value that is not written inline in a

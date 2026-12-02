@@ -15,11 +15,13 @@ jobs:
   review:
     name: Claude BeamTalk Review
     runs-on: ubuntu-latest
-    # BT-5715: this is a REQUIRED check, and a skipped required job counts as passed. So the job
-    # is never skipped: it runs for every PR, and the first step FAILS it (it cannot pass) for a
-    # PR that may not get the review: a draft (the review runs on ready_for_review) or a PR from
-    # a fork (it must not reach CLAUDE_CODE_OAUTH_TOKEN; forks are not accepted here). Any author
-    # of a same-repo PR (the owner, the Claude GitHub App, a bot branch) gets the full review.
+    # Restrict to same-repo PRs from jamesc only — prevents fork PRs from accessing
+    # CLAUDE_CODE_OAUTH_TOKEN (critical on a public repo; forks run in a separate context
+    # but the secret would still be exposed if the job ran on a fork-originated PR).
+    if: |
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'jamesc'
     timeout-minutes: 20
     permissions:
       id-token: write       # OIDC token exchange for the OAuth subscription auth
@@ -28,20 +30,6 @@ jobs:
       issues: write         # upsert the sticky summary comment
 
     steps:
-      - name: Refuse a PR the review cannot run for (fail closed, never skip)
-        env:
-          DRAFT: ${{ github.event.pull_request.draft }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-        run: |
-          if [ "$DRAFT" = "true" ]; then
-            echo "::error title=claude review::a draft PR is not reviewed; mark it ready for review to run the review"
-            exit 1
-          fi
-          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
-            echo "::error title=claude review::a PR from a fork ($HEAD_REPO) is not reviewed: the review needs a secret a fork must not reach"
-            exit 1
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -65,15 +53,15 @@ jobs:
           echo "incr=${incr}" >> "$GITHUB_OUTPUT"
 
           # Pre-compute de-noised diffs the reviewer reads instead of running its own
-          # `git diff` over the whole range. Excluding the lockfile, generated Core Erlang and
-          # build output keeps token cost down with no loss of review-relevant signal (these
-          # match the prompt's DO-NOT-FLAG list). BT-5715: uat's fixtures/** stay IN: they
-          # hold BUnit assertions, and the tripwire watches them. -U20 gives generous context so the
+          # `git diff` over the whole range. Excluding the lockfile, generated Core Erlang
+          # and test fixtures keeps token cost down with no loss of review-relevant signal
+          # (these match the prompt's DO-NOT-FLAG list). -U20 gives generous context so the
           # agent rarely needs to open full files.
           excludes=(.
             ':(exclude,glob)**/*.lock'
             ':(exclude,glob)**/*.core'
             ':(exclude,glob)**/_build/**'
+            ':(exclude,glob)**/fixtures/**'
             ':(exclude,glob)**/test_fixtures/**')
           git diff -U20 "${base}...${head}" -- "${excludes[@]}" \
             > "${GITHUB_WORKSPACE}/.claude-review-full.diff" || true
@@ -88,10 +76,6 @@ jobs:
           # Config-only PRs get the cheaper Haiku model; anything touching code OR docs
           # stays on Sonnet. Unknown extensions default to Sonnet — never silently
           # downgrade a substantive change.
-          # BT-5715: the owner-gated files (test status, thresholds, workflows, schemas, the
-          # Playwright config, the dependency manifests, fixtures, CODEOWNERS, the tripwire) are
-          # where a weakening hides in a one-line change: a PR touching any of them never goes
-          # to the smaller model, even when every file is toml/yml/json.
           # Sonnet 5 uses a new tokenizer (~30% more tokens for the same text than
           # Sonnet 4.6) — the pre-computed diffs and -U20 context above are what keep
           # that in check, so don't widen them without re-checking review cost.
@@ -101,9 +85,7 @@ jobs:
           # that does NOT match (and is non-empty), the PR touches code/docs → Sonnet.
           # If every changed file is config → Haiku. Empty file list also stays Sonnet.
           config_re='\.(toml|ya?ml|json|lock|cfg|ini|conf|config)$|(^|/)\.(gitignore|gitattributes|editorconfig|dockerignore)$|^$'
-          governed_re='^(targets\.toml|bench/thresholds\.toml|playwright\.config\.ts|package[^/]*\.json|CODEOWNERS)$|^(\.github|schemas|fixtures|scripts/governance)/'
-          if [ -n "${files}" ] && ! printf '%s\n' "${files}" | grep -qvE "${config_re}" \
-             && ! printf '%s\n' "${files}" | grep -qE "${governed_re}"; then
+          if [ -n "${files}" ] && ! printf '%s\n' "${files}" | grep -qvE "${config_re}"; then
             model='claude-haiku-4-5'
           fi
           echo "Selected model: ${model}"

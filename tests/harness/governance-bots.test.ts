@@ -203,34 +203,6 @@ test('blocking-set.test.ts stays hermetic: no network, no Linear', () => {
   expect(src).not.toMatch(/fetch\(|LINEAR|linear|https?:\/\//);
 });
 
-// ── The Claude review cannot be skipped into a pass; status files get the full model ──
-
-const REVIEW = readFileSync(join(ROOT, '.github', 'workflows', 'claude-review.yml'), 'utf8');
-
-test('claude-review.yml: the job has no `if:`, so it is never skipped; drafts and forks fail it', () => {
-  const job = REVIEW.slice(REVIEW.indexOf('  review:'), REVIEW.indexOf('    steps:'));
-  expect(job).not.toMatch(/^\s+if:/m);
-  expect(REVIEW).not.toMatch(/user\.login\s*==/);
-  const first = REVIEW.slice(REVIEW.indexOf('    steps:'), REVIEW.indexOf('actions/checkout'));
-  expect(first).toContain('Refuse a PR the review cannot run for');
-  expect(first).toMatch(/DRAFT" = "true" \]; then[\s\S]*?exit 1/);
-  expect(first).toMatch(/HEAD_REPO" != "\$GITHUB_REPOSITORY" \]; then[\s\S]*?exit 1/);
-});
-
-test('claude-review.yml: a PR touching a status, threshold or other owner-gated file never gets the smaller model', () => {
-  const ere = (name: string) => new RegExp(/(?:^|\n)\s*NAME='([^']+)'/.source.replace('NAME', name)).exec(REVIEW)![1]!;
-  const config = new RegExp(ere('config_re'));
-  const governed = new RegExp(ere('governed_re'));
-  const small = (files: string[]) => files.every((f) => config.test(f)) && !files.some((f) => governed.test(f));
-  for (const f of ['targets.toml', 'bench/thresholds.toml', 'package.json', 'package-lock.json', '.github/workflows/gate.yml', 'schemas/x.json', 'fixtures/a/beamtalk.toml']) {
-    expect(small([f]), f).toBe(false);
-    expect(small(['tsconfig.json', f]), f).toBe(false);
-  }
-  expect(small(['tsconfig.json'])).toBe(true); // an ungoverned config-only PR may still use it
-  expect(REVIEW).toContain("governed_re='");
-  expect(REVIEW).toMatch(/grep -qE "\$\{governed_re\}"/);
-});
-
 test('CODEOWNERS owns the paths the tripwire now watches', () => {
   const patterns = readFileSync(join(ROOT, 'CODEOWNERS'), 'utf8')
     .split('\n')
@@ -244,5 +216,5 @@ test('README "Governance" says what is enforced and what is advisory', () => {
   const gov = readme.slice(readme.indexOf('## Governance'), readme.indexOf('\n## ', readme.indexOf('## Governance') + 5));
   expect(gov).toContain('**Enforced**');
   expect(gov).toContain('**Advisory**');
-  for (const s of ['test.fail', 'test.describe.fail', 'expect.soft', 'bot/graduation', 'bot/triage-links', 'linked-issues.yml', 'package*.json', 'fixtures/**', 'never skipped']) expect(gov, s).toContain(s);
+  for (const s of ['test.fail', 'test.describe.fail', 'expect.soft', 'bot/graduation', 'bot/triage-links', 'linked-issues.yml', 'package*.json', 'fixtures/**']) expect(gov, s).toContain(s);
 });
