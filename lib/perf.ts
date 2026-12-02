@@ -264,8 +264,11 @@ export const SAMPLE_BUDGET_MS: Record<Benchmark, number> = {
 };
 const MEASURE_SLACK_MS = 60_000;
 /**
- * No measure step is allowed longer than this, so the hang guard always fires inside perf.yml's
- * `--global-timeout` (150 min) with room for the set-ups, tear-downs and the upload.
+ * No measure step is allowed longer than this. It is below the uncapped budget of
+ * lifecycle.new_build_test (~149 min) and repl.eval_rtt (~134 min) once a baseline exists, so a very
+ * slow but healthy run of those can be cut off by this guard. perf.yml's `--global-timeout` (150 min)
+ * is shared by all the benchmarks, which run one after another, and is the real outer bound: no
+ * single guard can be sized to it. Reconciling the two is calibration work (BT-5407).
  */
 const MEASURE_CAP_MS = 100 * 60_000;
 

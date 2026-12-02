@@ -35,7 +35,7 @@ import { copyFile, cp, mkdir, readFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { annotateFailureClass, expect, listFiles, parseWorkspaceIds, plain, remainingWorkspaceProcs, runInPty, test, type RunResult, type Uat } from '../../lib/index.ts';
 import { sha256File } from '../../lib/hash.ts';
-import { IS_WIN, bashExe, bashPath, exe, fetchAsset, installerFlags, loadCandidate, verifiedArchive } from '../../lib/install.ts';
+import { IS_WIN, bashExe, bashPath, exe, fetchAsset, installerFlags, loadCandidate, supersededInstall, verifiedArchive } from '../../lib/install.ts';
 import { FIXTURES } from '../../lib/release.ts';
 import { hostTarget } from '../../lib/targets.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
@@ -246,6 +246,14 @@ test('J8: upgrade from the previous release: same project builds, tests and rele
   }, INSTALL);
 
   await uat.step('3. the installed toolchain is now the candidate, byte for byte', async () => {
+    // install.sh downloads the release itself and takes no pin, so on a rolling tag it can install
+    // a newer build than the candidate. Only then (the right asset, a newer build, proved by
+    // supersededInstall) is the red `superseded`; a pinned or tagged mismatch stays a red (BT-5499).
+    const superseded = await supersededInstall(cand, tool.prefix, uat.env.tmp);
+    if (superseded) {
+      annotateFailureClass(test.info(), 'superseded');
+      test.info().annotations.push({ type: 'superseded-reason', description: superseded });
+    }
     await expectInstalledFrom(uat, candArchive, tool.prefix, 'candidate');
     const v = await tool.bt(['--version'], uat.env.work);
     ok(v, 'beamtalk --version');
