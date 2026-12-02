@@ -160,6 +160,22 @@ test('J1 classes a newer rolling install superseded before it asserts the bytes,
   expect(assertion).toBeGreaterThan(cls);
 });
 
+test('J8 classes a newer rolling install superseded before it asserts the bytes, and keeps the assertion (BT-5499)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j8-upgrade.test.ts'), 'utf8');
+  const step = /uat\.step\('3\. the installed toolchain is now the candidate, byte for byte'[\s\S]*?\n {2}\}\);/.exec(src)?.[0] ?? '';
+  expect(step).toMatch(
+    /const superseded = await supersededInstall\(cand, tool\.prefix, uat\.env\.tmp\);\s*if \(superseded\) \{\s*annotateFailureClass\(test\.info\(\), 'superseded'\);/,
+  );
+  // The assertion is unchanged and comes after the classification.
+  const cls = step.indexOf('supersededInstall(');
+  const assertion = step.indexOf("await expectInstalledFrom(uat, candArchive, tool.prefix, 'candidate');");
+  expect(cls).toBeGreaterThan(0);
+  expect(assertion).toBeGreaterThan(cls);
+  expect(src).toContain("expect((await sha256File(at)).sha256, `${b} must be the ${label} archive's`).toBe(want);");
+});
+
 test('reclassAfterSuperseded overrides only superseded, so a later red files (BT-5499)', async () => {
   const { annotateFailureClass, classify, reclassAfterSuperseded } = await import('../../lib/classify.ts');
   const info = (...cls: string[]) => ({ annotations: cls.map((c) => ({ type: 'failure-class', description: c })) });
