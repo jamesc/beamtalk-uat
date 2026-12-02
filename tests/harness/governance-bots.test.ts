@@ -12,7 +12,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkPr, report, type PrCheck } from '../../scripts/governance/diff.ts';
-import { linkedIssueProblems, type LinkedIssue } from '../../scripts/governance/linked-issues.ts';
+import { latestNightlyFrom, linkedIssueProblems, nightlyOutcomes, type LinkedIssue, type Nightly, type NightlyRow } from '../../scripts/governance/linked-issues.ts';
+import type { GateResult } from '../../lib/gate-result.ts';
 import { BOT_BRANCHES, botKind } from '../../scripts/governance/targets-diff.ts';
 import { applyGraduations, applySecurityGraduations } from '../../lib/graduation.ts';
 import { parseTargets, statusOn } from '../../lib/targets.ts';
@@ -160,30 +161,111 @@ function lookup(states: Record<string, LinkedIssue | null>) {
   return { f, asked };
 }
 
-test('linked issues: an open link holds; a missing one, or every link closed, is a problem; blocking tests are not checked', async () => {
+/** The latest nightly, with cli/a.test.ts::a green, red or not run in it. */
+const nightlyWith = (o?: 'green' | 'red'): Nightly => ({ runId: 7, outcomes: new Map(o ? [['cli/a.test.ts::a', o]] : []) });
+const GREEN = nightlyWith('green');
+
+test('linked issues: an open link holds; a missing one is a problem; blocking tests are not checked', async () => {
   const t = parseTargets(T);
   const open = { stateType: 'started' };
   const done = { stateType: 'completed', stateName: 'Done' };
   let l = lookup({ 'BT-1': done, 'BT-2': open, 'BT-4': open });
-  expect(await linkedIssueProblems(t, l.f)).toEqual([]);
+  expect(await linkedIssueProblems(t, l.f, GREEN)).toEqual([]);
   expect(l.asked).not.toContain('BT-3'); // blocking: its links are history, not a hold
-  l = lookup({ 'BT-1': done, 'BT-2': { stateType: 'canceled', stateName: 'Canceled' }, 'BT-4': open });
-  expect(await linkedIssueProblems(t, l.f)).toEqual([
-    'cli/a.test.ts::a: every linked issue is closed (BT-1: Done, BT-2: Canceled); graduate the test or link the open Bug that keeps it red',
-  ]);
+  // An open link holds a red test: its Done link stays as history (BT-5599), and is not judged.
+  expect(await linkedIssueProblems(t, l.f, nightlyWith('red'))).toEqual([]);
+  expect(await linkedIssueProblems(t, l.f, { error: 'x' })).toEqual([]);
   l = lookup({ 'BT-1': open, 'BT-4': open });
-  expect(await linkedIssueProblems(t, l.f)).toEqual(['cli/a.test.ts::a: linked issue BT-2 does not exist']);
-  l = lookup({ 'BT-1': open, 'BT-2': open, 'BT-4': done });
-  expect(await linkedIssueProblems(t, l.f)).toEqual([expect.stringMatching(/^SEC-L01: every linked issue is closed/)]);
+  expect(await linkedIssueProblems(t, l.f, GREEN)).toEqual(['cli/a.test.ts::a: linked issue BT-2 does not exist']);
 });
 
-test('linked issues: a Duplicate is followed to its original', async () => {
+// BT-5736, owner decision 2026-12-02 ("Accept 1"). Each case below fails on the BT-5715 rule.
+const DONE = { stateType: 'completed', stateName: 'Done' };
+
+test('linked issues (BT-5736 rule 1): a Done link holds when the test was green on every leg of the latest nightly', async () => {
+  const t = parseTargets(T);
+  const l = lookup({ 'BT-1': DONE, 'BT-2': DONE, 'BT-4': { stateType: 'backlog' } });
+  expect(await linkedIssueProblems(t, l.f, GREEN)).toEqual([]);
+});
+
+test('linked issues (BT-5736 rule 2): a Done link fails when the test was red in the latest nightly', async () => {
+  const t = parseTargets(T);
+  const l = lookup({ 'BT-1': DONE, 'BT-2': DONE, 'BT-4': { stateType: 'backlog' } });
+  expect(await linkedIssueProblems(t, l.f, nightlyWith('red'))).toEqual([
+    'cli/a.test.ts::a: linked issue BT-1, BT-2 is Done, but the test was red in the latest nightly (run 7); link the open Bug that keeps it red',
+  ]);
+});
+
+test('linked issues (BT-5736 rule 2): a Done link fails when the test did not run in the latest nightly', async () => {
+  const t = parseTargets(T);
+  const l = lookup({ 'BT-1': DONE, 'BT-2': DONE, 'BT-4': DONE });
+  const p = await linkedIssueProblems(t, l.f, nightlyWith());
+  expect(p).toEqual([
+    'cli/a.test.ts::a: linked issue BT-1, BT-2 is Done, and the test did not run in the latest nightly (run 7), so it cannot be shown green; link the open Bug that keeps it out, or graduate it',
+    // A security test never appears in a gate result: a Done link on one never holds.
+    expect.stringMatching(/^SEC-L01: linked issue BT-4 is Done, and the test did not run in the latest nightly/),
+  ]);
+});
+
+test('linked issues (BT-5736 rule 3): a Duplicate link always fails, naming the original, even when the original is open', async () => {
   const t = parseTargets(T);
   const dup = (of: string) => ({ stateType: 'duplicate', stateName: 'Duplicate', duplicateOf: of });
-  let l = lookup({ 'BT-1': dup('BT-9'), 'BT-9': { stateType: 'unstarted' }, 'BT-2': { stateType: 'completed' }, 'BT-4': { stateType: 'backlog' } });
-  expect(await linkedIssueProblems(t, l.f)).toEqual([]);
-  l = lookup({ 'BT-1': dup('BT-9'), 'BT-9': { stateType: 'completed', stateName: 'Done' }, 'BT-2': { stateType: 'completed', stateName: 'Done' }, 'BT-4': { stateType: 'backlog' } });
-  expect(await linkedIssueProblems(t, l.f)).toEqual([expect.stringContaining('BT-1: duplicate of BT-9 (Done)')]);
+  let l = lookup({ 'BT-1': dup('BT-9'), 'BT-9': { stateType: 'unstarted' }, 'BT-2': { stateType: 'started' }, 'BT-4': { stateType: 'backlog' } });
+  expect(await linkedIssueProblems(t, l.f, GREEN)).toEqual([
+    'cli/a.test.ts::a: linked issue BT-1 is a Duplicate of BT-9 (unstarted); link the original, or the open Bug that keeps the test red, instead',
+  ]);
+  // A chain is followed to its end: the original is the last issue, here Done.
+  l = lookup({ 'BT-1': dup('BT-8'), 'BT-8': dup('BT-9'), 'BT-9': DONE, 'BT-2': { stateType: 'started' }, 'BT-4': { stateType: 'backlog' } });
+  expect(await linkedIssueProblems(t, l.f, GREEN)).toEqual([expect.stringContaining('linked issue BT-1 is a Duplicate of BT-9 (Done)')]);
+});
+
+test('linked issues (BT-5736 rule 3): a Canceled link always fails, even beside an open link', async () => {
+  const t = parseTargets(T);
+  const l = lookup({ 'BT-1': { stateType: 'canceled', stateName: 'Canceled' }, 'BT-2': { stateType: 'started' }, 'BT-4': { stateType: 'backlog' } });
+  expect(await linkedIssueProblems(t, l.f, GREEN)).toEqual([
+    'cli/a.test.ts::a: linked issue BT-1 is Canceled; link the open Bug that keeps the test red instead',
+  ]);
+});
+
+test('linked issues (BT-5736 rule 4): when the latest nightly cannot be read, a Done link fails closed and says why', async () => {
+  const t = parseTargets(T);
+  const l = lookup({ 'BT-1': DONE, 'BT-2': DONE, 'BT-4': { stateType: 'backlog' } });
+  expect(await linkedIssueProblems(t, l.f, { error: 'no completed nightly Gate run' })).toEqual([
+    'cli/a.test.ts::a: linked issue BT-1, BT-2 is Done, and the latest nightly could not be read (no completed nightly Gate run), so the test cannot be shown green; failing closed',
+  ]);
+});
+
+const leg = (results: GateResult['results']): GateResult => ({
+  target: 'linux-x86_64', otp: 'min', verdict: 'pass', blocking_failures: [], incubating_failures: [], advisory_failures: [],
+  unlisted: [], blocking_not_run: [], errors: [], global_timeout: false, not_started: [], results,
+});
+
+test('linked issues: a test is red if it failed on any leg, green if it passed on every leg it ran, absent if it never ran', () => {
+  const o = nightlyOutcomes([leg({ a: 'passed', b: 'failed', c: 'skipped', d: 'passed' }), leg({ a: 'failed', b: 'passed', d: 'skipped' })]);
+  expect(Object.fromEntries(o)).toEqual({ a: 'red', b: 'red', d: 'green' });
+});
+
+test('linked issues: the latest completed nightly is read; anything unreadable fails closed', () => {
+  const row = (databaseId: number, conclusion: string): NightlyRow => ({ databaseId, conclusion, attempt: 1 });
+  const ok = [leg({ 'cli/a.test.ts::a': 'passed' })];
+  // The newest night with results is read; an older one is not.
+  let n = latestNightlyFrom(() => [row(3, 'failure'), row(2, 'success')], (r) => (r.databaseId === 3 ? ok : []));
+  expect(n).toEqual({ runId: 3, outcomes: new Map([['cli/a.test.ts::a', 'green']]) });
+  // A `success` with no artifacts is a skipped night (graduation's rule): the one before is read.
+  n = latestNightlyFrom(() => [row(3, 'success'), row(2, 'success')], (r) => (r.databaseId === 3 ? undefined : ok));
+  expect(n).toEqual({ runId: 2, outcomes: new Map([['cli/a.test.ts::a', 'green']]) });
+  // A failed night with no result is not skipped: the check cannot see the latest results.
+  expect(latestNightlyFrom(() => [row(3, 'failure'), row(2, 'success')], (r) => (r.databaseId === 3 ? undefined : ok))).toEqual({ error: 'nightly run 3 has no readable gate result' });
+  // Every file failed the schema.
+  expect(latestNightlyFrom(() => [row(3, 'success')], () => [])).toEqual({ error: 'nightly run 3 has no readable gate result' });
+  // A fetch that fails (auth, network) never falls back to an older night.
+  const boom = () => {
+    throw new Error('HTTP 403\nmore');
+  };
+  expect(latestNightlyFrom(() => [row(3, 'success'), row(2, 'success')], (r) => (r.databaseId === 3 ? boom() : ok))).toEqual({ error: 'reading nightly run 3 failed: HTTP 403' });
+  expect(latestNightlyFrom(boom, () => ok)).toEqual({ error: 'listing the nightly Gate runs failed: HTTP 403' });
+  expect(latestNightlyFrom(() => [], () => ok)).toEqual({ error: 'no completed nightly Gate run' });
+  expect(latestNightlyFrom(() => [1, 2, 3, 4, 5, 6].map((i) => row(i, 'success')), () => undefined)).toEqual({ error: 'none of the last 5 completed nightlies has a gate result' });
 });
 
 test('linked-issues.yml runs on main and on a schedule only, with LINEAR_API_KEY, never for a PR or a fork', () => {
@@ -196,6 +278,19 @@ test('linked-issues.yml runs on main and on a schedule only, with LINEAR_API_KEY
   expect(yml).toContain('LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}');
   expect(yml).toContain('scripts/governance/check-linked-issues.ts');
   expect(yml).toMatch(/^permissions:\n\s+contents: read\n/m);
+  // BT-5736: it reads the latest nightly's gate results with its own token, and nothing more.
+  expect(yml).toMatch(/^permissions:\n\s+contents: read\n\s+actions: read\n\n/m);
+  expect(yml).toContain('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}');
+});
+
+test('nightlies.ts reads the gate results as graduation does: trusted names, regular files, Zod-checked', () => {
+  const g = readFileSync(join(ROOT, 'scripts', 'governance', 'nightlies.ts'), 'utf8');
+  expect(g).toContain('if (!art.isDirectory() || !isGraduationArtifact(art.name, row.attempt)) continue;');
+  expect(g).toContain("'databaseId,displayTitle,conclusion,event,attempt'");
+  expect(g).toContain("r.event === 'repository_dispatch'");
+  expect(g).toContain('const res = parseGateResultFile(readFileSync(f, ');
+  expect(g).not.toMatch(/as GateResult\)/);
+  expect(g).toContain('else if (e.isFile()) yield p;');
 });
 
 test('blocking-set.test.ts stays hermetic: no network, no Linear', () => {

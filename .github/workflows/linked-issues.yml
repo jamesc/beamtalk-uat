@@ -5,9 +5,12 @@
 # ==========================================================
 # An `incubating` test may stay out of the gate because of a filed Bug only while that Bug
 # exists and is open. This checks every incubating entry of targets.toml that links issues
-# (`issues = ["BT-n"]`): each linked issue must exist, and at least one must be open (a
-# Duplicate counts when its original is open). A red here means: graduate the test, or link
-# the open Bug that keeps it red (scripts/governance/linked-issues.ts).
+# (`issues = ["BT-n"]`), by the rule in scripts/governance/linked-issues.ts (BT-5736): every
+# linked issue must exist; a Duplicate or Canceled link fails; an open link holds; a Done link
+# holds only while the test was green on every leg it ran in the latest completed nightly Gate
+# run, read from that run's `gate-result-*` artifacts with this workflow's own token
+# (`actions: read`). If that nightly cannot be read, a Done link fails closed. A red here means:
+# graduate the test, or link the open Bug that keeps it red.
 #
 # Linear is not reachable from the hermetic harness tests (tests/harness/blocking-set.test.ts
 # stays hermetic), so this is a workflow with LINEAR_API_KEY. It runs on main and on a
@@ -29,6 +32,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   linked-issues:
@@ -46,7 +50,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Every incubating test's linked issue exists and is open
+      - name: Every incubating test's linked issues hold (open, or Done and green in the latest nightly)
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx tsx scripts/governance/check-linked-issues.ts
