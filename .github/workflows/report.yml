@@ -52,6 +52,9 @@ on:
     secrets:
       BEAMTALK_STATUS_TOKEN:
         required: false
+      # BT-5716: the gate's GitHub App key, for a short-lived, statuses-only token (preferred).
+      BEAMTALK_GATE_APP_KEY:
+        required: false
     outputs:
       verdict:
         description: 'pass | fail'
@@ -75,14 +78,14 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
       - run: npm ci
 
       # Data only: unpacked into its own directory, read by scripts/j9-report.ts, never run.
       - name: Download the J9 legs' artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           pattern: j9-report-*
           path: j9-artifacts
@@ -104,28 +107,28 @@ jobs:
       # like a gate leg's, with the gate result THIS job computed. A fixed step per target,
       # because an upload step cannot loop.
       - if: steps.report.outputs.triage_linux_x86_64 != ''
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: ${{ steps.report.outputs.triage_linux_x86_64 }}-${{ github.run_attempt }}
           path: j9-out/triage/${{ steps.report.outputs.triage_linux_x86_64 }}
           retention-days: 14
           overwrite: true
       - if: steps.report.outputs.triage_macos_arm64 != ''
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: ${{ steps.report.outputs.triage_macos_arm64 }}-${{ github.run_attempt }}
           path: j9-out/triage/${{ steps.report.outputs.triage_macos_arm64 }}
           retention-days: 14
           overwrite: true
       - if: steps.report.outputs.triage_macos_x86_64 != ''
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: ${{ steps.report.outputs.triage_macos_x86_64 }}-${{ github.run_attempt }}
           path: j9-out/triage/${{ steps.report.outputs.triage_macos_x86_64 }}
           retention-days: 14
           overwrite: true
       - if: steps.report.outputs.triage_windows_x86_64 != ''
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: ${{ steps.report.outputs.triage_windows_x86_64 }}-${{ github.run_attempt }}
           path: j9-out/triage/${{ steps.report.outputs.triage_windows_x86_64 }}
@@ -133,7 +136,7 @@ jobs:
           overwrite: true
 
       - name: Upload the J9 gate results (read by graduate.yml)
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: gate-result-j9
           path: j9-out/gate-result-j9-*.json
@@ -142,17 +145,34 @@ jobs:
           overwrite: true
 
       - name: Upload the J9 summary
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: j9-summary
           path: j9-out/j9-report.json
           retention-days: 30
           overwrite: true
 
+      # BT-5716: a short-lived installation token of the gate's GitHub App, on jamesc/beamtalk only,
+      # with only what this step needs. Without the App (vars.BEAMTALK_GATE_APP_ID unset) the
+      # step below falls back to BEAMTALK_STATUS_TOKEN and says so: the fallback goes once the
+      # owner has installed the App (README § Secrets).
+      - name: 'Mint a token for jamesc/beamtalk (statuses: write, contents: read)'
+        id: status-token
+        continue-on-error: true # display only, like the post
+        if: vars.BEAMTALK_GATE_APP_ID != '' && inputs.status-context != '' && inputs.status-ref != ''
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.BEAMTALK_GATE_APP_ID }}
+          private-key: ${{ secrets.BEAMTALK_GATE_APP_KEY }}
+          owner: jamesc
+          repositories: beamtalk
+          permission-statuses: write
+          permission-contents: read
       - name: Post the commit status
         if: inputs.status-context != '' && inputs.status-ref != ''
         env:
-          GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+          GH_TOKEN: ${{ steps.status-token.outputs.token || secrets.BEAMTALK_STATUS_TOKEN }}
+          APP_TOKEN: ${{ steps.status-token.outputs.token != '' }}
           CONTEXT: ${{ inputs.status-context }}
           REF: ${{ inputs.status-ref }}
           STATE: ${{ steps.report.outputs.state }}
@@ -163,6 +183,7 @@ jobs:
             echo "::notice title=no status token::BEAMTALK_STATUS_TOKEN is not set; not posting $CONTEXT ($STATE: $DESCRIPTION)"
             exit 0
           fi
+          [ "$APP_TOKEN" = "true" ] || echo "::warning title=broad token::the gate's GitHub App is not configured (vars.BEAMTALK_GATE_APP_ID); using BEAMTALK_STATUS_TOKEN"
           sha="$(gh api "repos/jamesc/beamtalk/commits/${REF}" --jq .sha)"
           gh api -X POST "repos/jamesc/beamtalk/statuses/${sha}" \
             -f state="$STATE" -f context="$CONTEXT" -f description="$DESCRIPTION" -f target_url="$TARGET_URL" >/dev/null
@@ -174,7 +195,7 @@ jobs:
         if: inputs.marker != ''
         run: echo attempt > attempt.txt
       - if: inputs.marker != ''
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: ${{ inputs.marker }}-attempt-${{ github.run_id }}
           path: attempt.txt
@@ -190,7 +211,7 @@ jobs:
           VERDICT: ${{ steps.report.outputs.verdict }}
         run: printf '%s %s\n' "$CONTEXT" "$VERDICT" > tested.txt
       - if: inputs.marker != '' && steps.report.outputs.complete == 'true'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: ${{ inputs.marker }}
           path: tested.txt

@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { TargetName as TargetNameSchema, type TargetName } from '../schemas/index.ts';
 import { PUBLIC_CLASSES, classify, normaliseError, type Annotation, type FailureClass } from './classify.ts';
-import { GLOBAL_TIMEOUT_ERROR } from './gate-result.ts';
+import { GLOBAL_TIMEOUT_ERROR, NON_FAILING_CLASSES } from './gate-result.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
 
 // ───────────────────────────── reds ─────────────────────────────
@@ -265,8 +265,19 @@ export function planTriage(reds: Array<Red & { flaky: boolean }>, ctx: Pick<RunC
       else out.push({ kind: 'notify', red: r });
     } else out.push({ kind: 'file', red: r });
   }
-  if (infra.length) out.unshift({ kind: 'rerun', reds: infra });
+  // BT-5716: a re-run of the failed jobs re-runs EVERY failed leg. So it happens only when no red
+  // in the run fails the gate (a blocking, unlisted or leg red of a failing class): then every failed
+  // leg failed for infra alone, and a leg with a real blocking red is never re-run. Otherwise
+  // the run is already a failure, and its infra reds go to the owner instead.
+  if (infra.length && reds.some(failsTheGate)) for (const r of infra) out.push({ kind: 'notify', red: { ...r, flaky: false } });
+  else if (infra.length) out.unshift({ kind: 'rerun', reds: infra });
   return out;
+}
+
+/** A red that makes the run's gate result `failure` (lib/gate-result.ts runVerdict), whatever re-run follows. */
+export function failsTheGate(r: Pick<Red, 'status' | 'cls'>): boolean {
+  // `leg` with a failing class is a global timeout (`harness`), which fails the run too.
+  return (r.status === 'blocking' || r.status === 'unlisted' || r.status === 'leg') && !NON_FAILING_CLASSES.has(r.cls);
 }
 
 // ───────────────────────────── Linear ─────────────────────────────

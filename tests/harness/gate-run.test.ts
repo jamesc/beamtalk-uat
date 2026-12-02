@@ -203,12 +203,13 @@ test('a blocking test reported by any one shard is complete; the shards are unio
 test('completeness is not judged until every shard reported, nor for a grepped leg or an old artifact (BT-5428)', () => {
   // shard 2 left no result: inconclusive, and not also a false "missing" failure
   expect(sharded([shard(SH1, ['incubating one'])]).failures).toEqual([]);
-  // a grepped leg ran a subset on purpose
+  // a grepped leg ran a subset on purpose: what its grep lists in the trusted checkout (BT-5716)
   const g = (l: PlannedLeg) => ({ ...l, grep: '@max-otp' });
-  expect(sharded([shard(g(SH1), ['incubating one']), shard(g(SH2), ['advisory one'])], { planned: [g(SH1), g(SH2)] }).failures).toEqual([]);
+  const listed = { '@max-otp': ['cli/a.test.ts::incubating one', 'cli/a.test.ts::advisory one'] };
+  expect(sharded([shard(g(SH1), ['incubating one']), shard(g(SH2), ['advisory one'])], { planned: [g(SH1), g(SH2)], completeness: { targets, listed } }).failures).toEqual([]);
   // a grepped leg of the same role does not switch the whole-project leg's check off
   const extra: PlannedLeg = { ...LINUX, shard: 1, shards: 1, grep: '@max-otp' };
-  expect(sharded([shard(SH1, ['incubating one']), shard(SH2, ['advisory one']), shard(extra, ['blocking one'])], { planned: [SH1, SH2, extra] }).result).toBe('failure');
+  expect(sharded([shard(SH1, ['incubating one']), shard(SH2, ['advisory one']), shard(extra, ['blocking one'])], { planned: [SH1, SH2, extra], completeness: { targets, listed } }).result).toBe('failure');
   // an artifact written before BT-5428 has no `results`
   const old = (f: RunInputs['found'][number]) => ({ ...f, result: { ...f.result!, results: undefined } });
   expect(sharded([old(shard(SH1, ['incubating one'])), old(shard(SH2, ['advisory one']))]).failures).toEqual([]);
@@ -241,11 +242,57 @@ test('leg artifact names round-trip, and gate.yml uploads under that name', () =
   expect(parseLegResultArtifact('gate-result-j9')).toBeNull();
   expect(parseLegResultArtifact('gate-result-linux-x86_64-otpmin-1-2-extra')).toBeNull();
   const gate = readFileSync(join(ROOT, '.github', 'workflows', 'gate.yml'), 'utf8');
-  expect(gate).toContain('name: gate-result-${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}-${{ github.run_attempt }}');
+  // BT-5716: the `result` job evaluates the legs and uploads that attempt's results under one name;
+  // a leg (which runs the candidate) no longer uploads a gate result at all.
+  expect(gate).toContain('name: gate-result-verdict-${{ github.run_attempt }}');
+  expect(gate).not.toContain('name: gate-result-${{ matrix.target }}');
 });
 
 test('a gate result written before BT-5314 (no failure classes) reads as toolchain reds', () => {
   const old = { target: 'linux-x86_64', otp: 'min', verdict: 'fail', blocking_failures: ['cli/a.test.ts::blocking one'], blocking_not_run: [], unlisted: [], errors: [], results: {} };
   const v = run([{ ...LINUX, attempt: 1, result: LegResultFile.parse(old) }, leg(MAC, report({}))]);
   expect(v.result).toBe('failure');
+});
+
+// ── BT-5716: every attempt counts, every leg has an expected list, zero tests is red ──
+
+test('a toolchain blocking red on an earlier attempt fails the run even when the re-run passes (BT-5716)', () => {
+  const red = leg(LINUX, report({ 'blocking one': 'unexpected' }), 1);
+  const green = leg(LINUX, report({}), 2);
+  const v = run([red, green, leg(MAC, report({}))]);
+  expect(v.result).toBe('failure');
+  expect(v.failures.join('\n')).toMatch(/attempt 1.*blocking red \(toolchain\).*blocking one/);
+  // an earlier attempt's malformed result, or a skipped blocking test, counts too
+  expect(run([{ ...LINUX, attempt: 1, result: null }, green, leg(MAC, report({}))]).result).toBe('failure');
+  expect(run([leg(LINUX, report({ 'blocking one': 'skipped' }), 1), green, leg(MAC, report({}))]).result).toBe('failure');
+});
+
+test('an infra red answered by a passing re-run is not a failure, but an unanswered one stays inconclusive (BT-5716)', () => {
+  const infra = leg(LINUX, report({ 'blocking one': 'unexpected' }, { 'blocking one': 'infra' }), 1);
+  expect(run([infra, leg(LINUX, report({}), 2), leg(MAC, report({}))]).result).toBe('success');
+  expect(run([infra, leg(MAC, report({}))]).result).toBe('inconclusive');
+});
+
+test('a grepped leg with no expected list is red, and its missing blocking test is red (BT-5716)', () => {
+  const G: PlannedLeg = { ...LINUX, shard: 1, shards: 1, grep: '@max-otp' };
+  const only = (ids: Array<'blocking one' | 'incubating one' | 'advisory one'>) => shard(G, ids);
+  // no list: the gate cannot tell an absent test from a passing one, so it fails closed
+  const none = runVerdict({ resolve: 'success', planned: [G], found: [only(['incubating one'])], completeness: { targets } });
+  expect(none.result).toBe('failure');
+  expect(none.failures.join('\n')).toContain('no expected test list');
+  // the grep selects the blocking test, the leg did not run it: red
+  const listed = { '@max-otp': ['cli/a.test.ts::blocking one', 'cli/a.test.ts::incubating one'] };
+  const miss = runVerdict({ resolve: 'success', planned: [G], found: [only(['incubating one'])], completeness: { targets, listed } });
+  expect(miss.result).toBe('failure');
+  expect(miss.failures.join('\n')).toMatch(/grep @max-otp.*did not run on any shard.*blocking one/);
+  // it ran it: green
+  expect(runVerdict({ resolve: 'success', planned: [G], found: [only(['blocking one', 'incubating one'])], completeness: { targets, listed } }).result).toBe('success');
+});
+
+test('a leg that ran no tests at all is red (BT-5716)', () => {
+  const empty = { ...leg(LINUX, report({})), ran: 0 };
+  const v = run([empty, leg(MAC, report({}))]);
+  expect(v.result).toBe('failure');
+  expect(v.failures.join('\n')).toContain('ran no tests at all');
+  expect(run([{ ...leg(LINUX, report({})), ran: 3 }, leg(MAC, report({}))]).result).toBe('success');
 });

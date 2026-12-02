@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
@@ -163,7 +163,7 @@ jobs:
 
       - name: Upload the run's artifact
         if: steps.moved.outputs.run == 'true'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved
@@ -198,6 +198,7 @@ jobs:
       marker: ${{ needs.resolve.outputs.marker }}
     secrets:
       BEAMTALK_STATUS_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+      BEAMTALK_GATE_APP_KEY: ${{ secrets.BEAMTALK_GATE_APP_KEY }}
 
   j6:
     # `<target> · OTP <n>`: the leg name triage.yml reads (lib/triage.ts missingLegReds).
@@ -222,14 +223,14 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
 
       - name: Download the run's artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
@@ -258,7 +259,7 @@ jobs:
 
       - name: Upload report and failure bundles
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           # A gate leg's artifact name, so triage.yml files this run's reds the same way.
           name: report-linux-x86_64-otp${{ needs.resolve.outputs.j6_otp }}-1-${{ github.run_attempt }}

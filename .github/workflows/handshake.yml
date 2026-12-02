@@ -72,7 +72,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
@@ -132,12 +132,29 @@ jobs:
           OUT_DIR: handshake
         run: npx tsx scripts/handshake.ts
 
+      # BT-5716: a short-lived installation token of the gate's GitHub App, on jamesc/beamtalk only,
+      # with only what this step needs. Without the App (vars.BEAMTALK_GATE_APP_ID unset) the
+      # step below falls back to BEAMTALK_STATUS_TOKEN and says so: the fallback goes once the
+      # owner has installed the App (README § Secrets).
+      - name: 'Mint a token for jamesc/beamtalk (statuses: write, contents: read)'
+        id: status-token
+        continue-on-error: true # display only, like the post
+        if: vars.BEAMTALK_GATE_APP_ID != '' && steps.plan.outputs.status == 'true'
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.BEAMTALK_GATE_APP_ID }}
+          private-key: ${{ secrets.BEAMTALK_GATE_APP_KEY }}
+          owner: jamesc
+          repositories: beamtalk
+          permission-statuses: write
+          permission-contents: read
       # Display only: a failure here is a warning and never stops the dispatch.
       - name: Post uat/<channel>/<version> on beamtalk (display only)
         if: steps.plan.outputs.status == 'true'
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+          GH_TOKEN: ${{ steps.status-token.outputs.token || secrets.BEAMTALK_STATUS_TOKEN }}
+          APP_TOKEN: ${{ steps.status-token.outputs.token != '' }}
           REF: ${{ steps.plan.outputs.sha }}
           CONTEXT: ${{ steps.plan.outputs.context }}
           STATE: ${{ steps.plan.outputs.state }}
@@ -149,6 +166,7 @@ jobs:
             echo "::notice title=no token::BEAMTALK_STATUS_TOKEN is not set; not posting $CONTEXT ($STATE: $DESCRIPTION)"
             exit 0
           fi
+          [ "$APP_TOKEN" = "true" ] || echo "::warning title=broad token::the gate's GitHub App is not configured (vars.BEAMTALK_GATE_APP_ID); using BEAMTALK_STATUS_TOKEN"
           if ! { sha="$(gh api "repos/jamesc/beamtalk/commits/${REF}" --jq .sha)" &&
                  gh api -X POST "repos/jamesc/beamtalk/statuses/${sha}" \
                    -f state="$STATE" -f context="$CONTEXT" -f description="$DESCRIPTION" -f target_url="$TARGET_URL" >/dev/null; }; then
@@ -157,10 +175,28 @@ jobs:
           fi
           echo "posted $CONTEXT=$STATE on jamesc/beamtalk@${sha}"
 
+      # BT-5716: a short-lived installation token of the gate's GitHub App, on jamesc/beamtalk only,
+      # with only what this step needs. Without the App (vars.BEAMTALK_GATE_APP_ID unset) the
+      # step below falls back to BEAMTALK_STATUS_TOKEN and says so: the fallback goes once the
+      # owner has installed the App (README § Secrets).
+      - name: 'Mint a token for jamesc/beamtalk (contents: write)'
+        id: dispatch-token
+        # Never stops the job: the dispatch step below must still run, and falls back to
+        # BEAMTALK_STATUS_TOKEN (with a warning) when no App token was minted.
+        continue-on-error: true
+        if: vars.BEAMTALK_GATE_APP_ID != '' && steps.plan.outputs.dispatch == 'true'
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.BEAMTALK_GATE_APP_ID }}
+          private-key: ${{ secrets.BEAMTALK_GATE_APP_KEY }}
+          owner: jamesc
+          repositories: beamtalk
+          permission-contents: write
       - name: Send repository_dispatch uat-gate to beamtalk
         if: steps.plan.outputs.dispatch == 'true'
         env:
-          GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+          GH_TOKEN: ${{ steps.dispatch-token.outputs.token || secrets.BEAMTALK_STATUS_TOKEN }}
+          APP_TOKEN: ${{ steps.dispatch-token.outputs.token != '' }}
         run: |
           set -uo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then
@@ -168,6 +204,7 @@ jobs:
             cat handshake/dispatch.json
             exit 0
           fi
+          [ "$APP_TOKEN" = "true" ] || echo "::warning title=broad token::the gate's GitHub App is not configured (vars.BEAMTALK_GATE_APP_ID); using BEAMTALK_STATUS_TOKEN"
           if ! gh api -X POST repos/jamesc/beamtalk/dispatches --input handshake/dispatch.json 2> dispatch.err; then
             cat dispatch.err
             if grep -Eq 'HTTP (403|404)' dispatch.err; then
