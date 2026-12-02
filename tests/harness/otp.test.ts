@@ -258,7 +258,7 @@ test('detectOtpMajor runs erl from the given cwd, so a version manager reads tha
 // ── BT-5655: the Windows OTP install is what the docs say, not winget ─────────────────────
 
 test('the documented Windows OTP install downloads the installer erlang.org/downloads/<major> links and runs it with its defaults (BT-5655)', async () => {
-  const { erlangOrgDownloads, windowsInstallerLink } = await import('../../lib/otp.ts');
+  const { erlangOrgDownloads, windowsInstallerLink, windowsInstallerPattern } = await import('../../lib/otp.ts');
   const steps = documentedInstall('windows-x86_64', 29);
   const scripts = steps.map((s) => {
     expect(s.cmd).toBe('powershell');
@@ -280,7 +280,11 @@ test('the documented Windows OTP install downloads the installer erlang.org/down
   expect(windowsInstallerLink(page, 29)).toBeUndefined(); // another major's installer is never taken
   expect(windowsInstallerLink('href="https://x/otp_win64_290.1.exe"', 29)).toBeUndefined();
   expect(windowsInstallerLink('href="https://x/otp_win32_29.1.exe"', 29)).toBeUndefined();
-  // The same pattern is the one the PowerShell step matches with (single quotes doubled).
-  const { windowsInstallerPattern } = await import('../../lib/otp.ts');
-  expect(scripts[0]).toContain(`[regex]::Match($page, '${windowsInstallerPattern(29).replace(/'/g, "''")}')`);
+  // The same link twice is one installer; two distinct installers are refused, never guessed between.
+  expect(windowsInstallerLink(page + page, 28)).toBe('https://github.com/erlang/otp/releases/download/OTP-28.5.0.9/otp_win64_28.5.0.9.exe');
+  expect(() => windowsInstallerLink(page + 'href="https://x/otp_win64_28.4.exe"', 28)).toThrow(/2 OTP 28 Windows installers/);
+  // The same pattern, and the same exactly-one rule, in the PowerShell step (single quotes doubled).
+  expect(scripts[0]).toContain(`[regex]::Matches($page, '${windowsInstallerPattern(29).replace(/'/g, "''")}')`);
+  expect(scripts[0]).toContain('Sort-Object -Unique');
+  expect(scripts[0]).toMatch(/if \(\$links\.Count -gt 1\) \{ throw/);
 });

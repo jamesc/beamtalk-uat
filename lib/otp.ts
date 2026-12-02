@@ -83,9 +83,15 @@ export function windowsInstallerPattern(major: number): string {
   return `https://[^\\s"'<>]+/otp_win64_${major}(?:\\.\\d+)*\\.exe`;
 }
 
-/** The first OTP `major` Windows installer that `page` (erlang.org/downloads/<major>) links, or undefined. */
+/**
+ * The OTP `major` Windows installer that `page` (erlang.org/downloads/<major>) links: undefined
+ * when it links none, and an error when it links more than one distinct installer (the page
+ * links the major's newest; two would mean the assumption broke, and taking either is a guess).
+ */
 export function windowsInstallerLink(page: string, major: number): string | undefined {
-  return new RegExp(windowsInstallerPattern(major)).exec(page)?.[0];
+  const links = [...new Set([...page.matchAll(new RegExp(windowsInstallerPattern(major), 'g'))].map((m) => m[0]))];
+  if (links.length > 1) throw new Error(`${links.length} OTP ${major} Windows installers are linked, expected one: ${links.join(', ')}`);
+  return links[0];
 }
 
 /** `text` as a PowerShell single-quoted string. */
@@ -113,10 +119,12 @@ function windowsDocumentedInstall(major: number): InstallStep[] {
         "$ProgressPreference = 'SilentlyContinue'",
         '[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12',
         `$page = (Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(page)}).Content`,
-        `$m = [regex]::Match($page, ${psQuote(windowsInstallerPattern(major))})`,
-        `if (-not $m.Success) { throw ${psQuote(`no OTP ${major} Windows installer (otp_win64_${major}*.exe) is linked from ${page}`)} }`,
-        "Write-Output ('installer: ' + $m.Value)",
-        `Invoke-WebRequest -UseBasicParsing -Uri $m.Value -OutFile (${exe})`,
+        // Exactly one distinct installer link, as windowsInstallerLink: never a guess between two.
+        `$links = @([regex]::Matches($page, ${psQuote(windowsInstallerPattern(major))}) | ForEach-Object { $_.Value } | Sort-Object -Unique)`,
+        `if ($links.Count -eq 0) { throw ${psQuote(`no OTP ${major} Windows installer (otp_win64_${major}*.exe) is linked from ${page}`)} }`,
+        `if ($links.Count -gt 1) { throw (${psQuote(`more than one OTP ${major} Windows installer is linked from ${page}: `)} + ($links -join ', ')) }`,
+        "Write-Output ('installer: ' + $links[0])",
+        `Invoke-WebRequest -UseBasicParsing -Uri $links[0] -OutFile (${exe})`,
       ].join('\n'),
       `download the OTP ${major} Windows installer linked from ${page}`,
     ),
