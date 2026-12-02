@@ -12,7 +12,8 @@
  *   - `renderStatusPage` turns that into the issue's markdown.
  *
  * SAFETY (BT-5380, CLAUDE.md "Third-party code"). Every artifact is untrusted data: only the
- * `gate-result-*` names the trusted jobs upload are read (`isGraduationArtifact`, for an attempt the
+ * `gate-result-*` names the trusted jobs upload are read (`isGraduationArtifact`: since BT-5716 the
+ * `result` job's `gate-result-verdict-<attempt>`, plus the J9 and perf report jobs'; for an attempt the
  * run reached), each file is Zod-checked (`parseGateResultFile`), and nothing is executed. The
  * handshake input (written by the `result` job; handshake.yml reads it the same way) is Zod-checked
  * too. The page renders only: test ids that are listed in targets.toml, target names (an enum),
@@ -135,33 +136,31 @@ async function allArtifacts(api: StatusApi, runId: number): Promise<StatusArtifa
 
 const readable = (a: StatusArtifact) => !a.expired && (a.size_in_bytes ?? 0) <= MAX_ARTIFACT_BYTES;
 
+/** A leg result file's name inside the verdict artifact (BT-5716): `<artifact name of the leg>.json`. */
+const LEG_FILE = /(?:^|\/)(gate-result-[a-z0-9_-]+)\.json$/;
+
 /**
  * A run's gate results, merged per (target, OTP role): `undefined` when it has none. Only the names
- * the trusted jobs upload are read (`isGraduationArtifact`), for an attempt the run reached; of a
- * leg shard, only its newest attempt counts (a re-run's word replaces the earlier one). A leg file
- * whose target or role is not its artifact name's is dropped, like one that fails the schema.
+ * the trusted jobs upload are read (`isGraduationArtifact`), for an attempt the run reached: the
+ * `result` job's `gate-result-verdict-<attempt>` (BT-5716: every leg of that attempt, evaluated from
+ * its report), the J9 and perf report jobs' results, and, for runs from before BT-5716, a leg's own
+ * `gate-result-<target>-otp<role>-<shard>-<attempt>`. EVERY reached attempt counts (BT-5716): their
+ * results are merged as graduate.yml merges them, a red on any attempt winning, so a re-run of the
+ * failed jobs cannot turn a cell green that the run's verdict holds red. A leg file whose target or
+ * OTP role is not the one its name gives is dropped, like one that fails the schema.
  */
 export async function readRunLegs(api: StatusApi, run: StatusRun, artifacts?: StatusArtifact[]): Promise<GateResult[] | undefined> {
-  const listed = (artifacts ?? (await allArtifacts(api, run.id))).filter((a) => readable(a) && isGraduationArtifact(a.name, run.run_attempt));
-  const newest = new Map<string, { art: StatusArtifact; attempt: number }>();
-  const other: StatusArtifact[] = [];
-  for (const art of listed) {
-    const leg = parseLegResultArtifact(art.name);
-    if (!leg) {
-      other.push(art);
-      continue;
-    }
-    const key = `${leg.target}/${leg.otp_role}/${leg.shard}`;
-    const cur = newest.get(key);
-    if (!cur || leg.attempt > cur.attempt) newest.set(key, { art, attempt: leg.attempt });
-  }
-  const chosen = [...[...newest.values()].map((v) => v.art), ...other];
+  const chosen = (artifacts ?? (await allArtifacts(api, run.id))).filter((a) => readable(a) && isGraduationArtifact(a.name, run.run_attempt));
   if (chosen.length === 0) return undefined;
   const parts: GateResult[] = [];
   for (const art of chosen) {
-    const leg = parseLegResultArtifact(art.name);
+    const own = parseLegResultArtifact(art.name);
+    const verdict = /^gate-result-verdict-\d+$/.test(art.name);
     for (const f of await api.readArtifact(art)) {
       if (!f.path.endsWith('.json')) continue;
+      // In the verdict artifact each file is named for its leg: the name must parse, for a reached attempt.
+      const leg = verdict ? parseLegResultArtifact(LEG_FILE.exec(f.path)?.[1] ?? '') : own;
+      if (verdict && (!leg || leg.attempt < 1 || leg.attempt > run.run_attempt)) continue;
       const res = parseGateResultFile(f.text);
       if (!res) continue;
       if (leg && (res.target !== leg.target || res.otp !== leg.otp_role)) continue;
@@ -221,8 +220,9 @@ export function gateRunsApi(api: StatusApi): GateRunsApi {
 }
 
 /**
- * A release candidate's result with its security verdict folded in, as handshake.yml's `tie` and
- * `plan` steps do (scripts/handshake-security.ts, `planHandshake`): the newest results recorded for
+ * A release candidate's result with its security verdict folded in, as handshake.yml does: its `tie`
+ * step (scripts/handshake-security.ts) finds the record, its `plan` step (scripts/handshake.ts,
+ * `planHandshake` in lib/handshake.ts) folds it in: the newest results recorded for
  * its sha since its run was created. While no security test is blocking, nothing is looked up and
  * the gate result stands; absent results are `inconclusive`, never `success`.
  */
@@ -317,7 +317,7 @@ const issueLink = (id: string) => (/^BT-\d+$/.test(id) ? `[${id}](https://linear
 /** One grid cell: the leg's blocking result and its count of incubating reds. */
 export function cell(leg: GateResult | undefined, listed: ReadonlySet<string>): string {
   if (!leg) return '⬜';
-  const blockingRed = new Set([...leg.blocking_failures, ...leg.blocking_not_run]).size + leg.unlisted.length + (leg.global_timeout ? 1 : 0);
+  const blockingRed = new Set([...leg.blocking_failures, ...leg.blocking_not_run]).size + new Set(leg.unlisted).size + (leg.global_timeout ? 1 : 0);
   const inc = new Set(leg.incubating_failures.filter((id) => listed.has(id))).size;
   const icon = blockingRed ? `❌ ${blockingRed}` : leg.errors.length ? '⚠️' : '✅';
   return inc ? `${icon} · ${inc} inc` : icon;

@@ -138,7 +138,11 @@ class FakeApi implements StatusApi {
   }
 }
 
-test('gatherStatus: the newest decided run per channel, read only from trusted names and reached attempts', async () => {
+/** The `result` job's verdict artifact (BT-5716): one file per leg of that attempt, named for the leg. */
+const verdictArt = (files: Record<string, GateResult | string>): ArtifactFile[] =>
+  Object.entries(files).map(([name, r]) => ({ path: `${name}.json`, text: typeof r === 'string' ? r : JSON.stringify(r) }));
+
+test('gatherStatus: the newest decided run per channel, read only from the verdict artifacts of reached attempts', async () => {
   const api = new FakeApi([
     // cancelled (superseded) and skipped runs are not shown
     run(90, 'Gate · nightly · 0.8.0-nightly.9', 'cancelled', {}),
@@ -146,20 +150,27 @@ test('gatherStatus: the newest decided run per channel, read only from trusted n
     run(88, 'Gate · weekly · ', 'failure', {}),
     run(80, 'Gate · edge · 0.8.0-edge.8', 'failure', {
       'handshake-input-1': hsFile(handshake('edge', 'failure', '0.8.0-edge.8')),
-      'gate-result-linux-x86_64-otpmin-1-1': json(leg('linux-x86_64', 'min', { blocking_failures: ['smoke/a.test.ts::alpha'] })),
+      'gate-result-verdict-1': verdictArt({ 'gate-result-linux-x86_64-otpmin-1-1': leg('linux-x86_64', 'min', { blocking_failures: ['smoke/a.test.ts::alpha'] }) }),
     }),
-    run(70, 'Gate · nightly · 0.8.0-nightly.7', 'success', {
-      'handshake-input-2': hsFile(handshake('nightly', 'success', '0.8.0-nightly.7')),
-      // attempt 1 red, attempt 2 green: the newest attempt of the shard wins
-      'gate-result-linux-x86_64-otpmin-1-1': json(leg('linux-x86_64', 'min', { incubating_failures: ['smoke/b.test.ts::beta'] })),
-      'gate-result-linux-x86_64-otpmin-1-2': json(leg('linux-x86_64', 'min', { incubating_failures: ['smoke/c.test.ts::gamma'] })),
-      // an attempt the run never reached is not read
-      'gate-result-linux-x86_64-otpmax-1-3': json(leg('linux-x86_64', 'max', { blocking_failures: ['smoke/a.test.ts::alpha'] })),
-      // a file whose target is not its name's is dropped; so is one failing the schema
-      'gate-result-windows-x86_64-otpmax-1-1': json(leg('linux-x86_64', 'max', { blocking_failures: ['smoke/a.test.ts::alpha'] })),
-      'gate-result-windows-x86_64-otpmax-2-1': json('{"target":"windows-x86_64"}'),
-      // an untrusted name is never read
-      'report-linux-x86_64-otpmin-1-1': json(leg('linux-x86_64', 'min', { blocking_failures: ['smoke/a.test.ts::alpha'] })),
+    run(70, 'Gate · nightly · 0.8.0-nightly.7', 'failure', {
+      'handshake-input-2': hsFile(handshake('nightly', 'failure', '0.8.0-nightly.7')),
+      // attempt 1: linux min had a blocking red; attempt 2 re-ran only that leg, green. Every
+      // attempt counts (BT-5716): the cell stays red, as the run's verdict does.
+      'gate-result-verdict-1': verdictArt({
+        'gate-result-linux-x86_64-otpmin-1-1': leg('linux-x86_64', 'min', { blocking_failures: ['smoke/a.test.ts::alpha'], incubating_failures: ['smoke/b.test.ts::beta'] }),
+        'gate-result-linux-x86_64-otpmax-1-1': leg('linux-x86_64', 'max'),
+        // a file whose target is not its name's is dropped; so is one failing the schema
+        'gate-result-windows-x86_64-otpmax-1-1': leg('linux-x86_64', 'max', { blocking_failures: ['smoke/a.test.ts::alpha'] }),
+        'gate-result-windows-x86_64-otpmax-2-1': '{"target":"windows-x86_64"}',
+        // a file not named for a leg, or for an attempt the run never reached, is dropped
+        'evil': leg('linux-x86_64', 'max', { blocking_failures: ['smoke/a.test.ts::alpha'] }),
+        'gate-result-linux-x86_64-otpmax-1-9': leg('linux-x86_64', 'max', { blocking_failures: ['smoke/a.test.ts::alpha'] }),
+      }),
+      'gate-result-verdict-2': verdictArt({ 'gate-result-linux-x86_64-otpmin-1-2': leg('linux-x86_64', 'min', { incubating_failures: ['smoke/c.test.ts::gamma'] }) }),
+      // a verdict for an attempt the run never reached is not read
+      'gate-result-verdict-3': verdictArt({ 'gate-result-linux-x86_64-otpmax-1-3': leg('linux-x86_64', 'max', { blocking_failures: ['smoke/a.test.ts::alpha'] }) }),
+      // the legs' raw reports and any other name are never read
+      'leg-report-linux-x86_64-otpmin-1-1': json(leg('linux-x86_64', 'min', { blocking_failures: ['smoke/a.test.ts::alpha'] })),
       'gate-result-evil': json(leg('linux-x86_64', 'min', { blocking_failures: ['smoke/a.test.ts::alpha'] })),
     }, 2),
     run(60, 'Gate · release · 0.7.0', 'success', { 'handshake-input-1': hsFile(handshake('release', 'success')) }),
@@ -167,21 +178,35 @@ test('gatherStatus: the newest decided run per channel, read only from trusted n
   ]);
   const data = await gatherStatus(api, targets, 'jamesc/beamtalk-uat', new Date('2026-12-09T12:00:00Z'));
   expect(data.channels.edge).toMatchObject({ runId: 80, result: 'failure', version: '0.8.0-edge.8', sha: SHA });
-  expect(data.channels.nightly).toMatchObject({ runId: 70, result: 'success' });
+  expect(data.channels.nightly).toMatchObject({ runId: 70, result: 'failure' });
   expect(data.channels.release).toMatchObject({ runId: 60, result: 'success', version: '0.7.0' });
   expect(data.channels.release!.legs).toBeUndefined();
-  const n = data.channels.nightly!.legs!;
-  expect(n.map((l) => `${l.target}/${l.otp}`)).toEqual(['linux-x86_64/min']);
-  expect(n[0]!.incubating_failures).toEqual(['smoke/c.test.ts::gamma']);
-  expect(api.read).not.toContain('70:report-linux-x86_64-otpmin-1-1');
-  expect(api.read).not.toContain('70:gate-result-evil');
-  expect(api.read).not.toContain('70:gate-result-linux-x86_64-otpmax-1-3');
-  expect(api.read).not.toContain('70:gate-result-linux-x86_64-otpmin-1-1');
-  expect(api.read).toContain('70:gate-result-linux-x86_64-otpmin-1-2');
+  const n = new Map(data.channels.nightly!.legs!.map((l) => [`${l.target}/${l.otp}`, l]));
+  expect([...n.keys()].sort()).toEqual(['linux-x86_64/max', 'linux-x86_64/min']);
+  expect(n.get('linux-x86_64/min')!.blocking_failures).toEqual(['smoke/a.test.ts::alpha']);
+  expect(n.get('linux-x86_64/min')!.incubating_failures.sort()).toEqual(['smoke/b.test.ts::beta', 'smoke/c.test.ts::gamma']);
+  expect(n.get('linux-x86_64/max')!.blocking_failures).toEqual([]);
+  expect(cell(n.get('linux-x86_64/min'), new Set(targets.test.map((t) => t.id)))).toBe('❌ 1 · 2 inc');
+  expect(api.read).toEqual(expect.arrayContaining(['70:gate-result-verdict-1', '70:gate-result-verdict-2']));
+  for (const name of ['gate-result-verdict-3', 'leg-report-linux-x86_64-otpmin-1-1', 'gate-result-evil']) expect(api.read).not.toContain(`70:${name}`);
   // graduate.yml's counting: a nightly with results, and a red night with none
   expect(data.history.map((h) => h.runId)).toEqual([70, 50]);
   expect(data.history[1]!.legs).toEqual([]);
   expect(data.linkedIssues).toEqual({ runId: 77, conclusion: 'failure', createdAt: '2026-12-02T09:00:00Z' });
+});
+
+test('gatherStatus: a run from before BT-5716 is still read from its legs\' own gate-result artifacts', async () => {
+  const api = new FakeApi([
+    run(70, 'Gate · nightly · 0.8.0-nightly.7', 'success', {
+      'handshake-input-1': hsFile(handshake('nightly', 'success', '0.8.0-nightly.7')),
+      'gate-result-linux-x86_64-otpmin-1-1': json(leg('linux-x86_64', 'min', { incubating_failures: ['smoke/b.test.ts::beta'] })),
+      // an attempt the run never reached is not read
+      'gate-result-linux-x86_64-otpmax-1-2': json(leg('linux-x86_64', 'max', { blocking_failures: ['smoke/a.test.ts::alpha'] })),
+    }),
+  ]);
+  const data = await gatherStatus(api, targets, 'jamesc/beamtalk-uat', new Date('2026-12-09T12:00:00Z'));
+  expect(data.channels.nightly!.legs!.map((l) => `${l.target}/${l.otp}`)).toEqual(['linux-x86_64/min']);
+  expect(api.read).not.toContain('70:gate-result-linux-x86_64-otpmax-1-2');
 });
 
 test('gatherStatus: a payload whose channel is not its title is not shown; a malformed handshake is `unknown`', async () => {
@@ -189,7 +214,7 @@ test('gatherStatus: a payload whose channel is not its title is not shown; a mal
     run(30, 'Gate · release · 0.9.0', 'success', { 'handshake-input-1': hsFile(handshake('nightly', 'success')) }),
     run(20, 'Gate · release · 0.8.0', 'failure', {
       'handshake-input-1': hsFile('{"not":"a handshake"}'),
-      'gate-result-linux-x86_64-otpmin-1-1': json(leg('linux-x86_64', 'min')),
+      'gate-result-verdict-1': verdictArt({ 'gate-result-linux-x86_64-otpmin-1-1': leg('linux-x86_64', 'min') }),
     }),
   ]);
   const data = await gatherStatus(api, targets, 'jamesc/beamtalk-uat', new Date('2026-12-09T12:00:00Z'));

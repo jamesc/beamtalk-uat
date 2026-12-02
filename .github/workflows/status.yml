@@ -9,7 +9,8 @@
 # linked-issues check (lib/status-page.ts). Pinning the issue is a one-time owner action.
 #
 # Only this repository's own code runs here (workflow_run runs the default branch's copy). The
-# Gate run's `gate-result-*` and `handshake-input-*` artifacts are UNTRUSTED data (BT-5380): only
+# Gate run's `gate-result-*` (since BT-5716 the `result` job's `gate-result-verdict-<attempt>`, every
+# reached attempt counting) and `handshake-input-*` artifacts are UNTRUSTED data (BT-5380): only
 # the names the trusted jobs upload are read, each file is Zod-checked, nothing is executed, and
 # the page prints only listed test ids, targets, counts, statuses and BT-n links: never an error
 # line or any other free text from an artifact.
@@ -49,7 +50,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
