@@ -263,15 +263,14 @@ export const SAMPLE_BUDGET_MS: Record<Benchmark, number> = {
   'lsp.definition': 30_000,
 };
 const MEASURE_SLACK_MS = 60_000;
-/** perf.yml's `--global-timeout` (9000000 ms = 150 min): the limit for the whole Playwright run. */
-export const PERF_GLOBAL_TIMEOUT_MS = 150 * 60_000;
 /**
- * No measure step is allowed longer than perf.yml's global timeout (BT-5426; raised from 100 min,
- * owner-approved 2026-12-02). That is above the uncapped budget of every benchmark once a baseline
- * exists (lifecycle.new_build_test ~149 min), so a slow but healthy run is not cut off, and a
- * budget can never exceed the job's timeout.
+ * No measure step is allowed longer than this. It is below the uncapped budget of
+ * lifecycle.new_build_test (~149 min) and repl.eval_rtt (~134 min) once a baseline exists, so a very
+ * slow but healthy run of those can be cut off by this guard. perf.yml's `--global-timeout` (150 min)
+ * is shared by all the benchmarks, which run one after another, and is the real outer bound: no
+ * single guard can be sized to it. Reconciling the two is calibration work (BT-5407).
  */
-const MEASURE_CAP_MS = PERF_GLOBAL_TIMEOUT_MS;
+const MEASURE_CAP_MS = 100 * 60_000;
 
 /**
  * The hang guard of one benchmark's measurement: every warmup and measured run of each
