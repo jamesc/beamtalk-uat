@@ -32,7 +32,7 @@ export interface Graduation {
  * run every test, so green means: at least one leg for the target reported the test,
  * none failed it, and none skipped it. No report at all is `missing`, never green.
  */
-function targetOutcome(run: NightlyRun, id: string, target: TargetName): Outcome | 'missing' {
+export function targetOutcome(run: NightlyRun, id: string, target: TargetName): Outcome | 'missing' {
   const legs = run.legs.filter((l) => l.target === target && id in l.results);
   if (legs.length === 0) return 'missing';
   if (legs.some((l) => l.results[id] === 'failed')) return 'failed';
