@@ -58,17 +58,7 @@ export function documentedInstall(target: TargetName, major: number): InstallSte
       // brew installs the newest erlang; versioned formulae exist as erlang@<major>.
       return [{ cmd: 'brew', args: ['install', `erlang@${major}`], note: `brew install erlang@${major}` }];
     case 'windows-x86_64':
-      return [
-        {
-          cmd: 'powershell',
-          args: [
-            '-NoProfile',
-            '-Command',
-            `winget install --id Erlang.ErlangOTP --silent --accept-package-agreements --accept-source-agreements --version ${major}`,
-          ],
-          note: `erlang.org installer for OTP ${major} (via winget)`,
-        },
-      ];
+      return windowsDocumentedInstall(major);
     case 'linux-x86_64':
       // `apt install erlang` is older than the supported window on ubuntu-24.04
       // (ADR 0154 § 1), so J1 uses the asdf method and files the apt docs Bug.
@@ -80,6 +70,66 @@ export function documentedInstall(target: TargetName, major: number): InstallSte
         { cmd: 'asdf', args: ['set', '-u', 'erlang', `latest:${major}`], note: `asdf set -u erlang latest:${major}` },
       ];
   }
+}
+
+/**
+ * The page docs/beamtalk-installation.md sends a Windows user to ("Windows: download from
+ * erlang.org/downloads"), for one OTP major: it links that major's newest Windows installer.
+ */
+export const erlangOrgDownloads = (major: number) => `https://www.erlang.org/downloads/${major}`;
+
+/** The link to OTP `major`'s 64-bit Windows installer (`otp_win64_<version>.exe`) on that page. */
+export function windowsInstallerPattern(major: number): string {
+  return `https://[^\\s"'<>]+/otp_win64_${major}(?:\\.\\d+)*\\.exe`;
+}
+
+/** The first OTP `major` Windows installer that `page` (erlang.org/downloads/<major>) links, or undefined. */
+export function windowsInstallerLink(page: string, major: number): string | undefined {
+  return new RegExp(windowsInstallerPattern(major)).exec(page)?.[0];
+}
+
+/** `text` as a PowerShell single-quoted string. */
+const psQuote = (text: string) => `'${text.replace(/'/g, "''")}'`;
+
+/** Run `script` in Windows PowerShell, passed as -EncodedCommand so no quoting can mangle it. */
+function powershell(script: string, note: string): InstallStep {
+  return { cmd: 'powershell', args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], note };
+}
+
+/**
+ * The documented Windows OTP install (BT-5655): what docs/beamtalk-installation.md says,
+ * "download from erlang.org/downloads", done as a user does it: open erlang.org's page for the
+ * major, take the Windows installer it links, and run it with its defaults (silently, `/S`; it
+ * installs to `C:\Program Files\Erlang OTP`). Nothing else: the docs name no package
+ * manager (the runner has no winget) and add nothing to PATH ({@link documentedPath}).
+ */
+function windowsDocumentedInstall(major: number): InstallStep[] {
+  const page = erlangOrgDownloads(major);
+  const exe = `Join-Path ([IO.Path]::GetTempPath()) ${psQuote(`otp_win64_${major}.exe`)}`;
+  return [
+    powershell(
+      [
+        "$ErrorActionPreference = 'Stop'",
+        "$ProgressPreference = 'SilentlyContinue'",
+        '[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12',
+        `$page = (Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(page)}).Content`,
+        `$m = [regex]::Match($page, ${psQuote(windowsInstallerPattern(major))})`,
+        `if (-not $m.Success) { throw ${psQuote(`no OTP ${major} Windows installer (otp_win64_${major}*.exe) is linked from ${page}`)} }`,
+        "Write-Output ('installer: ' + $m.Value)",
+        `Invoke-WebRequest -UseBasicParsing -Uri $m.Value -OutFile (${exe})`,
+      ].join('\n'),
+      `download the OTP ${major} Windows installer linked from ${page}`,
+    ),
+    powershell(
+      [
+        "$ErrorActionPreference = 'Stop'",
+        `$p = Start-Process -FilePath (${exe}) -ArgumentList '/S' -Wait -PassThru`,
+        "Write-Output ('installer exit code: ' + $p.ExitCode)",
+        'exit $p.ExitCode',
+      ].join('\n'),
+      `erlang.org installer for OTP ${major} (its defaults, silent)`,
+    ),
+  ];
 }
 
 /** A directory the documented install puts first on PATH: fixed, or a command's output + a suffix. */
