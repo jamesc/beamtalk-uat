@@ -68,7 +68,7 @@ jobs:
           repository: jamesc/beamtalk-uat
           ref: ${{ inputs.uat_ref }}
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
       - run: npm ci
@@ -91,7 +91,7 @@ jobs:
 
       # No run-id: a called workflow runs inside the caller's run, so its artifacts are ours.
       - name: Download the caller's bundle
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: ${{ steps.name.outputs.artifact }}
           path: local-input
@@ -111,7 +111,7 @@ jobs:
         run: npx tsx scripts/resolve.ts
 
       - name: Upload the run's artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: uat-pr-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved
@@ -144,13 +144,13 @@ jobs:
           repository: jamesc/beamtalk-uat
           ref: ${{ inputs.uat_ref }}
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
       - run: npm ci
 
       - name: Download the run's artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
@@ -182,12 +182,22 @@ jobs:
 
       - name: Upload report and failure bundles
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: uat-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
             playwright-report
             test-results
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # The leg's raw report, alone, for the result job, which evaluates it as data (BT-5716).
+      - name: Upload the leg's report (read by the result job)
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: uat-leg-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: test-results/report.json
           retention-days: 14
           if-no-files-found: ignore
 
@@ -217,10 +227,38 @@ jobs:
     permissions:
       contents: read
     steps:
+      # BT-5716: the verdict from the legs' raw reports, in this job (not a leg that ran the
+      # bundle), against the pinned UAT checkout's targets.toml: every blocking @fast test that
+      # gates on the leg must have run on some shard, and a leg that ran no tests is red.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: jamesc/beamtalk-uat
+          ref: ${{ inputs.uat_ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Download the legs' reports
+        if: needs.resolve.result == 'success'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: uat-leg-report-*
+          path: leg-reports
+      - name: Decide the result
+        id: verdict
+        if: needs.resolve.result == 'success'
+        env:
+          REPORTS_DIR: leg-reports
+          GREP_INVERT: '@thirdparty|@install'
+          MATRIX: ${{ needs.resolve.outputs.matrix }}
+          RESOLVE: ${{ needs.resolve.result }}
+        run: npx tsx scripts/gate-verdict.ts
       - name: Summarise
         env:
           RESOLVE: ${{ needs.resolve.result }}
           GATE: ${{ needs.gate.result }}
+          VERDICT: ${{ steps.verdict.outputs.result }}
         run: |
-          echo "resolve=$RESOLVE gate=$GATE"
-          [ "$RESOLVE" = "success" ] && [ "$GATE" = "success" ]
+          echo "resolve=$RESOLVE gate=$GATE verdict=$VERDICT"
+          [ "$RESOLVE" = "success" ] && [ "$GATE" = "success" ] && [ "$VERDICT" = "success" ]

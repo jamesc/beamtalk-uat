@@ -276,8 +276,13 @@ export interface RunInputs {
   resolve: string;
   /** Every leg the run was planned with. */
   planned: PlannedLeg[];
-  /** Leg results found, any attempt; the newest attempt of a leg counts. A file that did not parse is `null`. */
-  found: Array<PlannedLeg & { attempt: number; result: LegResultFile | null }>;
+  /**
+   * Leg results found, from EVERY attempt (BT-5716): a red that fails the gate on any attempt
+   * fails the run, so a re-run cannot launder it; only the `inconclusive` reasons come from a
+   * leg's newest attempt. A file that did not parse is `null`. `ran` is how many tests the leg's
+   * report holds at all (any status); `0` is a red (BT-5716), unset is not checked.
+   */
+  found: Array<PlannedLeg & { attempt: number; result: LegResultFile | null; ran?: number }>;
   /** J9: whether the run had J9 legs, the J9 report job's result and its verdict output. */
   j9?: { job: string; verdict: string };
   /** Perf (BT-5321): set when the run had perf legs; perf.yml's result and its report's verdict. */
@@ -287,7 +292,17 @@ export interface RunInputs {
    * blocking test that gates on it was reported by SOME shard. A sharded leg is never
    * `complete` itself, so a test absent from all its shards would otherwise pass unseen.
    */
-  completeness?: { targets: TargetsFile; dirs?: string[]; exclude?: string[] };
+  completeness?: {
+    targets: TargetsFile;
+    dirs?: string[];
+    exclude?: string[];
+    /**
+     * BT-5716: the test ids a grepped leg selects, keyed by its grep, as `playwright test --list`
+     * gives them from the TRUSTED checkout. A grepped leg's expected tests are the blocking tests
+     * that gate on it AND are in this list; a grepped leg with no list here is a red (fail closed).
+     */
+    listed?: Record<string, string[]>;
+  };
 }
 
 export interface RunVerdict {
@@ -312,40 +327,51 @@ export function runVerdict(i: RunInputs): RunVerdict {
     const prev = newest.get(k);
     if (!prev || f.attempt > prev.attempt) newest.set(k, f);
   }
-  for (const leg of i.planned) {
-    const got = newest.get(legName(leg));
-    if (!got) {
-      inconclusive.push(`${legName(leg)}: no gate result (the leg crashed, timed out or was cancelled)`);
-      continue;
-    }
-    const r = got.result;
+  const planned = new Set(i.planned.map(legName));
+  // BT-5716: every attempt's reds count. A blocking red (of a failing class), a blocking test that
+  // did not run, an unlisted test, a global timeout, a malformed or mismatched result or a leg
+  // that ran no tests on ANY attempt fails the run: a re-run that passes does not clear it.
+  // Only the `inconclusive` reasons (an infra red, a report error) are the newest attempt's,
+  // because answering those is what the one infra re-run is for.
+  const byAttempt = [...i.found].filter((f) => planned.has(legName(f))).sort((a, b) => a.attempt - b.attempt || legName(a).localeCompare(legName(b)));
+  const attempts = new Set(byAttempt.map((f) => f.attempt));
+  const at = (f: { attempt: number }) => (attempts.size > 1 ? ` (attempt ${f.attempt})` : '');
+  for (const f of byAttempt) {
+    const leg = f;
+    const r = f.result;
+    const latest = newest.get(legName(leg)) === f;
     if (!r) {
-      failures.push(`${legName(leg)}: its gate-result.json is malformed`);
+      failures.push(`${legName(leg)}${at(f)}: its gate result is malformed`);
       continue;
     }
     if (r.target !== leg.target || r.otp !== leg.otp_role) {
-      failures.push(`${legName(leg)}: its gate-result.json is for ${r.target} · OTP ${r.otp}`);
+      failures.push(`${legName(leg)}${at(f)}: its gate result is for ${r.target} · OTP ${r.otp}`);
       continue;
     }
+    if (f.ran === 0) failures.push(`${legName(leg)}${at(f)}: ran no tests at all`);
     for (const id of r.blocking_failures) {
       const cls = r.failure_classes[id] ?? 'toolchain';
-      (NON_FAILING_CLASSES.has(cls) ? inconclusive : failures).push(`${legName(leg)}: blocking red (${cls}): ${id}`);
+      if (!NON_FAILING_CLASSES.has(cls)) failures.push(`${legName(leg)}${at(f)}: blocking red (${cls}): ${id}`);
+      else if (latest) inconclusive.push(`${legName(leg)}${at(f)}: blocking red (${cls}): ${id}`);
     }
-    for (const id of r.blocking_not_run) failures.push(`${legName(leg)}: blocking test did not run: ${id}`);
-    for (const id of r.unlisted) failures.push(`${legName(leg)}: not listed in targets.toml: ${id}`);
+    for (const id of r.blocking_not_run) failures.push(`${legName(leg)}${at(f)}: blocking test did not run: ${id}`);
+    for (const id of r.unlisted) failures.push(`${legName(leg)}${at(f)}: not listed in targets.toml: ${id}`);
     if (r.global_timeout) {
       // Never silent, never `infra`: a re-run would hit the same wall. The leg needs more shards.
       const n = r.not_started.length;
       failures.push(
-        `${legName(leg)}: hit its global timeout; ${n} test${n === 1 ? '' : 's'} did not run` +
+        `${legName(leg)}${at(f)}: hit its global timeout; ${n} test${n === 1 ? '' : 's'} did not run` +
           (n ? ` (${r.not_started.slice(0, 3).join('; ')}${n > 3 ? '; ...' : ''})` : ''),
       );
     }
-    for (const e of r.errors) inconclusive.push(`${legName(leg)}: report error: ${e.split('\n')[0]}`);
+    if (latest) for (const e of r.errors) inconclusive.push(`${legName(leg)}${at(f)}: report error: ${e.split('\n')[0]}`);
+  }
+  for (const leg of i.planned) {
+    if (!newest.has(legName(leg))) inconclusive.push(`${legName(leg)}: no gate result (the leg crashed, timed out or was cancelled)`);
   }
 
   if (i.completeness) {
-    const { targets, dirs, exclude } = i.completeness;
+    const { targets, dirs, exclude, listed } = i.completeness;
     const inScope = legScope({ dirs, exclude });
     const roles = new Map<string, PlannedLeg[]>();
     // One group per (target, role, grep): a grepped leg of the same role must not switch the
@@ -356,16 +382,34 @@ export function runVerdict(i: RunInputs): RunVerdict {
     }
     for (const shards of roles.values()) {
       const first = shards[0]!;
-      // Only a leg that ran its whole project, on more than one shard (one shard is `complete`
-      // itself), and only once every shard reported a result that lists its tests.
-      if (shards.length < 2 || first.grep || shards.length !== (first.shards ?? shards.length)) continue;
+      const grep = first.grep ?? '';
+      // A whole-project leg on one shard is `complete` itself (evaluateLeg flags its absent
+      // blocking tests). Every other leg, sharded or grepped (BT-5716), is checked here once
+      // every shard reported a result that lists its tests.
+      if (shards.length < 2 && !grep) continue;
+      if (shards.length !== (first.shards ?? shards.length)) {
+        failures.push(`${first.target} · OTP ${first.otp_role}${grep ? ` (grep ${grep})` : ''}: planned ${shards.length} of ${first.shards} shards`);
+        continue;
+      }
       const results = shards.map((l) => newest.get(legName(l))?.result);
       if (results.some((r) => !r?.results)) continue;
       const seen = new Set(results.flatMap((r) => Object.keys(r!.results!)));
+      const label = `${first.target} · OTP ${first.otp_role}${grep ? ` (grep ${grep})` : ''}`;
+      if (seen.size === 0) failures.push(`${label}: no test that gates on the leg ran on any shard`);
+      let selects: (id: string) => boolean = () => true;
+      if (grep) {
+        const ids = listed?.[grep];
+        if (!ids) {
+          failures.push(`${label}: no expected test list for the grep (the gate cannot tell an absent test from a passing one)`);
+          continue;
+        }
+        const set = new Set(ids);
+        selects = (id) => set.has(id);
+      }
       for (const entry of targets.test) {
         if (!gatesOn(entry, first.target, first.otp_role) || statusOn(entry, first.target) !== 'blocking') continue;
-        if (inScope(entry.id) && !seen.has(entry.id)) {
-          failures.push(`${first.target} · OTP ${first.otp_role}: blocking test did not run on any shard: ${entry.id}`);
+        if (inScope(entry.id) && selects(entry.id) && !seen.has(entry.id)) {
+          failures.push(`${label}: blocking test did not run on any shard: ${entry.id}`);
         }
       }
     }

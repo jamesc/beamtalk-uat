@@ -148,7 +148,9 @@ test('gate.yml: the result job decides from every leg and J9, and is green only 
   expect(r).toContain('PERF_REPORT: ${{ needs.perf.result }}');
   expect(r).toContain('if: always()');
   expect(r).toContain('npx tsx scripts/gate-verdict.ts');
-  expect(r).toContain('pattern: gate-result-*-otp*');
+  // BT-5716: the legs' raw reports, evaluated here; no leg's own gate result is read.
+  expect(r).toContain('pattern: leg-report-*');
+  expect(r).not.toContain('pattern: gate-result-');
   expect(r).toContain('result: ${{ steps.verdict.outputs.result }}');
   expect(r).toMatch(/success\|superseded\|skipped\)/);
   expect(r).not.toContain('secrets.');
@@ -182,8 +184,9 @@ test('handshake.yml: after the Gate run completes, main only, one token by name,
   expect(h).toContain('--name "handshake-input-${FOUND_ATTEMPT}"');
   expect(h).toContain('RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}');
   expect(h).toMatch(/^permissions: \{\}$/m);
-  // Owner decision: one token, BEAMTALK_STATUS_TOKEN, for the status and the dispatch.
-  expect(new Set([...h.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))).toEqual(new Set(['GITHUB_TOKEN', 'BEAMTALK_STATUS_TOKEN']));
+  // BT-5716: a short-lived token of the gate's GitHub App when it is configured, else the one
+  // token, BEAMTALK_STATUS_TOKEN (owner decision), for the status and the dispatch.
+  expect(new Set([...h.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))).toEqual(new Set(['GITHUB_TOKEN', 'BEAMTALK_STATUS_TOKEN', 'BEAMTALK_GATE_APP_KEY']));
   expect(h).toContain('gh api -X POST repos/jamesc/beamtalk/dispatches --input handshake/dispatch.json');
   expect(h).toContain('BEAMTALK_STATUS_TOKEN is not set; not posting');
   expect(h).toContain('BEAMTALK_STATUS_TOKEN is not set; not sending uat-gate');
