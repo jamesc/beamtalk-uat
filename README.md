@@ -183,14 +183,15 @@ owner applies the following under **Settings → Rules → Rulesets → New bran
 Consequences to know: (a) a PR that fires the tripwire needs the owner's APPROVED review
 as a user, which GitHub does not allow when the owner is also the author; with no bypass
 such a PR can only merge if it is authored under another identity (the Claude App).
-(b) `claude-review.yml` only reviews PRs authored by `jamesc`; a PR authored by the App
-is skipped by it (a skipped required job counts as passing).
-Composed, (a) and (b) leave a gap once agents use the App identity: an App-authored PR
-that touches an owner-gated path outside `tests/**`/`lib/**` (`schemas/**`,
-`targets.toml`, `bench/thresholds.toml`, `playwright.config.ts`, `scripts/governance/**`)
-gets no review from any mechanism. It is moot today (agents authenticate as the owner,
-so the Claude review runs). Widen `claude-review.yml`'s author condition before that
-changes.
+(b) Since BT-5715, `claude-review.yml` reviews every same-repo PR, whoever the author (the owner,
+the Claude App, a bot branch). The job has no `if:`, so it is never skipped (a skipped required
+job counts as passing): a draft or a fork PR fails it instead (the review needs a secret a fork
+must not reach). A PR that touches `targets.toml`, `bench/thresholds.toml`,
+`playwright.config.ts`, `package*.json`, `CODEOWNERS`, `.github/**`, `schemas/**`, `fixtures/**`
+or `scripts/governance/**` always gets the full model, never the smaller config-only one, and
+`fixtures/**` is in the review diff. (c) `anthropics/claude-code-action` will not review a PR
+that changes `claude-review.yml` itself (the workflow must match the default branch), so such a
+PR fails the review closed and only the owner can merge it.
 
 ## J9: downstream canaries
 
