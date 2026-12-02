@@ -15,6 +15,10 @@
 #   result   the run's gate result, success | failure | inconclusive (scripts/gate-verdict.ts):
 #            success only if every BLOCKING test in targets.toml passed on every leg it gates
 #            on; incubating and advisory reds never fail it, an infra-only red is inconclusive.
+#            BT-5716: a separate job, on a fresh runner and checkout, that reads each leg's raw
+#            Playwright report (`leg-report-*`) as data and evaluates it itself: a leg runs the
+#            candidate, so nothing the leg computed (its gate result, the targets.toml and code it
+#            read) decides. Every attempt counts: a blocking red on any attempt fails the run.
 #            For a beamtalk-artifact dispatch it uploads `handshake-input-<attempt>`, and
 #            handshake.yml, once this run has COMPLETED, posts `uat/<channel>/<version>` on
 #            beamtalk and (channel release) sends repository_dispatch `uat-gate` back
@@ -129,7 +133,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
@@ -149,7 +153,7 @@ jobs:
 
       - name: Upload the run's artifact
         if: steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved
@@ -160,7 +164,7 @@ jobs:
       # perf jobs download it.
       - name: Upload the perf baseline
         if: steps.resolve.outputs.perf_baseline != ''
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: beamtalk-baseline-${{ github.run_id }}-${{ github.run_attempt }}
           path: baseline
@@ -202,14 +206,14 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
 
       - name: Download the run's artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
@@ -259,7 +263,8 @@ jobs:
         run: npm run install-toolchain
 
       # Playwright's own exit code is NOT the leg's result: a red incubating test must
-      # not fail the gate (ADR 0154 § 10). The next step decides from targets.toml.
+      # not fail the gate (ADR 0154 § 10). The next step colours this job from targets.toml; the
+      # run's result is the `result` job's, from this leg's report (BT-5716).
       - name: Run the tests
         shell: bash
         run: |
@@ -276,18 +281,21 @@ jobs:
           BEAMTALK_UAT_TEST_DIRS: smoke,cli,journeys,editors,adversarial
         run: npx tsx scripts/governance/gate-result.ts
 
-      - name: Upload the leg's gate result (read by graduate.yml)
+      # The leg's raw report, alone, for the `result` job (BT-5716), which evaluates it as data. The
+      # leg uploads no gate result of its own: the step above only colours this job (and decides
+      # which legs triage.yml's one infra re-run covers), it never decides the run.
+      - name: Upload the leg's report (read by the result job)
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: gate-result-${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: test-results/gate-result.json
+          name: leg-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: test-results/report.json
           retention-days: 30
           if-no-files-found: ignore
 
       - name: Upload report and failure bundles
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
@@ -296,14 +304,23 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # Through env, never `${{ }}` in the script (BT-5716, lib/workflow-lint.ts): the version and
+      # tag come from the dispatch payload.
       - name: Summary
         if: always()
         shell: bash
+        env:
+          LEG: ${{ matrix.name }}
+          CHANNEL: ${{ needs.resolve.outputs.channel }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          OTP: ${{ matrix.otp }}
+          OTP_ROLE: ${{ matrix.otp_role }}
         run: |
           {
-            echo "## ${{ matrix.name }}"
-            echo "- channel: \`${{ needs.resolve.outputs.channel }}\`, version: \`${{ needs.resolve.outputs.version }}\`, tag: \`${{ needs.resolve.outputs.tag }}\`"
-            echo "- OTP major: ${{ matrix.otp }} (${{ matrix.otp_role }}-major leg)"
+            echo "## $LEG"
+            echo "- channel: \`$CHANNEL\`, version: \`$VERSION\`, tag: \`$TAG\`"
+            echo "- OTP major: $OTP ($OTP_ROLE-major leg)"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # J9 runs third-party code: isolated jobs with no token permissions and no secrets
@@ -356,9 +373,12 @@ jobs:
   # The gate's result for the run (ADR 0154 § 10, BT-5314): `success` only if every BLOCKING
   # test that gates on a leg passed, J9's blocking canaries included. Incubating and
   # advisory reds never fail it; an `infra` red, a leg with no result or a report error
-  # make it `inconclusive` (triage.yml re-runs the failed jobs once). The job, and so the
-  # run, is green only on `success` (promote.yml checks the run concluded successfully);
-  # its result is what handshake.yml sends once the run has completed.
+  # make it `inconclusive` (triage.yml re-runs the failed jobs once, and only then: BT-5716).
+  # The job, and so the run, is green only on `success` (promote.yml checks the run concluded
+  # successfully); its result is what handshake.yml sends once the run has completed.
+  # BT-5716: no leg's own verdict is read. This job runs on its own runner, from its own checkout
+  # of the workflow's commit, with no npm cache (a leg running the candidate could have saved
+  # one), and evaluates each leg's raw report against its own targets.toml.
   result:
     name: Gate result
     needs: [resolve, gate, j9-report, perf]
@@ -367,33 +387,35 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read # download this run's gate-result artifacts
+      actions: read # download this run's leg reports
     outputs:
       result: ${{ steps.verdict.outputs.result }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-          cache: npm
       - run: npm ci
 
-      # Every attempt's leg results (a re-run of failed jobs adds `-<attempt>` ones; the
-      # newest attempt of a leg counts). One directory per artifact. J9's are not read
-      # here: the J9 report job's verdict is.
-      - name: Download the legs' gate results
-        if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true'
-        uses: actions/download-artifact@v5
+      # Every attempt's leg reports (a re-run of failed jobs adds `-<attempt>` ones; every
+      # attempt counts, BT-5716). One directory per artifact. J9's are not read here: the J9
+      # report job's verdict is.
+      - name: Download the legs' reports
+        if: needs.resolve.result == 'success' && needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          pattern: gate-result-*-otp*
-          path: gate-results
+          pattern: leg-report-*
+          path: leg-reports
 
       - name: Decide the run's result
         id: verdict
         env:
-          RESULTS_DIR: gate-results
+          REPORTS_DIR: leg-reports
+          RESULTS_OUT: gate-result-verdict
+          GREP_INVERT: '@thirdparty'
+          BEAMTALK_UAT_CHANNEL: ${{ needs.resolve.outputs.channel }}
           MATRIX: ${{ needs.resolve.outputs.matrix }}
           RESOLVE: ${{ needs.resolve.result }}
           SUPERSEDED: ${{ needs.resolve.outputs.superseded }}
@@ -405,6 +427,25 @@ jobs:
           PERF_REPORT: ${{ needs.perf.result }}
           PERF_VERDICT: ${{ needs.perf.outputs.verdict }}
         run: npx tsx scripts/gate-verdict.ts
+
+      # This attempt's legs, as this job evaluated them: what graduate.yml and the linked-issues
+      # check read (lib/graduation.ts isGraduationArtifact), and the verdict with every attempt.
+      - name: Upload the evaluated leg results
+        if: always() && hashFiles('gate-result-verdict/*.json') != ''
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: gate-result-verdict-${{ github.run_attempt }}
+          path: gate-result-verdict
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: Upload the verdict (every attempt it read)
+        if: always() && hashFiles('verdict.json') != ''
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: gate-verdict-${{ github.run_attempt }}
+          path: verdict.json
+          retention-days: 30
+          if-no-files-found: ignore
 
       # What handshake.yml needs once this run has COMPLETED (it runs on workflow_run, so
       # promote.yml can check the run's conclusion when the dispatch arrives): the trigger,
@@ -421,7 +462,7 @@ jobs:
           cat handshake-input/handshake.json
       - name: Upload the handshake input
         if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: handshake-input-${{ github.run_attempt }}
           path: handshake-input/handshake.json
@@ -459,10 +500,27 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # BT-5716: a short-lived installation token of the gate's GitHub App, on jamesc/beamtalk only,
+      # with only what this step needs. Without the App (vars.BEAMTALK_GATE_APP_ID unset) the
+      # step below falls back to BEAMTALK_STATUS_TOKEN and says so: the fallback goes once the
+      # owner has installed the App (README § Secrets).
+      - name: 'Mint a token for jamesc/beamtalk (statuses: write, contents: read)'
+        id: status-token
+        continue-on-error: true # display only, like the post
+        if: vars.BEAMTALK_GATE_APP_ID != ''
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.BEAMTALK_GATE_APP_ID }}
+          private-key: ${{ secrets.BEAMTALK_GATE_APP_KEY }}
+          owner: jamesc
+          repositories: beamtalk
+          permission-statuses: write
+          permission-contents: read
       - name: Post the commit status on the beamtalk tag
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
+          GH_TOKEN: ${{ steps.status-token.outputs.token || secrets.BEAMTALK_STATUS_TOKEN }}
+          APP_TOKEN: ${{ steps.status-token.outputs.token != '' }}
           TAG: ${{ needs.resolve.outputs.tag || github.event.client_payload.tag }}
           GATE_RESULT: ${{ needs.result.outputs.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -472,6 +530,7 @@ jobs:
             echo "::notice title=uat-gate not posted::the BEAMTALK_STATUS_TOKEN secret is not set"
             exit 0
           fi
+          [ "$APP_TOKEN" = "true" ] || echo "::warning title=broad token::the gate's GitHub App is not configured (vars.BEAMTALK_GATE_APP_ID); using BEAMTALK_STATUS_TOKEN"
           if [ -z "${TAG:-}" ]; then
             echo "::error::no release tag to report on" >&2
             exit 1
@@ -561,7 +620,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
@@ -573,7 +632,7 @@ jobs:
         run: npx tsx scripts/security-results.ts
       - name: Record the results for the candidate's sha
         if: always() && hashFiles('security-record/security-results.json') != ''
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: security-results
           path: security-record/security-results.json

@@ -333,7 +333,12 @@ beamtalk promote.yml ──beamtalk-promoted {tag, version, sha}──▶ uat po
     did not run, an unlisted test, or a failed resolve.
   - `inconclusive`: nothing failed, but a blocking red is `infra`/`superseded`, a leg
     left no result, or a report has errors. For `infra`, triage.yml re-runs the failed
-    jobs once. Legs install from resolve's artifact, and the re-run sends a fresh result.
+    jobs once, only when no red in the run fails the gate (BT-5716). Legs install from
+    resolve's artifact, and the re-run sends a fresh result.
+  - **How (BT-5716).** The `result` job runs apart from the legs, from its own checkout,
+    and evaluates each leg's raw report (`leg-report-*`) against its own `targets.toml`.
+    Every attempt counts: a re-run that passes does not clear an earlier red. A grepped
+    leg's expected tests are listed from that checkout; a leg that ran no tests is red.
   - The run is green only on `success`.
 - **When.** `handshake.yml` runs on `workflow_run` once the Gate run has **completed**,
   so promote.yml sees a concluded run. It reads the `result` job's
@@ -368,8 +373,16 @@ beamtalk promote.yml ──beamtalk-promoted {tag, version, sha}──▶ uat po
 - **Legacy.** gate.yml's `report` job still posts the old `uat-gate` *commit status*. It stays until
   promote.yml consumes the dispatch.
 
-**Secret the owner sets** (owner decision: one token). `BEAMTALK_STATUS_TOKEN` is a
-repository secret of beamtalk-uat. Without it, each handshake step skips with a notice.
+**Preferred: the gate's GitHub App (BT-5716).** Create a GitHub App owned by `jamesc` with
+**Commit statuses: Read and write** and **Contents: Read and write**, install it on
+`jamesc/beamtalk` only, and set the repository variable `BEAMTALK_GATE_APP_ID` and the secret
+`BEAMTALK_GATE_APP_KEY` (its private key) here. Each step then mints a one-hour token for
+jamesc/beamtalk with only the permission it needs (a status: statuses write and contents read;
+the dispatch: contents write). Until they are set, the steps fall back to the PAT below and warn.
+Once the App works, delete `BEAMTALK_STATUS_TOKEN`.
+
+**Fallback secret** (owner decision: one token). `BEAMTALK_STATUS_TOKEN` is a
+repository secret of beamtalk-uat. Without it (and without the App), each handshake step skips with a notice.
 
 | Token | Permissions on `jamesc/beamtalk` only | Used for |
 | --- | --- | --- |
@@ -455,10 +468,12 @@ the archive, so it catches corruption, not tampering: pass `sha256` from the bui
 failure, never `superseded`.
 
 **What it leaves in the caller's run:** artifacts `uat-pr-artifact-<run>-<attempt>` (the verified
-bundle) and `uat-report-linux-x86_64-otp<N>-<shard>-<attempt>` (reports and failure bundles), jobs
+bundle), `uat-report-linux-x86_64-otp<N>-<shard>-<attempt>` (reports and failure bundles) and
+`uat-leg-report-linux-x86_64-otp<N>-<shard>-<attempt>` (the leg's report.json alone, BT-5716), jobs
 `Resolve the local bundle`, `linux-x86_64 · OTP <N> · <shard>/2` and `PR gate result`. `PR gate result`
 is red when resolve failed or a **blocking** test is red; a red `incubating` test does not fail it
-(`targets.toml` decides, as in every gate). It caches nothing in the caller's scope.
+(`targets.toml` decides, as in every gate). Since BT-5716 it decides from the legs' raw reports in its
+own job: a blocking `@fast` test that ran on no shard, or a shard that ran no tests, is red too. It caches nothing in the caller's scope.
 
 Reds of a PR gate run are **not** filed by `triage.yml` (it only sees uat's own runs): the PR author
 reads the run.
