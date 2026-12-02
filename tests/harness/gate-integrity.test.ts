@@ -16,7 +16,7 @@ import { listedIds, loadLegReports, parseReportArtifact, toFound, type MatrixLeg
 import { failsTheGate, planTriage, type Red } from '../../lib/triage.ts';
 import { GATED_PROJECTS, parseTargets } from '../../lib/targets.ts';
 import { forbiddenRunExpressions, runScripts } from '../../lib/workflow-lint.ts';
-import { ArtifactPayload, UatGatePayload } from '../../schemas/dispatch.ts';
+import { ArtifactPayload, PlainToken, UatGatePayload } from '../../schemas/dispatch.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const WF = join(ROOT, '.github', 'workflows');
@@ -79,8 +79,10 @@ test('a payload version or tag that is not plain is refused; real ones pass (BT-
   expect(UatGatePayload.safeParse({ tag: 'v1.0.0 x', sha: 'abc1234', version: '1.0.0', assets: base.assets, ide_image: null, result: 'success', run_id: 1 }).success).toBe(false);
   // resolve checks what it reports, whatever selected it (a selector or a local bundle too)
   const r = readFileSync(join(ROOT, 'scripts', 'resolve.ts'), 'utf8');
-  expect(r.indexOf('VersionString.parse(manifest.version)')).toBeGreaterThan(0);
-  expect(r.indexOf('TagString.parse(manifest.tag)')).toBeLessThan(r.indexOf("output('version', manifest.version)"));
+  expect(r.indexOf('PlainToken.parse(manifest.version)')).toBeGreaterThan(0);
+  expect(r.indexOf('PlainToken.parse(manifest.tag)')).toBeLessThan(r.indexOf("output('version', manifest.version)"));
+  for (const ok of ['edge', 'nightly', '0.6.0-edge+afff161', 'v0.7.0', 'local']) expect(PlainToken.safeParse(ok).success, ok).toBe(true);
+  for (const bad of ['-rf', '0.7.0 x', '$(id)', 'a`b`', "a'b", 'a\nb', '']) expect(PlainToken.safeParse(bad).success, bad).toBe(false);
 });
 
 // ── 5. pinned actions ─────────────────────────────────────────────────────

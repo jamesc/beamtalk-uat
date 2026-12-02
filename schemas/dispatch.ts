@@ -33,6 +33,12 @@ export const AssetName = z
 const SEMVER = '\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(?:-[0-9A-Za-z.-]{1,64})?(?:\\+[0-9A-Za-z.-]{1,64})?';
 export const VersionString = z.string().regex(new RegExp(`^${SEMVER}$`), 'expected a semver version (e.g. 0.7.0, 0.6.0-rc.1, 0.6.0-edge+afff161)');
 export const TagString = z.string().regex(new RegExp(`^(?:edge|nightly|local|v${SEMVER})$`), 'expected a release tag: v<semver>, edge, nightly or local');
+/**
+ * A version or tag as resolve reports it, whatever selected the candidate (a payload, a selector
+ * such as `edge`, or a caller-built archive's name): one plain token, no space, quote, `$`, `(`,
+ * backtick or control character, and never a flag.
+ */
+export const PlainToken = z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}$/, 'expected one plain token (letters, digits and . + _ - only)');
 
 export const OtpWindow = z
   .object({

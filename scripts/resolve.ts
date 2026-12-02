@@ -44,7 +44,7 @@ import { GIT_SAFE } from '../lib/canary.ts';
 import { lsRemoteHead, registrySource } from '../lib/registry.ts';
 import { githubSource } from '../lib/github.ts';
 import { TargetName } from '../schemas/index.ts';
-import { Channel, TagString, VersionString } from '../schemas/dispatch.ts';
+import { Channel, PlainToken } from '../schemas/dispatch.ts';
 import { Cadence as CadenceSchema } from '../lib/targets.ts';
 import {
   NotPublishedError,
@@ -91,9 +91,11 @@ async function main(): Promise<void> {
         );
     // BT-5716: whatever selected it (a payload, a selector, a local bundle), what the run reports
     // as its channel, version and tag must be plain: they reach titles, summaries and statuses.
+    // (A payload's are semver and a release tag already: schemas/dispatch.ts ArtifactPayload. A
+    // selector's version is its tag, `edge` included; a local bundle's comes from its file name.)
     Channel.parse(manifest.channel);
-    VersionString.parse(manifest.version);
-    TagString.parse(manifest.tag);
+    PlainToken.parse(manifest.version);
+    PlainToken.parse(manifest.tag);
     const postPromotion = process.env.POST_PROMOTION === 'true';
     if (fast && postPromotion) throw new Error('FAST_TARGET and POST_PROMOTION are exclusive');
     const matrix = fast ? buildFastMatrix(manifest, fast) : postPromotion ? buildPostPromotionMatrix(manifest) : buildMatrix(manifest);
