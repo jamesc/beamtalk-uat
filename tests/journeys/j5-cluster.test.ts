@@ -23,7 +23,8 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Uat } from '../../lib/index.ts';
-import { parseErlTerm, type ErlValue } from '../../lib/erlterm.ts';
+import type { ErlValue } from '../../lib/erlterm.ts';
+import { parseRpcResult } from '../../lib/printstring.ts';
 import { epmdPortEnv, hardKill, waitForClient, waitForExit } from '../../lib/node.ts';
 import type { Proc } from '../../lib/proc.ts';
 import { Release, buildRelease, stageFixture } from '../../lib/release.ts';
@@ -97,7 +98,7 @@ async function start(label: string, rel: Release, started: Proc[]): Promise<Farm
   expect.soft(first.code, `${label}: rpc "Farm whoami" straight after the first pong (BT-5406)\n${first.stdout}${first.stderr}`).toBe(0);
 
   const who = await waitForClient(whoami, { proc, timeoutMs: 30_000, what: `${label} Farm whoami` });
-  const name = String(parseErlTerm(who.stdout.trim()));
+  const name = String(parseRpcResult(who.stdout));
   expect(name, `${label} reports its node name`).toMatch(new RegExp(`^${rel.env.RELEASE_NODE}@`));
   return { label, rel, proc, name };
 }
