@@ -113,6 +113,11 @@ export function buildAnalysisPrompt(reds: AnalysisInput[], nonce: string = rando
   ].join('\n');
 }
 
+/** The fingerprints the agent is actually asked about: the reds the prompt shows, no more. */
+export function askedFingerprints(reds: readonly AnalysisInput[]): Set<string> {
+  return new Set(reds.slice(0, MAX_PROMPT_REDS).map((r) => r.fingerprint));
+}
+
 export interface ValidationResult {
   notes: AnalysisNote[];
   /** Per file: why it was dropped. */

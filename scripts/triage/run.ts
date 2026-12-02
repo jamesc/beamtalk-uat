@@ -40,7 +40,7 @@ import {
   type ToolchainFacts,
   malformedLegRed,
 } from '../../lib/triage.ts';
-import { AnalysisInputs, AnalysisNotes, validateNotes, type AnalysisInput } from '../../lib/triage-analysis.ts';
+import { AnalysisInputs, AnalysisNotes, askedFingerprints, validateNotes, type AnalysisInput } from '../../lib/triage-analysis.ts';
 import { loadLegs } from '../../lib/triage-input.ts';
 import { commitLookup, githubTracker } from './github.ts';
 import { linearClient } from './linear.ts';
@@ -90,7 +90,7 @@ async function main(): Promise<void> {
     const file = arg('post-analysis')!;
     const input = AnalysisInputs.parse(JSON.parse(readFileSync(arg('input') ?? 'analysis-input.json', 'utf8')));
     const raw = existsSync(file) ? AnalysisNotes.parse(JSON.parse(readFileSync(file, 'utf8'))) : [];
-    const v = validateNotes(raw.map((n) => ({ file, value: n })), new Set(input.map((r: AnalysisInput) => r.fingerprint)));
+    const v = validateNotes(raw.map((n) => ({ file, value: n })), askedFingerprints(input));
     if (v.secret) {
       console.log('::error title=triage analysis::a note holds a secret-shaped string; nothing is posted');
       process.exitCode = 1;

@@ -15,7 +15,7 @@ import { loadTargets } from '../../lib/targets.ts';
 import { bodyFor, extractReds, markFlaky, type DetailedReport, type RunContext } from '../../lib/triage.ts';
 import { titleFor } from '../../lib/triage.ts';
 import { loadLegs } from '../../lib/triage-input.ts';
-import { AnalysisNote, buildAnalysisPrompt, cleanNote, readAgentOutput, secretShaped, validateNotes, type AnalysisInput } from '../../lib/triage-analysis.ts';
+import { AnalysisNote, askedFingerprints, buildAnalysisPrompt, MAX_PROMPT_REDS, cleanNote, readAgentOutput, secretShaped, validateNotes, type AnalysisInput } from '../../lib/triage-analysis.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const targets = loadTargets();
@@ -231,4 +231,16 @@ test('triage.yml: the agent runs alone, permissionless, with only its model toke
   // the public triage artifact never carries the agent's raw output
   expect(triage).not.toContain('analysis-out');
   expect(code).not.toMatch(/triage-out\/analysis\//);
+});
+
+test('only the reds the prompt shows are "asked": a note about one past the prompt\'s cap is dropped (BT-5717)', () => {
+  const many = Array.from({ length: MAX_PROMPT_REDS + 5 }, (_, i) => ({ ...red, fingerprint: i.toString(16).padStart(16, '0') }));
+  const asked = askedFingerprints(many);
+  expect(asked.size).toBe(MAX_PROMPT_REDS);
+  const shown = many[0]!.fingerprint;
+  const hidden = many[MAX_PROMPT_REDS]!.fingerprint;
+  expect(buildAnalysisPrompt(many)).not.toContain(hidden);
+  const v = validateNotes([{ file: 'a', value: { fingerprint: shown, class: 'toolchain', note: 'shown' } }, { file: 'b', value: { fingerprint: hidden, class: 'toolchain', note: 'never shown' } }], asked);
+  expect(v.notes.map((n) => n.fingerprint)).toEqual([shown]);
+  expect(v.dropped.map((d) => d.file)).toEqual(['b']);
 });

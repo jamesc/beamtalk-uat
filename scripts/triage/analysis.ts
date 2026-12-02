@@ -15,7 +15,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { writeOutput } from '../../lib/gh-output.ts';
-import { AnalysisInputs, buildAnalysisPrompt, readAgentOutput, validateNotes } from '../../lib/triage-analysis.ts';
+import { AnalysisInputs, askedFingerprints, buildAnalysisPrompt, readAgentOutput, validateNotes } from '../../lib/triage-analysis.ts';
 
 const arg = (name: string): string | undefined => {
   const i = process.argv.indexOf(`--${name}`);
@@ -28,7 +28,7 @@ if (arg('prompt')) {
   writeOutput('prompt', JSON.stringify(buildAnalysisPrompt(input)));
   writeOutput('reds', String(input.length));
 } else if (arg('validate')) {
-  const v = validateNotes(readAgentOutput(arg('validate')!), new Set(input.map((r) => r.fingerprint)));
+  const v = validateNotes(readAgentOutput(arg('validate')!), askedFingerprints(input));
   const out = arg('out') ?? 'analysis.json';
   mkdirSync(dirname(out), { recursive: true });
   if (v.secret) {
