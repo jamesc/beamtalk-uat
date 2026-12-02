@@ -450,6 +450,10 @@ export async function epmdExecutable(env: NodeJS.ProcessEnv = process.env): Prom
   const erl = findOnPath('erl', path);
   if (!erl) return found;
   const cwd = neutralCwd(env);
+  // Cached per (erl, cwd): the same shim asked from the same directory resolves the same OTP.
+  // That holds while callers do not vary a version manager's own override variable (such as
+  // ASDF_ERLANG_VERSION) between calls with the same erl and cwd; the harness never sets one.
+  // HOME is per test (UatEnv), so the temp-dir fallback is not reached in gated runs.
   const key = `${erl}\0${cwd}`;
   let p = erlRootEpmd.get(key);
   if (!p) {
