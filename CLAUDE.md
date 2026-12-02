@@ -51,7 +51,8 @@ meant to compound. Making it weaker does, and it is enforced (next section).
     to `expect.soft`, removes a `@fast`/`@max-otp` tag or adds `@thirdparty`/`@install`, or
     changes the constants in `lib/bench.ts` or `lib/triage.ts` (triage's filing policy, such as
     `UNKNOWN_FIX_GRACE_DAYS`, BT-5630);
-  - weakens `targets.toml` (a semantic diff): lowers a status, removes a blocking entry, adds an
+  - weakens `targets.toml` (a semantic diff): lowers a status, adds a new entry that does not land
+    `incubating`, removes a blocking entry, adds an
     `exclude`, narrows `targets` or `otp`, leaves the blocking set, removes a leg or changes its
     channels or `grep`. Raising a status or adding an issue link does not fire;
   - touches `.github/**`, `scripts/governance/**`, `playwright.config.ts`, `package*.json`,

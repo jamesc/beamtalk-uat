@@ -9,7 +9,8 @@
 // (graduation), so the tripwire parses both revisions with the runner's own loader and
 // compares them. Every difference is classified:
 //
-//   weakening  needs the owner (a `targets-*` violation);
+//   weakening  needs the owner (a `targets-*` violation); a new entry that does not land
+//              `incubating` is one too (every new test lands incubating, BT-5314);
 //   raise      a status went up on a target (graduation);
 //   link       issue links added to an entry (triage's link PR);
 //   other      anything else (a new incubating test, a note, a shard count, ...).
@@ -125,7 +126,10 @@ export function targetsChanges(baseText: string | undefined, headText: string | 
   for (const [id, h] of ht) {
     if (bt.has(id)) continue;
     if (h.status === 'advisory') out.push({ kind: 'weakening', rule: 'targets-lowered-status', text: `${id}: a new test lands advisory` });
-    else out.push({ kind: 'other', text: `${id}: entry added` });
+    else if ([...statuses(h).values()].includes('blocking') || h.blocking_set !== undefined) {
+      // Every new test lands incubating (BT-5314: the exception is closed); it graduates by streak.
+      out.push({ kind: 'weakening', rule: 'targets-new-not-incubating', text: `${id}: a new test lands ${h.blocking_set ? `in blocking_set "${h.blocking_set}"` : 'blocking'}` });
+    } else out.push({ kind: 'other', text: `${id}: entry added` });
   }
 
   // ── private security tests (by ID) ──
@@ -146,7 +150,11 @@ export function targetsChanges(baseText: string | undefined, headText: string | 
       else out.push({ kind: 'other', text: `${id}: issue links removed` });
     }
   }
-  for (const id of hs.keys()) if (!bs.has(id)) out.push({ kind: 'other', text: `${id}: security entry added` });
+  for (const [id, h] of hs) {
+    if (bs.has(id)) continue;
+    if (h.status !== 'incubating') out.push({ kind: 'weakening', rule: 'targets-new-not-incubating', text: `${id}: a new security test lands ${h.status}` });
+    else out.push({ kind: 'other', text: `${id}: security entry added` });
+  }
 
   // ── gate legs: removing one, or changing its channels or grep, is weakening ──
   const bl = keyed(base.leg);

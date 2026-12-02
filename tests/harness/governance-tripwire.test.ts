@@ -254,8 +254,10 @@ test('targets.toml: removing a leg, or changing its channels, cadences or grep, 
   expect(tt(TOML.replace('grep = "@max-otp"', 'grep = "@max-otp @fast"'))).toEqual(['targets-changed-grep']);
   expect(tt(TOML.replace('[[j9.leg]]\ntarget = "linux-x86_64"\notp = "min"\ncadences = ["nightly", "release", "weekly"]\nshards = 4\n', ''))).toEqual(['targets-removed-leg']);
   expect(tt(TOML.replace('required = ["nightly", "release"]', 'required = ["release"]'))).toEqual(['targets-narrowed-required']);
-  // A renamed blocking test lands incubating: its old entry goes, and that fires.
-  expect(tt(TOML.replace('id = "cli/a.test.ts::a"', 'id = "cli/a.test.ts::a renamed"'))).toEqual(['targets-removed-test']);
+  // A renamed blocking test: its old entry goes (that fires), and a renamed entry that keeps
+  // `blocking` is a new test that does not land incubating (that fires too).
+  expect(tt(TOML.replace('id = "cli/a.test.ts::a"', 'id = "cli/a.test.ts::a renamed"'))).toEqual(['targets-removed-test', 'targets-new-not-incubating']);
+  expect(tt(TOML.replace('id = "cli/a.test.ts::a"\nstatus = "blocking"', 'id = "cli/a.test.ts::a renamed"\nstatus = "incubating"').replace('blocking_set = "phase2"\n', ''))).toEqual(['targets-removed-test']);
   expect(tt(TOML.replace('id = "SEC-D01"\ncategory = "distribution"\nstatus = "blocking"\n', 'id = "SEC-D02"\ncategory = "distribution"\nstatus = "incubating"\n'))).toEqual(['targets-removed-test']);
 });
 
@@ -266,6 +268,15 @@ test('targets.toml: a new incubating test, an added link, a shard count, a new l
   expect(tt(TOML + '\n[[leg]]\ntarget = "macos-arm64"\notp = "max"\nchannels = ["nightly"]\n')).toEqual([]);
   expect(tt(TOML.replace('# none', '') + '# a comment\n')).toEqual([]);
   expect(tt(TOML.replace('status = "blocking"\ntargets', 'status = "blocked"\ntargets'))).toEqual(['targets-unparseable']);
+});
+
+test('targets.toml: a new test or security test that does not land incubating fires (BT-5314: every new test lands incubating)', () => {
+  const entry = (extra: string) => `\n[[test]]\nid = "cli/d.test.ts::d"\n${extra}targets = ["linux-x86_64"]\notp = ["min"]\n`;
+  expect(tt(TOML + entry('status = "blocking"\n'))).toEqual(['targets-new-not-incubating']);
+  expect(tt(TOML + entry('status = "incubating"\nstatus_by_target = { linux-x86_64 = "blocking" }\n'))).toEqual(['targets-new-not-incubating']);
+  expect(tt(TOML + entry('status = "incubating"\nblocking_set = "phase2"\nissues = ["BT-9"]\n'))).toEqual(['targets-new-not-incubating']);
+  expect(tt(TOML + '\n[[security.test]]\nid = "SEC-L02"\ncategory = "leakage"\nstatus = "blocking"\n')).toEqual(['targets-new-not-incubating']);
+  expect(tt(TOML + '\n[[security.test]]\nid = "SEC-L02"\ncategory = "leakage"\nstatus = "incubating"\n')).toEqual([]);
 });
 
 test('an ordinary test-adding PR (a new test file and its incubating entry) fires nothing', () => {

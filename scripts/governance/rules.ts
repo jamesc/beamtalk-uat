@@ -71,6 +71,8 @@ export type Rule =
 export type TargetsRule =
   | 'targets-lowered-status'
   | 'targets-removed-test'
+  /** A new entry that does not land `incubating` (blocking, or in the blocking set): BT-5314. */
+  | 'targets-new-not-incubating'
   | 'targets-added-exclude'
   | 'targets-narrowed-otp'
   | 'targets-narrowed-targets'
