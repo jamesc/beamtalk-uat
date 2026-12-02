@@ -254,3 +254,37 @@ test('detectOtpMajor runs erl from the given cwd, so a version manager reads tha
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// ── BT-5655: the Windows OTP install is what the docs say, not winget ─────────────────────
+
+test('the documented Windows OTP install downloads the installer erlang.org/downloads/<major> links and runs it with its defaults (BT-5655)', async () => {
+  const { erlangOrgDownloads, windowsInstallerLink, windowsInstallerPattern } = await import('../../lib/otp.ts');
+  const steps = documentedInstall('windows-x86_64', 29);
+  const scripts = steps.map((s) => {
+    expect(s.cmd).toBe('powershell');
+    expect(s.args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+    return Buffer.from(s.args[3]!, 'base64').toString('utf16le');
+  });
+  // docs/beamtalk-installation.md: "Windows: download from erlang.org/downloads". No winget,
+  // which the docs never mention (and the runner does not have).
+  for (const t of [...scripts, ...steps.map((s) => s.note)]) expect(t).not.toMatch(/winget/i);
+  expect(scripts[0]).toContain(`-Uri '${erlangOrgDownloads(29)}'`);
+  expect(erlangOrgDownloads(29)).toBe('https://www.erlang.org/downloads/29');
+  expect(scripts[0]).toContain("$ErrorActionPreference = 'Stop'");
+  expect(scripts[1]).toMatch(/Start-Process -FilePath \(.*'otp_win64_29\.exe'\) -ArgumentList '\/S' -Wait -PassThru/);
+  expect(scripts[1]).toContain('exit $p.ExitCode');
+  // The installer link, as erlang.org/downloads/<major> printed it (2026-12-02).
+  const page = `<a href="https://github.com/erlang/otp/releases/download/OTP-28.5.0.9/otp_win64_28.5.0.9.exe">Windows installer</a>
+    <a href="https://github.com/erlang/otp/releases/download/OTP-28.5.0.9/otp_win64_28.5.0.9.zip">zip</a>`;
+  expect(windowsInstallerLink(page, 28)).toBe('https://github.com/erlang/otp/releases/download/OTP-28.5.0.9/otp_win64_28.5.0.9.exe');
+  expect(windowsInstallerLink(page, 29)).toBeUndefined(); // another major's installer is never taken
+  expect(windowsInstallerLink('href="https://x/otp_win64_290.1.exe"', 29)).toBeUndefined();
+  expect(windowsInstallerLink('href="https://x/otp_win32_29.1.exe"', 29)).toBeUndefined();
+  // The same link twice is one installer; two distinct installers are refused, never guessed between.
+  expect(windowsInstallerLink(page + page, 28)).toBe('https://github.com/erlang/otp/releases/download/OTP-28.5.0.9/otp_win64_28.5.0.9.exe');
+  expect(() => windowsInstallerLink(page + 'href="https://x/otp_win64_28.4.exe"', 28)).toThrow(/2 OTP 28 Windows installers/);
+  // The same pattern, and the same exactly-one rule, in the PowerShell step (single quotes doubled).
+  expect(scripts[0]).toContain(`[regex]::Matches($page, '${windowsInstallerPattern(29).replace(/'/g, "''")}')`);
+  expect(scripts[0]).toContain('Sort-Object -Unique');
+  expect(scripts[0]).toMatch(/if \(\$links\.Count -gt 1\) \{ throw/);
+});
