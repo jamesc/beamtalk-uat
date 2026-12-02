@@ -151,20 +151,41 @@ export async function workspaceNodeProcess(home: string, project: string): Promi
   const rec = workspaceRecords(home).find((w) => norm(w.projectPath) === norm(project));
   if (!rec) return undefined;
   const short = rec.nodeName.split('@')[0]!;
-  return (await listProcesses()).find((p) => isEmulatorFor(p.cmd, short));
+  return (await listProcesses()).find((p) => isNodeProcessFor(p.cmd, short));
+}
+
+/** The program `cmd` runs, by its file name: up to the closing quote when quoted (a Windows path can hold spaces), else the first word. */
+function programName(cmd: string): string {
+  const c = cmd.trim();
+  const program = (c.startsWith('"') ? /^"([^"]*)"/.exec(c)?.[1] : /^(\S+)/.exec(c)?.[1]) ?? '';
+  return program.split(/[\\/]/).pop() ?? '';
+}
+
+/** Whether `cmd` names node `short` with `-sname`/`-name` (exactly that name, not a longer one). */
+function namesNode(cmd: string, short: string): boolean {
+  return new RegExp(`(^|\\s)-s?name\\s+"?${short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(@|"|\\s|$)`).test(cmd);
 }
 
 /**
- * Is `cmd` the Erlang emulator itself (`beam.smp`, `beam.smp.exe`, `beam`) running node `short`?
- * Not an `erl`/`erl.exe` or shell wrapper naming the same node: the emulator writes the files.
+ * Is `cmd` the Erlang emulator itself (`beam.smp`, `beam`) running node `short`?
+ * Not an `erl` or shell wrapper naming the same node: on Linux and macOS `erl` is a script
+ * that execs the emulator, which writes the files. See {@link isNodeProcessFor} for Windows.
  */
 export function isEmulatorFor(cmd: string, short: string): boolean {
-  const c = cmd.trim();
-  // The program: up to the closing quote when quoted (a Windows path can hold spaces), else the first word.
-  const program = (c.startsWith('"') ? /^"([^"]*)"/.exec(c)?.[1] : /^(\S+)/.exec(c)?.[1]) ?? '';
-  const base = program.split(/[\\/]/).pop() ?? '';
-  if (!/^beam(\.smp)?(\.exe)?$/i.test(base)) return false;
-  return new RegExp(`(^|\\s)-s?name\\s+"?${short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(@|"|\\s|$)`).test(cmd);
+  if (!/^beam(\.smp)?(\.exe)?$/i.test(programName(cmd))) return false;
+  return namesNode(cmd, short);
+}
+
+/**
+ * Is `cmd` the OS process of node `short` on `platform`? On Linux and macOS, the emulator
+ * ({@link isEmulatorFor}). On Windows there is no `beam.smp` process at all: OTP ships the
+ * emulator as `erts-<vsn>\bin\beam.smp.dll`, loaded into `erl.exe` (or `werl.exe`), and
+ * beamtalk starts a workspace there as `erl.exe -noshell -sname <node>` without `-detached`
+ * (startup_command.rs), so that `erl.exe` is the node (gh #91).
+ */
+export function isNodeProcessFor(cmd: string, short: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (isEmulatorFor(cmd, short)) return true;
+  return platform === 'win32' && /^w?erl(\.exe)?$/i.test(programName(cmd)) && namesNode(cmd, short);
 }
 
 /**
@@ -176,6 +197,6 @@ export function isEmulatorFor(cmd: string, short: string): boolean {
 export async function runningWorkspaces(home: string): Promise<string[]> {
   const procs = await listProcesses();
   return workspaceRecords(home)
-    .filter((w) => procs.some((p) => isEmulatorFor(p.cmd, w.nodeName.split('@')[0]!)))
+    .filter((w) => procs.some((p) => isNodeProcessFor(p.cmd, w.nodeName.split('@')[0]!)))
     .map((w) => `${w.nodeName} (${w.projectPath})`);
 }
