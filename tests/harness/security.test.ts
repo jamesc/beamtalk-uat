@@ -124,7 +124,7 @@ test('gate.yml: a security-results dispatch runs only its own job, as data, with
   // BT-5433: its one upload is the record the script rebuilt from the PARSED payload, nothing else.
   expect([...r.matchAll(/upload-artifact/g)].length).toBe(1);
   expect(r).toContain('RECORD_DIR: security-record');
-  expect(r).toMatch(/uses: actions\/upload-artifact@v5\n\s+with:\n\s+name: security-results\n\s+path: security-record\/security-results.json\n/);
+  expect(r).toMatch(/uses: actions\/upload-artifact@[0-9a-f]{40} # v5[.\d]*\n\s+with:\n\s+name: security-results\n\s+path: security-record\/security-results.json\n/);
   // Titled apart, so graduate.yml and triage.yml never take it for a release or nightly run, and
   // nothing from its (not yet validated) payload is in the public title.
   expect(gate).toContain("(github.event.action == 'security-results' && 'security results')");
@@ -404,8 +404,9 @@ test('graduate.ts counts the security tests by sha; handshake.yml ties the resul
   expect(h).toContain('CANDIDATE_RUN_ID: ${{ steps.tie.outputs.run_id }}');
   expect(h).toContain('CANDIDATE_CONCLUSION: ${{ steps.tie.outputs.conclusion }}');
   expect(h).toContain('actions/runs/${{ steps.plan.outputs.run_id }}');
-  // Still one beamtalk token, and nothing from the private repository.
-  expect(new Set([...h.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))).toEqual(new Set(['GITHUB_TOKEN', 'BEAMTALK_STATUS_TOKEN']));
+  // Still only the beamtalk token (or the gate App's key that mints a narrower one, BT-5716), and
+  // nothing from the private repository.
+  expect(new Set([...h.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))).toEqual(new Set(['GITHUB_TOKEN', 'BEAMTALK_STATUS_TOKEN', 'BEAMTALK_GATE_APP_KEY']));
   const sh = readFileSync(join(ROOT, 'scripts', 'handshake.ts'), 'utf8');
   expect(sh).toContain('securityGate(loadTargets(), record, payload.data.sha)');
   expect(sh).toContain('SecurityResultsPayload.parse(');

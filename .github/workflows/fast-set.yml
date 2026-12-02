@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
@@ -91,7 +91,7 @@ jobs:
       - name: Was this build already run?
         id: seen
         if: inputs.once_per_build && steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .fast-set-ran
           key: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ steps.resolve.outputs.toolchain_sha256 }}
@@ -99,7 +99,7 @@ jobs:
 
       - name: Upload the run's artifact
         if: steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true' && steps.seen.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved
@@ -138,14 +138,14 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
 
       - name: Download the run's artifact
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
@@ -178,7 +178,7 @@ jobs:
 
       - name: Upload report and failure bundles
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           # The gate's artifact name, so triage.yml files this run's reds the same way.
           name: report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -188,14 +188,33 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # The leg's raw report, alone, for the result job, which evaluates it as data (BT-5716).
+      - name: Upload the leg's report (read by the result job)
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: leg-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: test-results/report.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # Through env, never `${{ }}` in the script (BT-5716, lib/workflow-lint.ts).
       - name: Summary
         if: always()
         shell: bash
+        env:
+          LEG: ${{ matrix.name }}
+          CHANNEL: ${{ needs.resolve.outputs.channel }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          OTP: ${{ matrix.otp }}
+          OTP_ROLE: ${{ matrix.otp_role }}
+          GREP: ${{ matrix.grep }}
         run: |
           {
-            echo "## ${{ matrix.name }}"
-            echo "- channel: \`${{ needs.resolve.outputs.channel }}\`, version: \`${{ needs.resolve.outputs.version }}\`, tag: \`${{ needs.resolve.outputs.tag }}\`"
-            echo "- OTP major: ${{ matrix.otp }} (${{ matrix.otp_role }}-major), tests tagged \`${{ matrix.grep }}\`"
+            echo "## $LEG"
+            echo "- channel: \`$CHANNEL\`, version: \`$VERSION\`, tag: \`$TAG\`"
+            echo "- OTP major: $OTP ($OTP_ROLE-major), tests tagged \`$GREP\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   result:
@@ -209,13 +228,45 @@ jobs:
       # the same bytes every hour. A cancelled or errored run is not remembered.
       - name: Mark this build as run
         if: inputs.once_per_build && (needs.gate.result == 'success' || needs.gate.result == 'failure')
-        run: echo "${{ needs.resolve.outputs.tag }} ${{ needs.resolve.outputs.toolchain_sha256 }}" > .fast-set-ran
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          TOOLCHAIN_SHA256: ${{ needs.resolve.outputs.toolchain_sha256 }}
+        run: echo "$TAG $TOOLCHAIN_SHA256" > .fast-set-ran
       - name: Save the marker
         if: inputs.once_per_build && (needs.gate.result == 'success' || needs.gate.result == 'failure')
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .fast-set-ran
           key: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ needs.resolve.outputs.toolchain_sha256 }}
+
+      # BT-5716: the fast set's verdict, from the legs' raw reports, in this job (not a leg that
+      # ran the candidate), against this checkout's targets.toml: every blocking @fast test that
+      # gates on the leg must have run on some shard, and a leg that ran no tests is red.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true' && needs.resolve.outputs.already_tested != 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true' && needs.resolve.outputs.already_tested != 'true'
+        with:
+          node-version: 22
+      - if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true' && needs.resolve.outputs.already_tested != 'true'
+        run: npm ci
+      - name: Download the legs' reports
+        if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true' && needs.resolve.outputs.already_tested != 'true'
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: leg-report-*
+          path: leg-reports
+      - name: Decide the fast set's result
+        id: verdict
+        if: needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true' && needs.resolve.outputs.already_tested != 'true'
+        env:
+          REPORTS_DIR: leg-reports
+          GREP_INVERT: '@thirdparty'
+          MATRIX: ${{ needs.resolve.outputs.matrix }}
+          RESOLVE: ${{ needs.resolve.result }}
+        run: npx tsx scripts/gate-verdict.ts
 
       - name: Summarise
         env:
@@ -224,9 +275,10 @@ jobs:
           ALREADY: ${{ needs.resolve.outputs.already_tested }}
           RESOLVE: ${{ needs.resolve.result }}
           GATE: ${{ needs.gate.result }}
+          VERDICT: ${{ steps.verdict.outputs.result }}
         run: |
           if [ "$SUPERSEDED" = "true" ]; then echo "superseded: the release moved on; nothing filed"; exit 0; fi
           if [ "$SKIPPED" = "true" ]; then echo "skipped: nothing published for this target yet"; exit 0; fi
           if [ "$ALREADY" = "true" ]; then echo "skipped: this build already ran"; exit 0; fi
-          echo "resolve=$RESOLVE gate=$GATE"
-          [ "$RESOLVE" = "success" ] && [ "$GATE" = "success" ]
+          echo "resolve=$RESOLVE gate=$GATE verdict=$VERDICT"
+          [ "$RESOLVE" = "success" ] && [ "$GATE" = "success" ] && [ "$VERDICT" = "success" ]

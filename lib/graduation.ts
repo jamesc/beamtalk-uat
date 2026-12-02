@@ -145,8 +145,10 @@ export function mergeLegs(parts: GateResult[]): GateResult[] {
 
 /**
  * The `gate-result-*` artifacts graduation reads (BT-5380): only the names the trusted jobs
- * upload. A gate leg's own (`gate-result-<target>-otp<role>-<shard>-<attempt>`, gate.yml, for an
- * attempt the run reached), and the report jobs' (`gate-result-j9`, report.yml;
+ * upload. The gate's `result` job's (`gate-result-verdict-<attempt>`, BT-5716: every leg of that
+ * attempt, evaluated from its report), a gate leg's own from before BT-5716
+ * (`gate-result-<target>-otp<role>-<shard>-<attempt>`, for an attempt the run reached), and the
+ * report jobs' (`gate-result-j9`, report.yml;
  * `gate-result-perf`, perf.yml), which compute the isolated legs' results from their data. Any
  * other name is not read. A NAME proves nothing about who uploaded it: on macOS and Windows a
  * job running third-party code still holds the run's Actions token and could upload one of
@@ -155,6 +157,10 @@ export function mergeLegs(parts: GateResult[]): GateResult[] {
 export function isGraduationArtifact(name: string, runAttempts = Infinity): boolean {
   const leg = parseLegResultArtifact(name);
   if (leg) return leg.attempt >= 1 && leg.attempt <= runAttempts;
+  // BT-5716: the gate's `result` job evaluates every leg from its report and uploads that
+  // attempt's leg results as one artifact, `gate-result-verdict-<attempt>`.
+  const verdict = /^gate-result-verdict-(\d+)$/.exec(name);
+  if (verdict) return Number(verdict[1]) >= 1 && Number(verdict[1]) <= runAttempts;
   return name === 'gate-result-j9' || name === 'gate-result-perf';
 }
 

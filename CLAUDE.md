@@ -124,14 +124,20 @@ uat decides whether a release candidate reaches users. beamtalk only acts on uat
    `superseded`. A candidate runs every `[[leg]]` of `targets.toml` (every target and OTP
    role, every layer) plus the release-cadence J9 legs. The run is never cancelled.
 3. **The result (`result` job, `scripts/gate-verdict.ts`, `lib/gate-result.ts`
-   `runVerdict`).** Only **blocking** tests count. The values are the ADR's:
+   `runVerdict`).** A separate job on a fresh runner and checkout (BT-5716): it reads each leg's
+   raw report (`leg-report-*`) as data and evaluates it against its own `targets.toml`; no leg's
+   own verdict is read. **Every attempt counts**: a red that fails the gate on any attempt fails the
+   run, so a re-run cannot launder it. A grepped leg's expected tests come from `playwright test
+   --list` in that checkout; a leg that ran no tests is red. Only **blocking** tests count. The
+   values are the ADR's:
    - **`success`**: every blocking test that gates on a leg passed, including J9's.
    - **`failure`**: a blocking test is red (any class except `infra`/`superseded`), a
      blocking test was skipped or did not run, a test is unlisted, or resolve failed.
    - **`inconclusive`**: nothing failed, but every red blocking observation is `infra`:
      a blocking red classed `infra` (or `superseded`), a leg with no result, or a report
      with global errors (triage classes those `infra` too). For an `infra` red triage.yml
-     re-runs the failed jobs once. The re-run installs from resolve's artifact, completes
+     re-runs the failed jobs once, and only when no red in the run fails the gate (BT-5716): a
+     leg with a real blocking red is never re-run. The re-run installs from resolve's artifact, completes
      the same run, and sends a fresh dispatch. A `superseded` red is not re-run, because
      the release moved on; the next candidate's run decides.
    - `incubating` and `advisory` reds never enter the result. The run (and its `result`
@@ -175,7 +181,14 @@ uat decides whether a release candidate reaches users. beamtalk only acts on uat
 Each member is `blocking`, or `incubating` with the Bug that keeps it red linked
 (`tests/harness/blocking-set.test.ts`). Removing a member is weakening.
 
-**Secret** (owner decision: one token). `BEAMTALK_STATUS_TOKEN` is a repository secret of
+**Token** (BT-5716). When the repository variable `BEAMTALK_GATE_APP_ID` and the secret
+`BEAMTALK_GATE_APP_KEY` are set, each step that writes to jamesc/beamtalk mints a short-lived
+token of that GitHub App, on jamesc/beamtalk only, with only its own permission (statuses for a
+status, contents: write for the dispatch). Until then it falls back, with a warning, to the
+secret below. Neither is ever in a job that runs candidate or third-party code
+(`tests/harness/gate-integrity.test.ts`).
+
+**Secret** (owner decision: one token; the fallback). `BEAMTALK_STATUS_TOKEN` is a repository secret of
 beamtalk-uat, read by name. It is fine-grained, on jamesc/beamtalk only, with **Commit
 statuses: Read and write** (the status) **and Contents: Read and write** (`POST
 /repos/{owner}/{repo}/dispatches` requires it; GitHub has no dispatch-only permission).

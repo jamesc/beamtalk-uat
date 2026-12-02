@@ -24,6 +24,16 @@ export const AssetName = z
     message: 'asset name must be a bare file name (no path separators)',
   });
 
+/**
+ * A version and a release tag, strictly (BT-5716). They reach run titles, step summaries and
+ * commit-status descriptions, so a payload must not carry a space, a quote, `$( )` or a newline in
+ * them: a semver (`0.7.0`, `0.6.0-rc.1`, `0.6.0-edge+afff161`), and a `v`-semver tag or a rolling
+ * one. Workflows still pass them through `env:`, never `${{ }}` in a script (lib/workflow-lint.ts).
+ */
+const SEMVER = '\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(?:-[0-9A-Za-z.-]{1,64})?(?:\\+[0-9A-Za-z.-]{1,64})?';
+export const VersionString = z.string().regex(new RegExp(`^${SEMVER}$`), 'expected a semver version (e.g. 0.7.0, 0.6.0-rc.1, 0.6.0-edge+afff161)');
+export const TagString = z.string().regex(new RegExp(`^(?:edge|nightly|local|v${SEMVER})$`), 'expected a release tag: v<semver>, edge, nightly or local');
+
 export const OtpWindow = z
   .object({
     'min-major': z.number().int().positive(),
@@ -36,8 +46,8 @@ export type OtpWindow = z.infer<typeof OtpWindow>;
 
 export const ArtifactPayload = z.object({
   channel: Channel,
-  version: z.string().min(1),
-  tag: z.string().min(1),
+  version: VersionString,
+  tag: TagString,
   sha: z.string().regex(/^[0-9a-f]{7,40}$/, 'expected a git commit sha'),
   otp: OtpWindow,
   assets: z
@@ -60,9 +70,9 @@ export type ArtifactPayload = z.infer<typeof ArtifactPayload>;
  */
 export const UatGatePayload = z
   .object({
-    tag: z.string().min(1),
+    tag: TagString,
     sha: z.string().regex(/^[0-9a-f]{7,40}$/, 'expected a git commit sha'),
-    version: z.string().min(1),
+    version: VersionString,
     assets: z.record(AssetName, Sha256).refine((a) => Object.keys(a).length > 0, { message: 'assets must not be empty' }),
     ide_image: z.string().regex(/@sha256:[0-9a-f]{64}$/).nullable(),
     // The ADR's vocabulary; promote.yml promotes only on `success`.

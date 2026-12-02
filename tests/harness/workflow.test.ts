@@ -294,18 +294,22 @@ test('CLAUDE.md says the dedicated third-party user is Linux-only for now (BT-53
   expect(md).toContain('scripts/thirdparty-user.ts');
 });
 
-// BT-5380: the newest-attempt rule must never pick a leg result named for an attempt the run has
-// not reached: no leg uploaded it.
-test('the gate verdict ignores a leg result named for a later attempt than the run (BT-5380)', () => {
+// BT-5380: the verdict must never read a leg report named for an attempt the run has not reached:
+// no leg of this run uploaded it. BT-5716: the verdict reads the legs' raw reports (leg-report-*),
+// and every attempt it does read counts.
+test('the gate verdict ignores a leg report named for a later attempt than the run (BT-5380)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'verdict-'));
   try {
-    const leg = (attempt: number, red: boolean) => {
-      const d = join(dir, 'results', `gate-result-linux-x86_64-otpmin-1-${attempt}`);
+    const leg = (attempt: number, status: 'expected' | 'skipped') => {
+      const d = join(dir, 'reports', `leg-report-linux-x86_64-otp27-1-${attempt}`);
       mkdirSync(d, { recursive: true });
-      writeFileSync(join(d, 'gate-result.json'), JSON.stringify({ target: 'linux-x86_64', otp: 'min', blocking_failures: red ? ['cli/x.test.ts::x'] : [], blocking_not_run: [], unlisted: [], errors: [] }));
+      // A blocking test (targets.toml), skipped on attempt 1: a red.
+      const id = 'cli/build.test.ts::a second build compiles nothing; --force recompiles everything';
+      const [file, title] = id.split('::') as [string, string];
+      writeFileSync(join(d, 'report.json'), JSON.stringify({ suites: [{ title: file, file, specs: [{ title, file, tests: [{ status }] }] }] }));
     };
-    leg(1, true);
-    leg(99, false);
+    leg(1, 'skipped');
+    leg(99, 'expected');
     const verdict = (attempt: string) => {
       const out = join(dir, `out-${attempt}`);
       writeFileSync(out, '');
@@ -313,7 +317,7 @@ test('the gate verdict ignores a leg result named for a later attempt than the r
         // From a scratch directory (the script writes verdict.json there), so tsx by its path.
         execFileSync(process.execPath, ['--import', pathToFileURL(join(ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, join(ROOT, 'scripts', 'gate-verdict.ts')], {
           cwd: dir,
-          env: { ...process.env, RESULTS_DIR: join(dir, 'results'), MATRIX: JSON.stringify({ include: [{ target: 'linux-x86_64', otp_role: 'min', shard: 1, shards: 1, grep: '@fast' }] }), RESOLVE: 'success', GITHUB_RUN_ATTEMPT: attempt, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: '' },
+          env: { ...process.env, REPORTS_DIR: join(dir, 'reports'), MATRIX: JSON.stringify({ include: [{ target: 'linux-x86_64', otp: 27, otp_role: 'min', shard: 1, shards: 1, grep: '' }] }), RESOLVE: 'success', GITHUB_RUN_ATTEMPT: attempt, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: '' },
           encoding: 'utf8',
         });
       } catch {
@@ -321,8 +325,10 @@ test('the gate verdict ignores a leg result named for a later attempt than the r
       }
       return /result=(\w+)/.exec(readFileSync(out, 'utf8'))?.[1];
     };
+    // Attempt 1: only its own (red) report is read; attempt 99's is not this run's.
     expect(verdict('1')).toBe('failure');
-    expect(verdict('99')).toBe('success'); // the same files, had the run reached attempt 99
+    // BT-5716: had the run reached attempt 99, attempt 1's red would still count: every attempt counts.
+    expect(verdict('99')).toBe('failure');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
