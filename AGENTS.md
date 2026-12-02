@@ -40,14 +40,20 @@ meant to compound. Making it weaker does, and it is enforced (next section).
 
 ## Enforcement, and who opens the PR
 
-- The enforced gate is the required checks: `Governance`, a tripwire on `tests/**` and
-  `lib/**` that needs the owner's APPROVED review (a user, not an App) on the head SHA
-  when a PR deletes an `expect(`/`.parse(` line or a `test(`/`step(` block, adds
-  `.skip`/`.fixme`/`.only`, or changes the `lib/bench.ts` or `lib/triage.ts` constants; and the Claude
-  review. `CODEOWNERS` (`schemas/**`, `bench/thresholds.toml`, `targets.toml`,
-  `playwright.config.ts`, `.github/**`, `CODEOWNERS`, `scripts/governance/**`) is
-  advisory: it auto-requests the owner, it does not block a merge. Treat those paths
-  as owner-gated anyway.
+- The enforced gate is the required checks: `Governance`, a tripwire that needs the owner's
+  APPROVED review (a user, not an App) on the head SHA when a PR deletes or edits an
+  `expect(`/`.parse(` statement or deletes a `test(`/`step(` block, adds
+  `.skip`/`.fixme`/`.only`/`test.fail`/`test.slow` or an `expect.soft` downgrade, drops a
+  `@fast`/`@max-otp` tag or adds `@thirdparty`/`@install`, changes the `lib/bench.ts` or
+  `lib/triage.ts` constants, weakens `targets.toml` (a semantic diff), touches `.github/**`,
+  `scripts/governance/**`, `playwright.config.ts`, `package*.json`, `CODEOWNERS` or
+  `bench/thresholds.toml`, or changes an existing `schemas/**` file or deletes a `fixtures/**`
+  file or BUnit assertion (BT-5715); and the Claude review, which runs for every author. A bot
+  PR (`bot/graduation`, `bot/triage-links`) may only raise statuses or add issue links.
+  `CODEOWNERS` (`schemas/**`, `bench/thresholds.toml`, `targets.toml`,
+  `playwright.config.ts`, `package*.json`, `fixtures/**`, `.github/**`, `CODEOWNERS`,
+  `scripts/governance/**`) is advisory: it auto-requests the owner, it does not block a
+  merge. Treat those paths as owner-gated anyway.
 - **Agents open PRs as the Claude GitHub App, never under the owner's user account**:
   an author cannot approve their own PR, so the owner could not review it. (Agent sessions may currently only have the owner's identity: say so in the PR.)
 - Every new test lands `incubating` in `targets.toml` (a red files a Bug but does not

@@ -5,12 +5,14 @@
 //
 //   tsx scripts/governance/check-diff.ts [--repo <dir>]
 //
-// Reads the pull_request / pull_request_review event from GITHUB_EVENT_PATH, diffs
-// tests/** and lib/** against the base, and fails when the diff weakens the suite
-// unless the owner (the `*` rule of CODEOWNERS) has APPROVED the head SHA as a User.
+// Reads the pull_request / pull_request_review event from GITHUB_EVENT_PATH, diffs the PR
+// against its merge base, and fails when the diff weakens the suite (rules.ts, and
+// targets-diff.ts for targets.toml) unless the owner (the `*` rule of CODEOWNERS) has APPROVED
+// the head SHA as a User. BT-5715: a bot PR (head branch `bot/graduation` or
+// `bot/triage-links`) whose diff is anything but its bot's own kind of change fails outright.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { report, show, violationsBetween } from './diff.ts';
+import { checkPr, report, show } from './diff.ts';
 import { ownerApproved, ownerFromCodeowners, type Review } from './rules.ts';
 
 async function fetchReviews(repo: string, pr: number, token: string): Promise<Review[]> {
@@ -30,23 +32,28 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const repo = resolve(argv[argv.indexOf('--repo') + 1] ?? '.');
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH!, 'utf8')) as {
-    pull_request: { number: number; head: { sha: string }; base: { sha: string } };
+    pull_request: { number: number; head: { sha: string; ref: string }; base: { sha: string } };
   };
   const { number, head, base } = event.pull_request;
-  const violations = violationsBetween(repo, base.sha, head.sha);
-  if (violations.length === 0) {
-    console.log('governance: no tripwire fired');
+  const { violations, bot } = checkPr(repo, base.sha, head.sha, head.ref);
+  const botFailed = (bot?.problems.length ?? 0) > 0;
+  if (violations.length === 0 && !botFailed) {
+    console.log(bot ? `governance: a ${bot.kind} bot PR with only its own kind of change; no tripwire fired` : 'governance: no tripwire fired');
     return;
   }
   // The owner comes from the BASE's CODEOWNERS: a PR must not pick its own approver.
   // (Only the very first PR that introduces CODEOWNERS has no base copy.)
   const codeowners = show(repo, base.sha, 'CODEOWNERS') ?? readFileSync(join(repo, 'CODEOWNERS'), 'utf8');
   const owner = ownerFromCodeowners(codeowners);
-  const reviews = await fetchReviews(process.env.GITHUB_REPOSITORY!, number, process.env.GH_TOKEN!);
-  const approved = ownerApproved(reviews, owner, head.sha);
-  const text = report(violations, owner, approved);
+  const reviews = violations.length ? await fetchReviews(process.env.GITHUB_REPOSITORY!, number, process.env.GH_TOKEN!) : [];
+  const approved = violations.length > 0 && ownerApproved(reviews, owner, head.sha);
+  const text = report(violations, owner, approved, bot);
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
+  if (botFailed) {
+    console.log(`::error title=governance::a ${bot!.kind} bot PR may only ${bot!.kind === 'graduation' ? 'raise statuses' : 'add issue links'} in targets.toml (${bot!.problems.length} problem(s))`);
+    process.exit(1);
+  }
   if (!approved) {
     console.log(`::error title=governance::${violations.length} tripwire(s) fired; waiting for an APPROVED review from ${owner} on ${head.sha.slice(0, 7)}`);
     process.exit(1);
