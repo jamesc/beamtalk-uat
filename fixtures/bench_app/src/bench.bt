@@ -29,7 +29,7 @@ Object subclass: Bench
   /// cluster.send: 1000 sync sends to an actor spawned on the peer node named by
   /// $BENCH_PEER (a release instance on the same host, same cookie).
   class clusterSend =>
-    peer := (Node named: (System getEnv: "BENCH_PEER") asSymbol) unwrap
+    peer := (Node named: (System getEnv: "BENCH_PEER") asAtom) unwrap
     peer connect unwrap
     c := (BenchCounter spawnOn: peer) unwrap
     c increment
