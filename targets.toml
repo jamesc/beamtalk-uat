@@ -809,6 +809,7 @@ id = "journeys/j8-upgrade.test.ts::J8: upgrade from the previous release: same p
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5667"]
 
 # ── J3 registry packages (BT-5317, ADR 0154 § 5, § 6) ─────────────────────
 # Run only in the isolated [[j3.leg]] jobs above (linux, min-major), never in a gate leg.
@@ -1124,12 +1125,14 @@ id = "cli/repl.test.ts::repl --ephemeral stops its detached workspace when the s
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5563"]
 
 [[test]]
 id = "cli/repl.test.ts::repl --foreground evaluates an expression, exits 0 on Ctrl+D, and leaves no node behind"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5562", "BT-5753"]
 
 [[test]]
 id = "cli/repl.test.ts::repl --help prints usage and every documented option on stdout"
@@ -1166,6 +1169,7 @@ id = "cli/run.test.ts::run Class selector runs the program: output on stdout, pr
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5564"]
 
 [[test]]
 id = "cli/run.test.ts::run accepts -v and -vv, and --help prints usage on stdout"
@@ -1444,7 +1448,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5401 (a crashed workspace reads the same as a stopped one). BT-5397 was the
 # contract: shared bindings are `Workspace bind:as:`, `:=` is session-local (ADR 0081).
-issues = ["BT-5702"]
+issues = ["BT-5702", "BT-5752"]
 
 [[test]]
 id = "journeys/j10-workspaces.test.ts::J10: workspace create works straight after workspace stop"
@@ -1483,6 +1487,7 @@ id = "journeys/j1-install.test.ts::J1: a --prefix without write permission fails
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5751"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: with two OTPs on PATH, doctor names the one in use"
@@ -1968,6 +1973,7 @@ status = "incubating"
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5674"]
 
 [[test]]
 id = "adversarial/injection.test.ts::launcher rpc and eval pass shell and cmd.exe metacharacters through verbatim and run nothing"
@@ -1976,6 +1982,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["bin/<name> on POSIX, bin/<name>.cmd on Windows: the toolchain's launcher, the harness passes the argument through unchanged (lib/release.ts launcherCommand)"]
+issues = ["BT-5560"]
 
 [[test]]
 id = "adversarial/injection.test.ts::project names with ;, spaces or quotes are refused by new, build and release, and run nothing"
@@ -2173,7 +2180,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["fixtures/counter_load: LiveCounter bump answers #v1, rewritten to #v2 and synced mid-load"]
-issues = ["BT-5484"]
+issues = ["BT-5484", "BT-5701"]
 
 [[test]]
 id = "adversarial/concurrency.test.ts::five MCP sessions save_method one class at once: every save lands, and the flush output holds them all and compiles"
