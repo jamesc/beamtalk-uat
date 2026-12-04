@@ -64,6 +64,17 @@ export const BENCHMARKS = [
   'lsp.completion',
   'lsp.definition',
 ] as const;
+/**
+ * cluster.send's baseline floor (owner decision on BT-5657, option a). Its set-up asks the
+ * baseline release for `Bench nodeName` over rpc, which a release older than the BT-5408 fix
+ * (beamtalk#5940, first released in 0.7.0) answers with `Class 'Bench' is not loaded`.
+ * Part of the method: lib/perf.ts sets up no cluster.send baseline below it (the record says
+ * `unavailable: <reason>`, with no ratio).
+ */
+export const CLUSTER_SEND_BASELINE_SINCE = {
+  version: '0.7.0',
+  reason: "baseline release predates BT-5408 (beamtalk#5940); rpc cannot reach the release's own classes",
+} as const;
 /** Where the thresholds live (owner-gated). */
 export const THRESHOLDS_TOML = fileURLToPath(new URL('../bench/thresholds.toml', import.meta.url));
 
