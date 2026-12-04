@@ -17,7 +17,7 @@ import { runVerdict } from '../../lib/gate-result.ts';
 import { UatEnv } from '../../lib/env.ts';
 import { Uat } from '../../lib/index.ts';
 import { buildPerfReport, CI_RUNNER_CLASS, PERF_FILE, perfArtifact, perfArtifactDir, perfTriageLegs, testIdFor, type PerfLegInput } from '../../lib/perf-report.ts';
-import { loadBaseline, prepareBaseline, replTimings, runBenchmark, Side, waitForFewer } from '../../lib/perf.ts';
+import { baselineUnavailable, CLUSTER_SEND_BASELINE_SINCE, loadBaseline, prepareBaseline, replTimings, runBenchmark, Side, waitForFewer } from '../../lib/perf.ts';
 import { findProcessesMentioning, sleep, Transcript } from '../../lib/proc.ts';
 import { runInPty } from '../../lib/pty.ts';
 import { buildPerfMatrix, j9Cadence, previousStable, type MatrixLeg } from '../../lib/resolve.ts';
@@ -369,6 +369,81 @@ test('a baseline whose set-up hangs past its guard only loses the baseline', asy
     await rm(out, { recursive: true, force: true });
     await done();
   }
+});
+
+// BT-5657 (owner decision, option a): cluster.send's baseline is unavailable, not set up, while the
+// baseline release predates the BT-5408 fix (0.7.0); from 0.7.0 it runs as normal.
+for (const [line, skipped] of [
+  ['beamtalk 0.5.0', true],
+  ['beamtalk 0.6.0 (2026-11-20)', true],
+  ['beamtalk 0.7.0-rc.1', false],
+  ['beamtalk 0.7.0-edge+abc1234 (2026-12-03)', false],
+  ['beamtalk 0.6.9-nightly+abc1234', true],
+  ['beamtalk 0.7.0 (2026-12-04)', false],
+  ['beamtalk 0.7.1', false],
+  ['beamtalk 1.0.0', false],
+] as const) {
+  test(`cluster.send's baseline ${line}: ${skipped ? 'unavailable, never set up' : 'set up and measured as normal'}`, async () => {
+    const { uat, done } = await fakeUat();
+    const out = await mkdtemp(join(tmpdir(), 'btuat-bench-'));
+    const saved = process.env.BEAMTALK_UAT_DIR;
+    process.env.BEAMTALK_UAT_DIR = out;
+    try {
+      await writeFile(join(out, 'baseline.json'), JSON.stringify({ toolchain: { bin: '/opt/b/bin/beamtalk', version: line, selector: 'v0' } }));
+      const info = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
+      const setups: string[] = [];
+      const samples: string[] = [];
+      await runBenchmark(uat, info, {
+        benchmark: 'cluster.send',
+        measures: 'x',
+        baselineSince: CLUSTER_SEND_BASELINE_SINCE,
+        setup: async (s) => void setups.push(s.role),
+        sample: async (s) => (samples.push(s.role), 7),
+      }, { thresholds: NONE, env: {} });
+      const rec = JSON.parse(await readFile(join(out, 'bench', 'cluster.send.json'), 'utf8'));
+      // The candidate is untouched either way: the same set-up and the same 2 + 5 runs.
+      expect(setups.filter((r) => r === 'candidate')).toHaveLength(1);
+      expect(samples.filter((r) => r === 'candidate')).toHaveLength(7);
+      expect(rec.candidate.samples).toEqual([7, 7, 7, 7, 7]);
+      if (skipped) {
+        expect(setups).not.toContain('baseline');
+        expect(samples).not.toContain('baseline');
+        expect(rec.baseline).toBeNull();
+        expect(rec.ratio).toBeNull();
+        expect(rec.baselineNote).toMatch(/^unavailable: baseline release predates BT-5408 \(beamtalk#5940\); rpc cannot reach the release's own classes \(baseline \S+ < 0\.7\.0\)$/);
+      } else {
+        expect(setups).toContain('baseline');
+        expect(samples.filter((r) => r === 'baseline')).toHaveLength(7);
+        expect(rec.baseline).not.toBeNull();
+        expect(rec.ratio).toBe(1);
+        expect(rec.baselineNote).toBeUndefined();
+      }
+    } finally {
+      if (saved === undefined) delete process.env.BEAMTALK_UAT_DIR;
+      else process.env.BEAMTALK_UAT_DIR = saved;
+      await rm(out, { recursive: true, force: true });
+      await done();
+    }
+  });
+}
+
+test('baselineUnavailable: only a readable baseline below the floor is unavailable', () => {
+  expect(CLUSTER_SEND_BASELINE_SINCE.version).toBe('0.7.0');
+  expect(CLUSTER_SEND_BASELINE_SINCE.reason).toBe("baseline release predates BT-5408 (beamtalk#5940); rpc cannot reach the release's own classes");
+  expect(baselineUnavailable(undefined, 'beamtalk 0.5.0')).toBeUndefined();
+  expect(baselineUnavailable(CLUSTER_SEND_BASELINE_SINCE, 'beamtalk 0.5.0')).toMatch(/^unavailable: baseline release predates/);
+  expect(baselineUnavailable(CLUSTER_SEND_BASELINE_SINCE, 'beamtalk 0.7.0')).toBeUndefined();
+  expect(baselineUnavailable(CLUSTER_SEND_BASELINE_SINCE, 'beamtalk 0.7.0-dev')).toBeUndefined();
+  expect(baselineUnavailable(CLUSTER_SEND_BASELINE_SINCE, 'beamtalk 0.6.0+build.7')).toMatch(/\(baseline 0\.6\.0\+build\.7 < 0\.7\.0\)$/);
+  // A version line that cannot be read: the baseline runs, and its own set-up decides.
+  expect(baselineUnavailable(CLUSTER_SEND_BASELINE_SINCE, 'beamtalk (unknown)')).toBeUndefined();
+});
+
+test('cluster.send is the only benchmark with a baseline floor', () => {
+  const src = readFileSync(join(ROOT, 'tests', 'bench', 'perf.test.ts'), 'utf8');
+  expect(src.match(/baselineSince:/g)).toHaveLength(1);
+  const cluster = src.slice(src.indexOf("benchmark: 'cluster.send'"));
+  expect(cluster.slice(0, cluster.indexOf('setup:'))).toContain('baselineSince: CLUSTER_SEND_BASELINE_SINCE');
 });
 
 test('runBenchmark interleaves, writes the record, and turns a breach into a performance red', async () => {

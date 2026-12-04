@@ -2069,7 +2069,8 @@ otp = ["min", "max"]
 [[test]]
 id = "bench/perf.test.ts::cluster.send: 1000 sync sends to an actor on another node"
 # Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
-# Red until https://linear.app/beamtalk/issue/BT-5408 ships (`rpc "Bench ..."`: Unknown class).
+# Its baseline is recorded unavailable while the baseline release predates BT-5408 (< 0.7.0):
+# lib/bench.ts CLUSTER_SEND_BASELINE_SINCE (owner decision on BT-5657, option a).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]

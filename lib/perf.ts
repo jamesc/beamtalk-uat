@@ -22,9 +22,10 @@ import { delimiter, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import { ToolchainInfo, type ThresholdsFile } from '../schemas/index.ts';
-import { buildRecord, loadThresholds, MEASURED_RUNS, measureInterleaved, resolveMultiplier, runnerClass, WARMUP_RUNS, type Benchmark, type Role } from './bench.ts';
+import { buildRecord, CLUSTER_SEND_BASELINE_SINCE, loadThresholds, MEASURED_RUNS, measureInterleaved, resolveMultiplier, runnerClass, WARMUP_RUNS, type Benchmark, type Role } from './bench.ts';
 import { annotateFailureClass } from './classify.ts';
 import { githubSource } from './github.ts';
+import { candidateVersion, compareSemver } from './registry.ts';
 import type { Uat } from './index.ts';
 import { findProcessesMentioning, Proc, run, sleep, type RunResult } from './proc.ts';
 import { runInPty, type PtyStep } from './pty.ts';
@@ -35,6 +36,8 @@ import { resolve } from './resolve.ts';
 import { parseSelector } from './selector.ts';
 import { hostTarget } from './targets.ts';
 import { installFromManifest, uatDir, useLocal } from './toolchain.ts';
+
+export { CLUSTER_SEND_BASELINE_SINCE };
 
 // ── the baseline install ───────────────────────────────────────────────────
 
@@ -226,6 +229,32 @@ export interface BenchSpec<C> {
   sample: (side: Side, ctx: C, iteration: number) => Promise<number>;
   /** Untimed tear-down per side; runs whatever happened. */
   teardown?: (side: Side, ctx: C) => Promise<void>;
+  /**
+   * The oldest baseline release this benchmark can be set up on, and why (BT-5657). A baseline
+   * older than `version` is not set up at all: the record says `unavailable: <reason>` and has no
+   * ratio. From `version` on, the baseline runs as normal. It never touches the candidate.
+   */
+  baselineSince?: { version: string; reason: string };
+}
+
+/**
+ * Why the baseline is unavailable under the floor `since` (a spec's `baselineSince`), or
+ * undefined when it runs: no floor, a baseline at or above it (by release number, so a
+ * pre-release of the floor counts), or a version line that cannot be read (then the baseline
+ * runs as normal and any failure is its own set-up's).
+ */
+export function baselineUnavailable(since: BenchSpec<unknown>['baselineSince'], versionLine: string): string | undefined {
+  if (!since) return undefined;
+  let version: string;
+  try {
+    version = candidateVersion(versionLine);
+  } catch {
+    return undefined;
+  }
+  // Only the release number counts: a 0.7.0 pre-release (edge, nightly, rc) is built from the
+  // same line as 0.7.0, so it is not "older than 0.7.0".
+  if (compareSemver(version.replace(/[-+].*$/, ''), since.version) >= 0) return undefined;
+  return `unavailable: ${since.reason} (baseline ${version} < ${since.version})`;
 }
 
 /**
@@ -299,8 +328,10 @@ export async function runBenchmark<C>(
   const target = hostTarget();
   const baselineFile = await loadBaseline();
   const candidate = await new Side(uat, 'candidate', uat.toolchain).init();
-  let baseline = 'toolchain' in baselineFile ? await new Side(uat, 'baseline', baselineFile.toolchain).init() : undefined;
   let baselineNote = 'none' in baselineFile ? baselineFile.none : undefined;
+  const unavailable = 'toolchain' in baselineFile ? baselineUnavailable(spec.baselineSince, baselineFile.toolchain.version) : undefined;
+  if (unavailable) baselineNote = unavailable;
+  let baseline = 'toolchain' in baselineFile && !unavailable ? await new Side(uat, 'baseline', baselineFile.toolchain).init() : undefined;
   const ctx = new Map<Role, C>();
 
   try {

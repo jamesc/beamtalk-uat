@@ -22,7 +22,7 @@ import { cp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test, writeSource, type StdioRpc } from '../../lib/index.ts';
-import { BENCH_TEST_TIMEOUT_MS, benchMicros, replTimings, runBenchmark, timed, waitForFewer, type Side } from '../../lib/perf.ts';
+import { BENCH_TEST_TIMEOUT_MS, CLUSTER_SEND_BASELINE_SINCE, benchMicros, replTimings, runBenchmark, timed, waitForFewer, type Side } from '../../lib/perf.ts';
 import { epmdPortEnv, waitForClient, waitForExit } from '../../lib/node.ts';
 import type { Proc } from '../../lib/proc.ts';
 import { deadProxyEnv } from '../../lib/registry.ts';
@@ -269,6 +269,8 @@ test('cluster.send: 1000 sync sends to an actor on another node', { tag: ['@perf
   await runBenchmark<Pair>(uat, info, {
     benchmark: 'cluster.send',
     measures: 'in-VM time on node A of 1000 sync sends to an actor it spawned on node B (two release instances, same host and cookie), via `rpc "Bench clusterSend"`',
+    // Owner decision on BT-5657 (option a): a baseline release without the BT-5408 fix cannot set up.
+    baselineSince: CLUSTER_SEND_BASELINE_SINCE,
     setup: async (side) => {
       const { rel: b } = await benchRelease(side, epmd, 'b');
       const procs: Array<[Release, Proc]> = [];
