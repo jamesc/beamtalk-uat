@@ -15,6 +15,9 @@
 // BT-5380: the artifacts are untrusted data. Only the names the trusted jobs upload are read
 // (lib/graduation.ts isGraduationArtifact), only regular files, and each is Zod-checked
 // (GateResultFile); anything else is skipped, so a forged or malformed file is never a green.
+// BT-5650: a name is not provenance either. A file is read only when its sha256 is the one the run's
+// `Gate result` job recorded for it (its `uat-provenance` notice, one per attempt, lib/provenance.ts);
+// a run with no record has no green. Reading the records failing fails this job (closed).
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,9 +25,11 @@ import { join } from 'node:path';
 import type { GateResult } from '../../lib/gate-result.ts';
 import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, isGraduationArtifact, mergeLegs, parseGateResultFile, type NightlyRun } from '../../lib/graduation.ts';
 import { ghGateRunsApi, securityHistory } from '../../lib/security-tie.ts';
+import { ghRecordsApi, readRecords } from '../../lib/provenance.ts';
 import { TARGETS_TOML } from '../../lib/targets.ts';
 
 const gh = (args: string[]) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+const records = ghRecordsApi(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat');
 
 interface RunRow {
   databaseId: number;
@@ -69,12 +74,19 @@ function nightlyHistory(limit: number): NightlyRun[] {
       if (row.conclusion === 'failure') history.push({ runId: row.databaseId, legs: [] });
       continue;
     }
+    // BT-5650: what the run's own `Gate result` jobs recorded, every attempt.
+    const { trusted, missing } = readRecords(records, row.databaseId, row.attempt);
+    if (missing.length) console.log(`::warning title=graduation::run ${row.databaseId}: no provenance record for attempt(s) ${missing.join(', ')}; their gate results are not read`);
     // `gh run download --pattern` writes one directory per artifact, named for it.
     const parts: GateResult[] = [];
     for (const art of readdirSync(dir, { withFileTypes: true })) {
       if (!art.isDirectory() || !isGraduationArtifact(art.name, row.attempt)) continue;
       for (const f of walk(join(dir, art.name))) {
         if (!f.endsWith('.json') || lstatSync(f).size > MAX_RESULT_BYTES) continue;
+        if (!trusted.recorded(art.name, join(dir, art.name), f, MAX_RESULT_BYTES)) {
+          console.log(`::warning title=graduation::run ${row.databaseId}: ${art.name}: a gate-result file is not one the run recorded; not read`);
+          continue;
+        }
         const res = parseGateResultFile(readFileSync(f, 'utf8'));
         if (res) parts.push(res);
         else console.log(`::warning title=graduation::run ${row.databaseId}: ${art.name}: a gate-result file does not match the schema; not read`);

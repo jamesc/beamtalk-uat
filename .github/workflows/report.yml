@@ -5,7 +5,8 @@
 # =================================
 # Reads the isolated J9 (and J3, BT-5317) jobs' artifacts AS DATA and never executes anything from them:
 # it runs this repository's own code (checked out here, not taken from an artifact),
-# which parses report.json and the j9/*.json records with Zod, computes each leg's gate
+# which parses report.json and the j9/*.json records with Zod (only the files whose sha256 the
+# leg's own canary job recorded, BT-5650: `provenance`), computes each leg's gate
 # result from targets.toml, writes the job summary and the gate-result files the
 # graduation bot reads, and (edge-hourly only) posts a commit status on jamesc/beamtalk.
 #
@@ -44,6 +45,10 @@ on:
         required: false
         type: string
         default: ''
+      provenance:
+        description: "BT-5650: j9.yml's outputs as JSON (toJSON(needs.j9.outputs)), each leg's recorded sha256s; a leg's files are read only when they match"
+        required: true
+        type: string
       marker:
         description: 'Upload an artifact with this name once every leg reported cleanly (edge-hourly "tested"); also records an attempt'
         required: false
@@ -61,6 +66,9 @@ on:
         value: ${{ jobs.report.outputs.verdict }}
       complete:
         value: ${{ jobs.report.outputs.complete }}
+      provenance:
+        description: 'BT-5650: the sha256s of the gate-result-j9 files this job uploads, for the gate result job to record'
+        value: ${{ jobs.report.outputs.provenance }}
 
 permissions: {}
 
@@ -74,6 +82,7 @@ jobs:
     outputs:
       verdict: ${{ steps.report.outputs.verdict }}
       complete: ${{ steps.report.outputs.complete }}
+      provenance: ${{ steps.report.outputs.provenance }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -101,6 +110,8 @@ jobs:
           BEAMTALK_UAT_TAG: ${{ inputs.tag }}
           # The candidate commit, so triage can tell whether a linked issue's fix is in it (BT-5599).
           BEAMTALK_UAT_SHA: ${{ inputs.status-ref }}
+          # BT-5650: a leg's files are read only on the sha256s its own canary job recorded.
+          PROVENANCE: ${{ inputs.provenance }}
         run: npx tsx scripts/j9-report.ts
 
       # triage.yml (BT-5309) files Bugs from `report-*` artifacts: one per J9 target, shaped

@@ -60,7 +60,7 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
       toolchain_sha256: ${{ steps.resolve.outputs.toolchain_sha256 }}
-      already_tested: ${{ steps.seen.outputs.cache-hit == 'true' }}
+      already_tested: ${{ steps.seen.outputs.hit == 'true' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -86,19 +86,21 @@ jobs:
           FAST_SHARDS: ${{ inputs.shards }}
         run: npx tsx scripts/resolve.ts
 
-      # Once per build: a marker cache entry keyed by the target archive's sha256 is
-      # saved when a run finishes; a later run of the same bytes finds it and stops.
+      # Once per build: a marker ARTIFACT named for the target archive's sha256 is uploaded when a
+      # run finishes; a later run of the same bytes finds it and stops. BT-5650: not a cache entry
+      # (its key is predictable, and a job running third-party code in another run on main could
+      # save it first): the marker counts only when a run of THIS run's workflow on main uploaded
+      # it (lib/fast-set-marker.ts). A lookup that fails is a miss: the build is tested again.
       - name: Was this build already run?
         id: seen
         if: inputs.once_per_build && steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .fast-set-ran
-          key: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ steps.resolve.outputs.toolchain_sha256 }}
-          lookup-only: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MARKER: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ steps.resolve.outputs.toolchain_sha256 }}
+        run: npx tsx scripts/fast-set-marker.ts
 
       - name: Upload the run's artifact
-        if: steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true' && steps.seen.outputs.cache-hit != 'true'
+        if: steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true' && steps.seen.outputs.hit != 'true'
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
@@ -231,13 +233,16 @@ jobs:
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
           TOOLCHAIN_SHA256: ${{ needs.resolve.outputs.toolchain_sha256 }}
-        run: echo "$TAG $TOOLCHAIN_SHA256" > .fast-set-ran
-      - name: Save the marker
+        run: echo "$TAG $TOOLCHAIN_SHA256" > fast-set-ran.txt
+      # BT-5650: an artifact of this run (lib/fast-set-marker.ts), not a cache entry.
+      - name: Record the marker
         if: inputs.once_per_build && (needs.gate.result == 'success' || needs.gate.result == 'failure')
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          path: .fast-set-ran
-          key: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ needs.resolve.outputs.toolchain_sha256 }}
+          name: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ needs.resolve.outputs.toolchain_sha256 }}
+          path: fast-set-ran.txt
+          retention-days: 30
+          if-no-files-found: error
 
       # BT-5716: the fast set's verdict, from the legs' raw reports, in this job (not a leg that
       # ran the candidate), against this checkout's targets.toml: every blocking @fast test that

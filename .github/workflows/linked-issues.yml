@@ -33,6 +33,8 @@ concurrency:
 permissions:
   contents: read
   actions: read
+  # BT-5650: the gate runs' provenance records (their `Gate result` job's annotation).
+  checks: read
 
 jobs:
   linked-issues:

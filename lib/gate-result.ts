@@ -283,6 +283,12 @@ export interface RunInputs {
    * report holds at all (any status); `0` is a red (BT-5716), unset is not checked.
    */
   found: Array<PlannedLeg & { attempt: number; result: LegResultFile | null; ran?: number }>;
+  /**
+   * BT-5650: reports that were not read because no trusted step recorded them (a file uploaded under
+   * a leg's name by another job), and provenance that could not be read. Each is `inconclusive`:
+   * never a result, never a green.
+   */
+  untrusted?: string[];
   /** J9: whether the run had J9 legs, the J9 report job's result and its verdict output. */
   j9?: { job: string; verdict: string };
   /** Perf (BT-5321): set when the run had perf legs; perf.yml's result and its report's verdict. */
@@ -369,6 +375,7 @@ export function runVerdict(i: RunInputs): RunVerdict {
   for (const leg of i.planned) {
     if (!newest.has(legName(leg))) inconclusive.push(`${legName(leg)}: no gate result (the leg crashed, timed out or was cancelled)`);
   }
+  for (const u of i.untrusted ?? []) inconclusive.push(`provenance: ${u}`);
 
   if (i.completeness) {
     const { targets, dirs, exclude, listed } = i.completeness;

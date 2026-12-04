@@ -361,7 +361,8 @@ test('status.yml: main only, the run token alone, read-only but for issues, no t
   expect(code).toMatch(/schedule:\n\s+- cron: /);
   expect(code).toMatch(/^permissions: \{\}$/m);
   const perms = /\n    permissions:\n((?: {6}\S.*\n)+)/.exec(code)![1]!.trim().split('\n').map((l) => l.trim()).sort();
-  expect(perms).toEqual(['actions: read', 'contents: read', 'issues: write']);
+  // BT-5650: checks: read, for the gate runs' provenance records (lib/provenance.ts).
+  expect(perms).toEqual(['actions: read', 'checks: read', 'contents: read', 'issues: write']);
   expect(code).not.toMatch(/secrets\./);
   expect(code).toContain("github.ref == 'refs/heads/main'");
   expect(code).not.toMatch(/playwright test|upload-artifact|download-artifact|actions\/cache/);

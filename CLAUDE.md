@@ -238,15 +238,31 @@ decision 2026-12-01). So:
   - report.yml and perf.yml's report job Zod-check every report and record
     (`schemas/playwright-report.ts`, `lib/untrusted.ts`) and never execute them;
   - graduate.yml reads only the `gate-result-*` names that trusted jobs upload, for an attempt
-    the run reached, Zod-checked (`isGraduationArtifact`, `GateResultFile`);
+    the run reached, Zod-checked (`isGraduationArtifact`, `GateResultFile`), and only the files the
+    run's `Gate result` job recorded (BT-5650);
   - the gate's `result` job ignores a leg result named for a later attempt than the run's;
   - edge-hourly counts only the markers its own runs uploaded;
+  - fast-set.yml's once-per-build marker is an artifact that counts only when a run of the same
+    caller workflow on main uploaded it, never a cache entry (BT-5650, `lib/fast-set-marker.ts`);
   - no workflow restores an OTP cache.
 
-  A schema proves the shape of a file, not who uploaded it. On macOS and Windows, a job running
-  third-party code could still upload a well-formed file under a trusted name. That stays a
-  residual risk until the dedicated user covers those targets. Never add a consumer that
-  executes, sources or trusts one of these artifacts or caches.
+  A schema proves the shape of a file, not who uploaded it, and on macOS and Windows a job running
+  third-party code can still upload a well-formed file under any name. So since BT-5650 the gate's
+  `result` job, report.yml, perf.yml's report job, graduate.yml, the linked-issues check and the
+  status page read a leg's or report job's files on their **provenance**
+  (`lib/provenance.ts`), never their name: each producing leg records the sha256 of what it uploads
+  as its job's `p<matrix.slot>` output, in a step after the tests; J9 and perf run their Linux legs
+  in an isolated job of their own, so a macOS or Windows job cannot write the outputs that vouch for
+  them; and the gate's `result` job records what it read and uploads as one `uat-provenance` notice
+  on its own job, which later attempts, graduate.yml, the linked-issues check and the status page
+  read. A file with no matching digest is absent (`inconclusive`, never `success` or a green night).
+  What a macOS or Windows leg records about its OWN files stays the residual risk until the
+  dedicated user covers those targets. Not yet provenance-checked (BT-5766): handshake.yml's
+  `handshake-input-*`, the manifest and resolve bundle artifacts, and triage.yml's `report-*`
+  (Zod-checked; a forged one can only file or comment). fast-set.yml, pr-gate.yml and ci.yml's
+  perf check read by name on purpose: their runs hold no job that runs third-party code as the
+  runner user. Never add a consumer that executes, sources or trusts one
+  of these artifacts or caches, or one that reads an artifact without checking its provenance.
 
 **Adversarial tests that point the toolchain at a malicious registry or index entry**
 (BT-5319) are isolated the same way, one TEST at a time rather than one file:

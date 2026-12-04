@@ -36,6 +36,7 @@ permissions:
   contents: write
   pull-requests: write
   actions: read
+  checks: read # the gate runs' provenance records (their annotations, BT-5650)
 
 jobs:
   graduate:
