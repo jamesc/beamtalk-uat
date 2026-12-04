@@ -60,6 +60,8 @@ jobs:
       contents: read
     outputs:
       artifact: uat-pr-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      # BT-5766: the sha256 of the bundle's manifest.json; every leg checks its download against it.
+      manifest_sha256: ${{ steps.resolve.outputs.manifest_sha256 }}
       matrix: ${{ steps.resolve.outputs.matrix }}
       version: ${{ steps.resolve.outputs.version }}
     steps:
@@ -130,6 +132,8 @@ jobs:
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     env:
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      # BT-5766: install-toolchain checks the bundle against the resolve job's digest first.
+      BEAMTALK_UAT_MANIFEST_SHA256: ${{ needs.resolve.outputs.manifest_sha256 }}
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
       BEAMTALK_UAT_LEG: pr-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
       BEAMTALK_UAT_TARGET: ${{ matrix.target }}

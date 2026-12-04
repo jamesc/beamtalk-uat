@@ -31,6 +31,17 @@
 //                 J9_PROVENANCE and PERF_PROVENANCE (the J9 and perf report jobs' gate-result files).
 //                 fast-set.yml and pr-gate.yml leave it unset: their runs hold no third-party job.
 //   PROVENANCE_RECORDS_FILE   test only: a JSON {attempt: record} used instead of the API
+//   BT-5766, recorded with the rest (REQUIRE_PROVENANCE):
+//     PROVENANCE's `r<slot>` outputs   each leg's `report-*` triage files (test-results/report.json,
+//                 gate-result.json), only for that leg's own artifact name; triage.yml reads them on it
+//     J9_TRIAGE_PROVENANCE / PERF_TRIAGE_PROVENANCE   the J9 and perf report jobs' `report-j9-*` and
+//                 `report-perf-*` triage files (a JSON list of entries, from their own outputs)
+//     BUNDLE_ARTIFACT, MANIFEST_ARTIFACT, MANIFEST_SHA256   the resolve job's bundle and manifest
+//                 artifact names and its sha256 of manifest.json (its outputs): what promote.yml reads
+//   HANDSHAKE_OUT   set for a beamtalk-artifact dispatch: write <dir>/handshake.json (the trigger,
+//                 HANDSHAKE_EVENT; the payload, HANDSHAKE_PAYLOAD; and the result) for handshake.yml,
+//                 and record its sha256 as `handshake-input-<attempt>`. handshake.yml reads it only
+//                 on that record (lib/provenance.ts verifiedHandshakeInput).
 //
 // Writes `result` to GITHUB_OUTPUT (success, failure, inconclusive, or superseded / skipped
 // when there is nothing to decide) and verdict.json, and exits 0: the workflow's next step
@@ -41,7 +52,8 @@ import { join } from 'node:path';
 import { writeOutput } from '../lib/gh-output.ts';
 import { legResultArtifact, runVerdict } from '../lib/gate-result.ts';
 import { listedIds, loadLegReports, toFound, type MatrixLegIn } from '../lib/leg-reports.ts';
-import { ghRecordsApi, ProvenanceEntry, ProvenanceRecord, readRecords, recordCommands, slotEntries, Trusted, digestTree, RECORD_JOB, type RecordsApi } from '../lib/provenance.ts';
+import { z } from 'zod';
+import { ghRecordsApi, handshakeArtifact, HANDSHAKE_FILE, ProvenanceEntry, ProvenanceRecord, readRecords, recordCommands, sha256, slotEntries, Trusted, digestTree, RECORD_JOB, type RecordsApi } from '../lib/provenance.ts';
 import { parseReportArtifact } from '../lib/leg-reports.ts';
 import { TargetName } from '../schemas/index.ts';
 import { GATED_PROJECTS, ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../lib/targets.ts';
@@ -54,10 +66,78 @@ function summary(md: string): void {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`);
 }
 
+// BT-5650, BT-5766: which leg reports are the legs' own, and what this job records.
+const requireProvenance = process.env.REQUIRE_PROVENANCE === 'true';
+const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT || NaN);
+const warn = (m: string) => console.log(`::warning title=gate result::${m.replace(/[\r\n]+/g, ' ')}`);
+/** What this attempt's record holds, besides the leg reports it read (added below). */
+const recorded: ProvenanceEntry[] = [];
+
+/**
+ * BT-5766: write the handshake input (a beamtalk-artifact dispatch only), then print this attempt's
+ * record (`entries` and the handshake input), then set the result. The record is printed last, so it
+ * covers everything this job uploads.
+ */
+function finish(result: string, entries: ProvenanceEntry[]): void {
+  const out = process.env.HANDSHAKE_OUT;
+  if (out) {
+    mkdirSync(out, { recursive: true });
+    let payload: unknown = null;
+    try {
+      payload = JSON.parse(process.env.HANDSHAKE_PAYLOAD || 'null');
+    } catch {
+      warn('HANDSHAKE_PAYLOAD is not JSON; the handshake input carries none (handshake.yml then sends nothing and fails)');
+    }
+    const text = `${JSON.stringify({ event_name: process.env.HANDSHAKE_EVENT ?? '', action: 'beamtalk-artifact', result, payload }, null, 2)}\n`;
+    writeFileSync(join(out, HANDSHAKE_FILE), text);
+    console.log(text);
+    if (Number.isInteger(runAttempt)) entries.push(ProvenanceEntry.parse({ artifact: handshakeArtifact(runAttempt), files: { [HANDSHAKE_FILE]: sha256(text) } }));
+  }
+  // Several notices when it is large: the runner cuts one at 4096 characters (lib/provenance.ts).
+  // A record that cannot be printed is no record: later readers trust nothing of this attempt.
+  if (requireProvenance && Number.isInteger(runAttempt)) {
+    try {
+      for (const c of recordCommands(ProvenanceRecord.parse({ run_attempt: runAttempt, entries }))) console.log(c);
+    } catch (e) {
+      warn(`no provenance record for this attempt: ${(e as Error).message.split('\n')[0]}`);
+    }
+  }
+  output('result', result);
+}
+
+/** One entry from a trusted job's output, only when it names an artifact `ok` accepts. */
+function entriesFrom(env: string, ok: (artifact: string) => boolean): ProvenanceEntry[] {
+  const raw = process.env[env];
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    const list = z.array(ProvenanceEntry).max(64).parse(Array.isArray(parsed) ? parsed : [parsed]);
+    return list.filter((e) => ok(e.artifact) || (warn(`${env} names ${e.artifact}; not recorded`), false));
+  } catch {
+    warn(`${env} is not a list of provenance entries; not recorded`);
+    return [];
+  }
+}
+const upTo = (re: RegExp) => (artifact: string) => {
+  const m = re.exec(artifact);
+  return !!m && Number.isInteger(runAttempt) && Number(m[1]) >= 1 && Number(m[1]) <= runAttempt;
+};
+
+// The resolve job's bundle and manifest (its outputs): what promote.yml reads, recorded so it can
+// one day check the manifest it downloads against this job's record (README § Provenance).
+const pin = process.env.MANIFEST_SHA256 ?? '';
+if (requireProvenance && /^[0-9a-f]{64}$/.test(pin)) {
+  for (const env of ['BUNDLE_ARTIFACT', 'MANIFEST_ARTIFACT'] as const) {
+    const name = process.env[env] ?? '';
+    if (/^beamtalk-(artifact|manifest)-\d+-\d+$/.test(name)) recorded.push({ artifact: name, files: { 'manifest.json': pin } });
+    else if (name) warn(`${env} ${JSON.stringify(name)} is not a resolve artifact name; not recorded`);
+  }
+}
+
 if (process.env.SUPERSEDED === 'true' || process.env.SKIPPED === 'true') {
   const r = process.env.SUPERSEDED === 'true' ? 'superseded' : 'skipped';
   summary(r === 'superseded' ? 'superseded: the release moved on; this run is cancelled and files nothing' : 'skipped: the rolling release is not published yet');
-  output('result', r);
+  finish(r, recorded);
   process.exit(0);
 }
 
@@ -75,12 +155,7 @@ const planned: MatrixLegIn[] = matrix.include.map((l) => ({
 const targets = loadTargets();
 const dirs = [...GATED_PROJECTS];
 const exclude = Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`).concat(isolatedExclusions(targets));
-// BT-5380: no leg uploads a report for an attempt this run has not reached.
-const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT || NaN);
-const warn = (m: string) => console.log(`::warning title=gate result::${m.replace(/[\r\n]+/g, ' ')}`);
-
-// BT-5650: which leg reports are the legs' own.
-const requireProvenance = process.env.REQUIRE_PROVENANCE === 'true';
+// BT-5380: no leg uploads a report for an attempt this run has not reached (runAttempt, above).
 const trusted = new Trusted();
 const slotTrusted: ProvenanceEntry[] = [];
 const untrusted: string[] = [];
@@ -99,6 +174,21 @@ if (requireProvenance) {
     trusted.add(e);
     slotTrusted.push(e);
   }
+  // BT-5766: each leg's `report-*` triage files (its `r<slot>` output), for its own name only.
+  const reports = slotEntries(process.env.PROVENANCE, warn, 'r');
+  for (const leg of matrix.include) {
+    if (leg.slot === undefined) continue;
+    const e = reports.get(Number(leg.slot));
+    if (!e) continue;
+    const m = /^report-(.+)-otp(\d+)-(\d+)-(\d+)$/.exec(e.artifact);
+    if (!m || m[1] !== leg.target || Number(m[2]) !== Number(leg.otp) || Number(m[3]) !== Number(leg.shard) || !(Number(m[4]) >= 1 && Number(m[4]) <= runAttempt)) {
+      warn(`provenance output r${leg.slot} names ${e.artifact}, not the report bundle of its leg; not recorded`);
+      continue;
+    }
+    recorded.push(e);
+  }
+  recorded.push(...entriesFrom('J9_TRIAGE_PROVENANCE', upTo(/^report-j9-[a-z0-9_]+(?:-[a-z0-9_]+)*-(\d+)$/)));
+  recorded.push(...entriesFrom('PERF_TRIAGE_PROVENANCE', upTo(/^report-perf-[a-z0-9_]+(?:-[a-z0-9_]+)*-(\d+)$/)));
   // An earlier attempt's reports: that attempt's own record (its re-run legs' outputs are gone).
   if (Number.isInteger(runAttempt) && runAttempt > 1) {
     const runId = Number(process.env.GITHUB_RUN_ID);
@@ -157,8 +247,10 @@ if (process.env.RESULTS_OUT) {
 
 // BT-5650: this attempt's record, as one notice on this job: the reports it read on the legs'
 // outputs, the gate results it uploads, and the J9 and perf report jobs' (their own outputs).
+// BT-5766: with the triage inputs, the resolve artifacts and the handshake input (`finish`).
+const entries: ProvenanceEntry[] = [];
 if (requireProvenance && Number.isInteger(runAttempt)) {
-  const entries: ProvenanceEntry[] = [...slotTrusted];
+  entries.push(...slotTrusted);
   if (process.env.RESULTS_OUT) entries.push(digestTree(process.env.RESULTS_OUT, `gate-result-verdict-${runAttempt}`, /^[^/]+\.json$/));
   for (const [env, artifact] of [['J9_PROVENANCE', 'gate-result-j9'], ['PERF_PROVENANCE', 'gate-result-perf']] as const) {
     const raw = process.env[env];
@@ -171,13 +263,7 @@ if (requireProvenance && Number.isInteger(runAttempt)) {
       warn(`${env} is not a provenance entry; not recorded`);
     }
   }
-  // Several notices when it is large: the runner cuts one at 4096 characters (lib/provenance.ts).
-  // A record that cannot be printed is no record: later readers trust nothing of this attempt.
-  try {
-    for (const c of recordCommands(ProvenanceRecord.parse({ run_attempt: runAttempt, entries }))) console.log(c);
-  } catch (e) {
-    warn(`no provenance record for this attempt: ${(e as Error).message.split('\n')[0]}`);
-  }
+  entries.push(...recorded);
 }
 
 const v = runVerdict({
@@ -201,4 +287,4 @@ summary(
     ...v.inconclusive.map((f) => `- ⚠️ ${md(f)}`),
   ].join('\n'),
 );
-output('result', v.result);
+finish(v.result, entries);

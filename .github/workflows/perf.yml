@@ -46,8 +46,17 @@ on:
         description: "The run's resolve artifact (toolchain archives + manifest.json)"
         required: true
         type: string
+      manifest-sha256:
+        description: "BT-5766: the resolve job's sha256 of the artifact's manifest.json (the legs refuse any other bundle)"
+        required: true
+        type: string
       baseline-artifact:
         description: "The previous stable release, resolved by the resolve job (empty: no baseline)"
+        required: false
+        type: string
+        default: ''
+      baseline-manifest-sha256:
+        description: "BT-5766: the resolve job's sha256 of the baseline's manifest.json (required with a baseline)"
         required: false
         type: string
         default: ''
@@ -78,6 +87,9 @@ on:
       provenance:
         description: 'BT-5650: the sha256s of the gate-result-perf files the report job uploads'
         value: ${{ jobs.report.outputs.provenance }}
+      triage_provenance:
+        description: 'BT-5766: the sha256s of the report-perf-* triage files the report job uploads (a JSON list), for the gate result job to record'
+        value: ${{ jobs.report.outputs.triage_provenance }}
 
 permissions: {}
 
@@ -128,7 +140,10 @@ jobs:
       p7: ${{ matrix.slot == 7 && steps.provenance.outputs.entry || '' }}
     env: &perf-env
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      # BT-5766: install-toolchain checks the bundle against the resolve job's digest first.
+      BEAMTALK_UAT_MANIFEST_SHA256: ${{ inputs.manifest-sha256 }}
       BEAMTALK_UAT_BASELINE_DIR: ${{ github.workspace }}/baseline
+      BEAMTALK_UAT_BASELINE_MANIFEST_SHA256: ${{ inputs.baseline-manifest-sha256 }}
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
       BEAMTALK_UAT_LEG: perf-${{ matrix.target }}-otp${{ matrix.otp }}
       # lib/perf-report.ts CI_RUNNER_CLASS: the report judges with the same class.
@@ -275,6 +290,7 @@ jobs:
       verdict: ${{ steps.report.outputs.verdict }}
       complete: ${{ steps.report.outputs.complete }}
       provenance: ${{ steps.report.outputs.provenance }}
+      triage_provenance: ${{ steps.report.outputs.triage_provenance }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:

@@ -5,6 +5,7 @@
 // Bugs, once per fingerprint.
 //
 //   tsx scripts/triage/run.ts --dir <downloaded report-* artifacts> --run-id N --attempt N
+//        [--workflow <the run's workflow name>: BT-5766, read the bundles on the run's records]
 //        [--conclusion failure|success] [--out triage-out] [--priority 1-4] [--dry-run] [--targets targets.toml]
 //   tsx scripts/triage/run.ts --post-analysis <analysis.json> --input <analysis-input.json> --run-id N
 //        (BT-5717: the agent's notes as validated data, re-validated here; see lib/triage-analysis.ts)
@@ -41,7 +42,8 @@ import {
   malformedLegRed,
 } from '../../lib/triage.ts';
 import { AnalysisInputs, AnalysisNotes, askedFingerprints, validateNotes, type AnalysisInput } from '../../lib/triage-analysis.ts';
-import { loadLegs } from '../../lib/triage-input.ts';
+import { loadLegs, triageNeedsProvenance } from '../../lib/triage-input.ts';
+import { ghRecordsApi, readRecords, type Trusted } from '../../lib/provenance.ts';
 import { commitLookup, githubTracker } from './github.ts';
 import { linearClient } from './linear.ts';
 
@@ -109,7 +111,18 @@ async function main(): Promise<void> {
   const repo = process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat';
   const runUrl = `https://github.com/${repo}/actions/runs/${runId}`;
 
-  const { legs, bad } = loadLegs(arg('dir') ?? 'triage-in');
+  // BT-5766: a run of a workflow that holds a job running third-party code as the runner user (the
+  // Gate) is read only on its records: a `report-*` bundle no record vouches for is a malformed leg.
+  // triage.yml always passes --workflow (an unknown or empty name requires the records); without it
+  // (a local --dry-run over downloaded artifacts) the bundles are read by name.
+  const workflow = arg('workflow');
+  let trusted: Trusted | undefined;
+  if (workflow !== undefined && triageNeedsProvenance(workflow)) {
+    const { trusted: t, missing } = readRecords(ghRecordsApi(repo), runId, attempt);
+    for (const a of missing) console.log(`::warning title=triage::attempt ${a} of run ${runId} has no provenance record; its report bundles are not read`);
+    trusted = t;
+  }
+  const { legs, bad } = loadLegs(arg('dir') ?? 'triage-in', trusted);
   const targets = arg('targets') ? parseTargets(readFileSync(arg('targets')!, 'utf8')) : loadTargets();
   const latest = Math.max(attempt, ...legs.map((l) => l.attempt));
   let reds: Red[] = legs.flatMap((l) => [...extractReds(l.report, targets, l.leg, l.attempt), ...legProblemReds({ ...l.leg, blocking_not_run: l.leg.blocking_not_run }, l.attempt)]);

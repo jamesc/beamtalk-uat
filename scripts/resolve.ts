@@ -38,9 +38,11 @@
  * one leg per target (J1 unflagged), and there are no J9 legs.
  */
 import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { writeOutput } from '../lib/gh-output.ts';
-import { withSlots } from '../lib/provenance.ts';
+import { sha256, withSlots } from '../lib/provenance.ts';
 import { GIT_SAFE } from '../lib/canary.ts';
 import { lsRemoteHead, registrySource } from '../lib/registry.ts';
 import { githubSource } from '../lib/github.ts';
@@ -65,6 +67,12 @@ import {
 
 function output(k: string, v: string): void {
   writeOutput(k, v);
+}
+
+/** The sha256 of `dir`/manifest.json, or '' when there is none (no baseline was resolved). */
+function manifestDigest(dir: string): string {
+  const f = join(dir, 'manifest.json');
+  return existsSync(f) ? sha256(readFileSync(f)) : '';
 }
 
 async function main(): Promise<void> {
@@ -102,6 +110,9 @@ async function main(): Promise<void> {
     // BT-5650: each leg's slot names the job output its provenance step writes (lib/provenance.ts).
     const matrix = withSlots(fast ? buildFastMatrix(manifest, fast) : postPromotion ? buildPostPromotionMatrix(manifest) : buildMatrix(manifest), 'gate');
     output('superseded', 'false');
+    // BT-5766: the sha256 of the bundle's manifest.json. A job output, which no other job can set:
+    // every leg checks the bundle it downloads against it (lib/provenance.ts verifyBundle).
+    output('manifest_sha256', manifestDigest(outDir));
     if (fast) {
       const archive = manifest.toolchains[fast.target];
       output('toolchain_sha256', archive ? manifest.assets[archive]!.sha256 : '');
@@ -143,6 +154,8 @@ async function main(): Promise<void> {
     output('perf_matrix', JSON.stringify({ include: perf }));
     output('perf', perf.length ? 'true' : 'false');
     output('perf_baseline', perf.length ? await resolveBaseline(manifest.version) : '');
+    // BT-5766: the perf baseline's manifest digest, as for the candidate's (above).
+    output('baseline_manifest_sha256', manifestDigest(process.env.BASELINE_DIR || 'baseline'));
     if (manifest.unverified.length) {
       console.log(`::warning::no independent sha256 for: ${manifest.unverified.join(', ')}`);
     }

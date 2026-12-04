@@ -69,6 +69,9 @@ on:
       provenance:
         description: 'BT-5650: the sha256s of the gate-result-j9 files this job uploads, for the gate result job to record'
         value: ${{ jobs.report.outputs.provenance }}
+      triage_provenance:
+        description: 'BT-5766: the sha256s of the report-j9-* triage files the report job uploads (a JSON list), for the gate result job to record'
+        value: ${{ jobs.report.outputs.triage_provenance }}
 
 permissions: {}
 
@@ -83,6 +86,7 @@ jobs:
       verdict: ${{ steps.report.outputs.verdict }}
       complete: ${{ steps.report.outputs.complete }}
       provenance: ${{ steps.report.outputs.provenance }}
+      triage_provenance: ${{ steps.report.outputs.triage_provenance }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:

@@ -32,7 +32,8 @@
 # permission). Absent: each step skips with a notice.
 #
 # Only this repository's own code runs here (workflow_run runs the default branch's copy of
-# this file). The Gate run's handshake-input artifact is read as data and Zod-checked.
+# this file). The Gate run's handshake-input artifact is read as data and Zod-checked, and only on
+# the sha256 its attempt's `Gate result` job recorded (BT-5766, lib/provenance.ts).
 
 name: Handshake
 
@@ -64,7 +65,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read # the Gate run's handshake-input artifact
+      actions: read # the Gate run's handshake-input artifact; list an attempt's jobs (BT-5766)
+      checks: read # read that attempt's provenance record (its Gate result job's annotation, BT-5766)
     env:
       RUN_ID: ${{ github.event.workflow_run.id }}
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
@@ -90,7 +92,7 @@ jobs:
         run: npx tsx scripts/handshake-lookup.ts
 
       - name: Download the run's handshake input
-        id: input
+        id: download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FOUND: ${{ steps.lookup.outputs.found }}
@@ -105,6 +107,18 @@ jobs:
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "handshake-input-${FOUND_ATTEMPT}" --dir handshake-in
           echo "using handshake-input-${FOUND_ATTEMPT}"
           echo "found=true" >> "$GITHUB_OUTPUT"
+
+      # BT-5766: the input counts only when the sha256 of its handshake.json is on that attempt's
+      # `uat-provenance` record (the notice of its `Gate result` job, which no other job can write).
+      # Anything else is a red run that sends nothing: the input is never trusted for its name.
+      - name: Check the handshake input against its attempt's provenance record
+        id: input
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FOUND: ${{ steps.download.outputs.found }}
+          FOUND_ATTEMPT: ${{ steps.lookup.outputs.attempt }}
+          HANDSHAKE_DIR: handshake-in
+        run: npx tsx scripts/handshake-input.ts
 
       # BT-5433: the candidate's security results, tied by its sha. For a candidate's run, the
       # newest record for its sha (none: `inconclusive` once a security test is blocking). For a

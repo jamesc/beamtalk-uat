@@ -115,6 +115,10 @@ jobs:
       # The run artifact is named for RESOLVE's attempt: a re-run of failed jobs keeps this
       # job's outputs from the attempt that made the artifact (BT-5314).
       artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      # BT-5766: the sha256 of the bundle's manifest.json; every leg checks its download against it,
+      # and the result job records it for both artifacts (the bundle and the manifest alone).
+      manifest_sha256: ${{ steps.resolve.outputs.manifest_sha256 }}
+      manifest_artifact: beamtalk-manifest-${{ github.run_id }}-${{ github.run_attempt }}
       superseded: ${{ steps.resolve.outputs.superseded }}
       skipped: ${{ steps.resolve.outputs.skipped }}
       matrix: ${{ steps.resolve.outputs.matrix }}
@@ -129,6 +133,7 @@ jobs:
       perf: ${{ steps.resolve.outputs.perf }}
       perf_matrix: ${{ steps.resolve.outputs.perf_matrix }}
       perf_baseline: ${{ steps.resolve.outputs.perf_baseline }}
+      baseline_manifest_sha256: ${{ steps.resolve.outputs.baseline_manifest_sha256 }}
       baseline_artifact: beamtalk-baseline-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
@@ -258,8 +263,61 @@ jobs:
       p45: ${{ matrix.slot == 45 && steps.provenance.outputs.entry || '' }}
       p46: ${{ matrix.slot == 46 && steps.provenance.outputs.entry || '' }}
       p47: ${{ matrix.slot == 47 && steps.provenance.outputs.entry || '' }}
+      # BT-5766: the sha256 of the two files triage.yml reads from this leg's `report-*` bundle
+      # (test-results/report.json and gate-result.json), one `r<slot>` per matrix slot like `p<slot>`.
+      # The result job records them; triage reads a `report-*` bundle only on that record.
+      r0: ${{ matrix.slot == 0 && steps.provenance-report.outputs.entry || '' }}
+      r1: ${{ matrix.slot == 1 && steps.provenance-report.outputs.entry || '' }}
+      r2: ${{ matrix.slot == 2 && steps.provenance-report.outputs.entry || '' }}
+      r3: ${{ matrix.slot == 3 && steps.provenance-report.outputs.entry || '' }}
+      r4: ${{ matrix.slot == 4 && steps.provenance-report.outputs.entry || '' }}
+      r5: ${{ matrix.slot == 5 && steps.provenance-report.outputs.entry || '' }}
+      r6: ${{ matrix.slot == 6 && steps.provenance-report.outputs.entry || '' }}
+      r7: ${{ matrix.slot == 7 && steps.provenance-report.outputs.entry || '' }}
+      r8: ${{ matrix.slot == 8 && steps.provenance-report.outputs.entry || '' }}
+      r9: ${{ matrix.slot == 9 && steps.provenance-report.outputs.entry || '' }}
+      r10: ${{ matrix.slot == 10 && steps.provenance-report.outputs.entry || '' }}
+      r11: ${{ matrix.slot == 11 && steps.provenance-report.outputs.entry || '' }}
+      r12: ${{ matrix.slot == 12 && steps.provenance-report.outputs.entry || '' }}
+      r13: ${{ matrix.slot == 13 && steps.provenance-report.outputs.entry || '' }}
+      r14: ${{ matrix.slot == 14 && steps.provenance-report.outputs.entry || '' }}
+      r15: ${{ matrix.slot == 15 && steps.provenance-report.outputs.entry || '' }}
+      r16: ${{ matrix.slot == 16 && steps.provenance-report.outputs.entry || '' }}
+      r17: ${{ matrix.slot == 17 && steps.provenance-report.outputs.entry || '' }}
+      r18: ${{ matrix.slot == 18 && steps.provenance-report.outputs.entry || '' }}
+      r19: ${{ matrix.slot == 19 && steps.provenance-report.outputs.entry || '' }}
+      r20: ${{ matrix.slot == 20 && steps.provenance-report.outputs.entry || '' }}
+      r21: ${{ matrix.slot == 21 && steps.provenance-report.outputs.entry || '' }}
+      r22: ${{ matrix.slot == 22 && steps.provenance-report.outputs.entry || '' }}
+      r23: ${{ matrix.slot == 23 && steps.provenance-report.outputs.entry || '' }}
+      r24: ${{ matrix.slot == 24 && steps.provenance-report.outputs.entry || '' }}
+      r25: ${{ matrix.slot == 25 && steps.provenance-report.outputs.entry || '' }}
+      r26: ${{ matrix.slot == 26 && steps.provenance-report.outputs.entry || '' }}
+      r27: ${{ matrix.slot == 27 && steps.provenance-report.outputs.entry || '' }}
+      r28: ${{ matrix.slot == 28 && steps.provenance-report.outputs.entry || '' }}
+      r29: ${{ matrix.slot == 29 && steps.provenance-report.outputs.entry || '' }}
+      r30: ${{ matrix.slot == 30 && steps.provenance-report.outputs.entry || '' }}
+      r31: ${{ matrix.slot == 31 && steps.provenance-report.outputs.entry || '' }}
+      r32: ${{ matrix.slot == 32 && steps.provenance-report.outputs.entry || '' }}
+      r33: ${{ matrix.slot == 33 && steps.provenance-report.outputs.entry || '' }}
+      r34: ${{ matrix.slot == 34 && steps.provenance-report.outputs.entry || '' }}
+      r35: ${{ matrix.slot == 35 && steps.provenance-report.outputs.entry || '' }}
+      r36: ${{ matrix.slot == 36 && steps.provenance-report.outputs.entry || '' }}
+      r37: ${{ matrix.slot == 37 && steps.provenance-report.outputs.entry || '' }}
+      r38: ${{ matrix.slot == 38 && steps.provenance-report.outputs.entry || '' }}
+      r39: ${{ matrix.slot == 39 && steps.provenance-report.outputs.entry || '' }}
+      r40: ${{ matrix.slot == 40 && steps.provenance-report.outputs.entry || '' }}
+      r41: ${{ matrix.slot == 41 && steps.provenance-report.outputs.entry || '' }}
+      r42: ${{ matrix.slot == 42 && steps.provenance-report.outputs.entry || '' }}
+      r43: ${{ matrix.slot == 43 && steps.provenance-report.outputs.entry || '' }}
+      r44: ${{ matrix.slot == 44 && steps.provenance-report.outputs.entry || '' }}
+      r45: ${{ matrix.slot == 45 && steps.provenance-report.outputs.entry || '' }}
+      r46: ${{ matrix.slot == 46 && steps.provenance-report.outputs.entry || '' }}
+      r47: ${{ matrix.slot == 47 && steps.provenance-report.outputs.entry || '' }}
     env:
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      # BT-5766: install-toolchain checks the bundle against the resolve job's digest first.
+      BEAMTALK_UAT_MANIFEST_SHA256: ${{ needs.resolve.outputs.manifest_sha256 }}
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
       BEAMTALK_UAT_LEG: ${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
       # What scripts/governance/gate-result.ts needs to look up the leg in targets.toml.
@@ -369,6 +427,16 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+      # BT-5766: the sha256 of the files triage.yml reads from the bundle the next step uploads, as
+      # this leg's `r<slot>` output.
+      - name: Record the triage files' provenance (read by triage.yml, on the result job's record)
+        id: provenance-report
+        if: always()
+        shell: bash
+        env:
+          PROVENANCE_ARTIFACT: report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
+        run: npx tsx scripts/provenance.ts record test-results '^(report|gate-result)\.json$' test-results
+
       - name: Upload report and failure bundles
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
@@ -410,6 +478,7 @@ jobs:
     with:
       matrix: ${{ needs.resolve.outputs.j9_matrix }}
       artifact: ${{ needs.resolve.outputs.artifact }}
+      manifest-sha256: ${{ needs.resolve.outputs.manifest_sha256 }}
       registry-ref: ${{ needs.resolve.outputs.j9_registry_ref }}
 
   # Reads the J9 artifacts as data; never runs anything from them.
@@ -443,6 +512,8 @@ jobs:
       matrix: ${{ needs.resolve.outputs.perf_matrix }}
       artifact: ${{ needs.resolve.outputs.artifact }}
       baseline-artifact: ${{ needs.resolve.outputs.perf_baseline != '' && needs.resolve.outputs.baseline_artifact || '' }}
+      manifest-sha256: ${{ needs.resolve.outputs.manifest_sha256 }}
+      baseline-manifest-sha256: ${{ needs.resolve.outputs.perf_baseline != '' && needs.resolve.outputs.baseline_manifest_sha256 || '' }}
       channel: ${{ needs.resolve.outputs.channel }}
       version: ${{ needs.resolve.outputs.version }}
       tag: ${{ needs.resolve.outputs.tag }}
@@ -511,6 +582,17 @@ jobs:
           PROVENANCE: ${{ toJSON(needs.gate.outputs) }}
           J9_PROVENANCE: ${{ needs.j9-report.outputs.provenance }}
           PERF_PROVENANCE: ${{ needs.perf.outputs.provenance }}
+          # BT-5766: also recorded: the triage files of the J9 and perf report jobs (their outputs)
+          # and the legs' (`r<slot>`, in PROVENANCE), the resolve artifacts' manifest digest, and
+          # the handshake input this step writes.
+          J9_TRIAGE_PROVENANCE: ${{ needs.j9-report.outputs.triage_provenance }}
+          PERF_TRIAGE_PROVENANCE: ${{ needs.perf.outputs.triage_provenance }}
+          BUNDLE_ARTIFACT: ${{ needs.resolve.outputs.artifact }}
+          MANIFEST_ARTIFACT: ${{ needs.resolve.outputs.manifest_artifact }}
+          MANIFEST_SHA256: ${{ needs.resolve.outputs.manifest_sha256 }}
+          HANDSHAKE_OUT: ${{ github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact' && 'handshake-input' || '' }}
+          HANDSHAKE_EVENT: ${{ github.event_name }}
+          HANDSHAKE_PAYLOAD: ${{ toJSON(github.event.client_payload) }}
           GH_TOKEN: ${{ github.token }}
         run: npx tsx scripts/gate-verdict.ts
 
@@ -536,16 +618,19 @@ jobs:
       # What handshake.yml needs once this run has COMPLETED (it runs on workflow_run, so
       # promote.yml can check the run's conclusion when the dispatch arrives): the trigger,
       # the payload and the result. Named for this attempt; a re-run uploads its own.
-      - name: Record the handshake input
-        if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact'
+      # BT-5766: the verdict step writes it and records its sha256 in this job's `uat-provenance`
+      # record; handshake.yml reads it only on that record. If the verdict step died before writing
+      # it, this step writes one with no result: no record vouches for it, so handshake.yml sends
+      # nothing and fails loudly.
+      - name: Record the handshake input (if the verdict step did not)
+        if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact' && hashFiles('handshake-input/handshake.json') == ''
         env:
           PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
-          RESULT: ${{ steps.verdict.outputs.result }}
         run: |
           mkdir -p handshake-input
-          jq -n --arg event "$GITHUB_EVENT_NAME" --arg result "$RESULT" --argjson payload "$PAYLOAD_JSON" \
-            '{event_name: $event, action: "beamtalk-artifact", result: $result, payload: $payload}' > handshake-input/handshake.json
-          cat handshake-input/handshake.json
+          jq -n --arg event "$GITHUB_EVENT_NAME" --argjson payload "$PAYLOAD_JSON" \
+            '{event_name: $event, action: "beamtalk-artifact", result: "", payload: $payload}' > handshake-input/handshake.json
+          echo "::warning title=handshake::the verdict step recorded no handshake input; this one is unrecorded, so handshake.yml will refuse it"
       - name: Upload the handshake input
         if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact'
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0

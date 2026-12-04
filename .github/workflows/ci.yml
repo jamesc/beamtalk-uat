@@ -235,6 +235,9 @@ jobs:
       perf: ${{ steps.resolve.outputs.perf }}
       perf_matrix: ${{ steps.resolve.outputs.perf_matrix }}
       perf_baseline: ${{ steps.resolve.outputs.perf_baseline }}
+      # BT-5766: the sha256 of each bundle's manifest.json; every perf leg checks its download against it.
+      manifest_sha256: ${{ steps.resolve.outputs.manifest_sha256 }}
+      baseline_manifest_sha256: ${{ steps.resolve.outputs.baseline_manifest_sha256 }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -295,6 +298,8 @@ jobs:
       matrix: ${{ needs.perf-edge-resolve.outputs.perf_matrix }}
       artifact: perf-edge-artifact-${{ github.run_id }}-${{ github.run_attempt }}
       baseline-artifact: ${{ needs.perf-edge-resolve.outputs.perf_baseline != '' && format('perf-edge-baseline-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+      manifest-sha256: ${{ needs.perf-edge-resolve.outputs.manifest_sha256 }}
+      baseline-manifest-sha256: ${{ needs.perf-edge-resolve.outputs.perf_baseline != '' && needs.perf-edge-resolve.outputs.baseline_manifest_sha256 || '' }}
       channel: edge
 
   # Red if any measurement failed on edge (perf.yml's own verdict counts only blocking tests,

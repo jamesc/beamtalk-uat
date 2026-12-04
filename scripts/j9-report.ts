@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { writeOutput } from '../lib/gh-output.ts';
 import { buildJ9Report, legArtifact, legSuite, statusFor, triageLegs, type LegInput } from '../lib/j9-report.ts';
 import { loadTargets } from '../lib/targets.ts';
-import { digestTree, isIsolatedTarget, slotEntries, Trusted } from '../lib/provenance.ts';
+import { digestTree, isIsolatedTarget, slotEntries, TRIAGE_FILES, Trusted } from '../lib/provenance.ts';
 import { TargetName } from '../schemas/index.ts';
 
 const MAX_FILE = 32 * 1024 * 1024;
@@ -112,6 +112,14 @@ for (const c of r.commands) console.log(c);
 const status = statusFor(r);
 // BT-5650: what this job uploads as `gate-result-j9`, for the gate's record (graduate.yml reads it).
 output('provenance', JSON.stringify(digestTree(out, 'gate-result-j9', /^gate-result-j9-[^/]+\.json$/)));
+// BT-5766: what this job uploads as `<triage dir>-<attempt>` (the report-j9-* triage files), for the
+// gate's record: triage.yml reads a report-* bundle only on it.
+{
+  const attempt = Number(process.env.GITHUB_RUN_ATTEMPT || NaN);
+  const triageDir = join(out, 'triage');
+  const dirs = Number.isInteger(attempt) && existsSync(triageDir) ? readdirSync(triageDir).filter((d) => /^report-j9-[A-Za-z0-9_-]+$/.test(d)).sort() : [];
+  output('triage_provenance', JSON.stringify(dirs.map((d) => digestTree(join(triageDir, d), `${d}-${attempt}`, TRIAGE_FILES))));
+}
 output('verdict', r.verdict);
 output('complete', String(r.complete));
 output('state', status.state);
