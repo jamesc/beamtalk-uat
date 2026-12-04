@@ -92,7 +92,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      actions: write # re-run the failed jobs once for `infra`
+      actions: write # re-run the failed jobs once for `infra`; list an attempt's jobs (BT-5766)
+      checks: read # read the run's provenance records (its Gate result job's annotations, BT-5766)
       issues: write # harness reds and the owner notification are issues in this repo
       pull-requests: read
     env:
@@ -150,6 +151,9 @@ jobs:
           # so a manual re-triage of a Post-promotion run gets it too.
           workflow="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName --jq .workflowName)"
           if [ "$workflow" = "Post-promotion" ]; then echo "PRIORITY=2" >> "$GITHUB_ENV"; else echo "PRIORITY=" >> "$GITHUB_ENV"; fi
+          # BT-5766: which workflow decides how the bundles are read (lib/triage-input.ts
+          # triageNeedsProvenance): a Gate run's only on its records.
+          echo "WORKFLOW=$workflow" >> "$GITHUB_ENV"
 
       - name: File the reds (Linear)
         id: triage
@@ -159,7 +163,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRY: ${{ inputs.dry_run == true && '--dry-run' || '' }}
         shell: bash
-        run: npx tsx scripts/triage/run.ts --dir triage-in --run-id "$RUN_ID" --attempt "$ATTEMPT" --conclusion "$CONCLUSION" --jobs jobs.json --out triage-out ${PRIORITY:+--priority "$PRIORITY"} $DRY
+        run: npx tsx scripts/triage/run.ts --dir triage-in --run-id "$RUN_ID" --attempt "$ATTEMPT" --workflow "$WORKFLOW" --conclusion "$CONCLUSION" --jobs jobs.json --out triage-out ${PRIORITY:+--priority "$PRIORITY"} $DRY
 
       # `infra` first attempt: one re-run, then the next triage pass notifies the owner.
       - name: Re-run the failed jobs once (infra)

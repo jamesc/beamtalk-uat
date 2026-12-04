@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { TargetName } from '../schemas/index.ts';
 import type { DetailedReport, ToolchainFacts } from './triage.ts';
+import type { Trusted } from './provenance.ts';
 import { parsePlaywrightReport } from './untrusted.ts';
 
 /**
@@ -49,7 +50,27 @@ const MAX_LEG_BYTES = 64 * 1024 * 1024;
  * read as data: a regular file, size-capped, and schema-checked (BT-5717). One that does not
  * match is not silently dropped: it is reported back as `bad`, and filed as a harness red.
  */
-export function loadLegs(dir: string): { legs: LoadedLeg[]; bad: Array<{ name: string; attempt: number; reason: string }> } {
+/**
+ * BT-5766: the workflows whose `report-*` artifacts triage reads by name. Their runs hold no job that
+ * runs third-party code as the runner user (tests/harness/provenance-followup.test.ts pins it: no
+ * j9.yml or perf.yml call, every leg `--grep-invert @thirdparty`, or, for edge-hourly, only Linux
+ * legs, whose third-party code runs as the tokenless `uat-thirdparty`). Any other workflow (the
+ * Gate, an unknown or unreadable name) is read only on its runs' `uat-provenance` records.
+ */
+export const BY_NAME_WORKFLOWS: readonly string[] = ['Edge fast', 'Edge hourly (macOS fast set)', 'Post-promotion', 'Edge hourly (J9)'];
+
+/** Whether triage must read a run of `workflow` on its provenance records (fail closed: yes unless listed). */
+export const triageNeedsProvenance = (workflow: string): boolean => !BY_NAME_WORKFLOWS.includes(workflow);
+
+/** The reason a `report-*` bundle that no record vouches for is not read (a malformed-leg red). */
+export const UNRECORDED = 'not the files its producer recorded (no uat-provenance record of the run vouches for them); not read';
+
+/**
+ * The `report-*` artifacts under `dir`. With `trusted` (BT-5766), a bundle's two files are read only
+ * when their sha256s are the ones a trusted step recorded for that artifact name; any other bundle is
+ * `bad` (never a leg), so a forged one cannot file a Bug or comment on one.
+ */
+export function loadLegs(dir: string, trusted?: Trusted): { legs: LoadedLeg[]; bad: Array<{ name: string; attempt: number; reason: string }> } {
   const legs: LoadedLeg[] = [];
   const bad: Array<{ name: string; attempt: number; reason: string }> = [];
   if (!existsSync(dir)) return { legs, bad };
@@ -66,9 +87,13 @@ export function loadLegs(dir: string): { legs: LoadedLeg[]; bad: Array<{ name: s
         if (!st.isFile()) throw new Error(`${f.slice(dir.length + 1)} is not a regular file`);
         if (st.size > MAX_LEG_BYTES) throw new Error(`${f.slice(dir.length + 1)} is over ${MAX_LEG_BYTES} bytes`);
       }
-      const parsed = LegFile.safeParse(JSON.parse(readFileSync(gate, 'utf8')));
+      const read = (rel: string, abs: string) => (trusted ? trusted.read(name, join(dir, name), rel, MAX_LEG_BYTES) : readFileSync(abs, 'utf8'));
+      const gateText = read('test-results/gate-result.json', gate);
+      const reportText = read('test-results/report.json', report);
+      if (gateText === undefined || reportText === undefined) throw new Error(UNRECORDED);
+      const parsed = LegFile.safeParse(JSON.parse(gateText));
       if (!parsed.success) throw new Error(`gate-result.json does not match the schema (${parsed.error.issues[0]?.path.join('.') || '(root)'}: ${parsed.error.issues[0]?.code})`);
-      legs.push({ name, attempt: Number(m[1]), leg: parsed.data as LegFile, report: parsePlaywrightReport(readFileSync(report, 'utf8')) as DetailedReport });
+      legs.push({ name, attempt: Number(m[1]), leg: parsed.data as LegFile, report: parsePlaywrightReport(reportText) as DetailedReport });
     } catch (e) {
       bad.push({ name, attempt: Number(m[1]), reason: (e as Error).message.split('\n')[0]!.slice(0, 300) });
     }

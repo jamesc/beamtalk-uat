@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { writeOutput } from '../lib/gh-output.ts';
 import { BENCHMARKS, loadThresholds } from '../lib/bench.ts';
 import { buildPerfReport, perfArtifact, perfArtifactDir, perfTriageLegs, type PerfLegInput } from '../lib/perf-report.ts';
-import { digestTree, isIsolatedTarget, slotEntries, Trusted } from '../lib/provenance.ts';
+import { digestTree, isIsolatedTarget, slotEntries, TRIAGE_FILES, Trusted } from '../lib/provenance.ts';
 import { loadTargets } from '../lib/targets.ts';
 import { TargetName } from '../schemas/index.ts';
 
@@ -105,5 +105,13 @@ if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMM
 for (const c of r.commands) console.log(c);
 // BT-5650: what this job uploads as `gate-result-perf`, for the gate's record (graduate.yml reads it).
 output('provenance', JSON.stringify(digestTree(out, 'gate-result-perf', /^gate-result-perf-[^/]+\.json$/)));
+// BT-5766: what this job uploads as `<triage dir>-<attempt>` (the report-perf-* triage files), for the
+// gate's record: triage.yml reads a report-* bundle only on it.
+{
+  const attempt = Number(process.env.GITHUB_RUN_ATTEMPT || NaN);
+  const triageDir = join(out, 'triage');
+  const dirs = Number.isInteger(attempt) && existsSync(triageDir) ? readdirSync(triageDir).filter((d) => /^report-perf-[A-Za-z0-9_-]+$/.test(d)).sort() : [];
+  output('triage_provenance', JSON.stringify(dirs.map((d) => digestTree(join(triageDir, d), `${d}-${attempt}`, TRIAGE_FILES))));
+}
 output('verdict', r.verdict);
 output('complete', String(r.complete));

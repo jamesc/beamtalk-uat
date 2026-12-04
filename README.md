@@ -258,6 +258,26 @@ J9 and perf report jobs' gate results) as one `uat-provenance` notice on its own
 attempt's result job, graduate.yml, the linked-issues check and the status page read a file only
 on that record. A file with no matching digest is absent: `inconclusive`, never `success`.
 
+Since BT-5766 the same holds for the rest of what a Gate run's consumers read:
+- **The handshake input.** The `Gate result` job writes `handshake-input-<attempt>` itself and
+  records its sha256 in the same record. handshake.yml (`scripts/handshake-input.ts`), the security
+  tie and the status page read it only on that record; an unrecorded one makes handshake.yml red
+  and sends nothing.
+- **The resolve bundle and the perf baseline.** The resolve job outputs the sha256 of each bundle's
+  `manifest.json` (`manifest_sha256`, `baseline_manifest_sha256`). Every leg checks the bundle it
+  downloads against it before installing: manifest.json hashes to it, every asset it lists is
+  there with its sha256 and size, and nothing else is (`lib/provenance.ts` `verifyBundle`). The
+  result job records the digest for the bundle and for `beamtalk-manifest-<run_id>-<attempt>`, whose
+  name and contents are unchanged (promote.yml reads them by name). promote.yml could later check
+  the manifest it downloads against that record: the `uat-provenance` notice of the run's `Gate
+  result` job, entry `beamtalk-manifest-<run_id>-<attempt>`, file `manifest.json`.
+- **Triage.** A Gate run's `report-*` bundles are read only on its records: each gate leg records
+  the two files triage reads (`test-results/report.json`, `gate-result.json`) as its `r<slot>`
+  output, and the J9 and perf report jobs export theirs as `triage_provenance`. An unrecorded
+  bundle is a malformed leg (a harness issue), never a Bug of its own. Runs of the workflows in
+  `lib/triage-input.ts` `BY_NAME_WORKFLOWS` hold no job that runs third-party code as the runner
+  user, and are read by name.
+
 **Triage.** The report job also uploads one `report-j9-<target>-otp<role>-<attempt>`
 artifact per target, shaped like a gate leg's (the merged `report.json` and the gate result
 the report job computed), so `triage.yml` files J9 reds like any other, for Gate runs and

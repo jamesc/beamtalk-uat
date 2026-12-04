@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ArtifactPayload, SecurityResultsPayload } from '../schemas/index.ts';
 import { findHandshakeAttempt, HandshakeInput, type RunArtifact } from './handshake.ts';
+import { downloadVerifiedHandshake } from './provenance.ts';
 
 /** The artifact gate.yml's `security-results` job uploads, and the one file in it. */
 export const SECURITY_RESULTS_ARTIFACT = 'security-results';
@@ -56,6 +57,12 @@ export interface GateRunsApi {
   artifacts(runId: number, page: number): Promise<RunArtifact[]>;
   /** One JSON file from a run's artifact: parsed as JSON, never executed. */
   readJson(runId: number, artifact: string, file: string): Promise<unknown>;
+  /**
+   * BT-5766: the run's `handshake-input-<attempt>`, parsed as JSON, only when that attempt's
+   * `Gate result` job recorded its sha256 (lib/provenance.ts verifiedHandshakeInput); undefined
+   * otherwise. Never read by name: another job of the run could have uploaded it.
+   */
+  readHandshakeInput(runId: number, attempt: number): Promise<unknown>;
 }
 
 /** A beamtalk dispatch on main that was decided (a cancelled run decided nothing). */
@@ -139,7 +146,7 @@ export async function findCandidateRun(api: GateRunsApi, sha: string, notAfter: 
     if (at(run.created_at) > until) continue; // created after the results: not the run that asked for them
     const attempt = await findHandshakeAttempt((p) => api.artifacts(run.id, p), run.run_attempt);
     if (attempt === undefined) continue;
-    const input = HandshakeInput.safeParse(await api.readJson(run.id, `handshake-input-${attempt}`, 'handshake.json'));
+    const input = HandshakeInput.safeParse(await api.readHandshakeInput(run.id, attempt));
     if (!input.success) continue;
     const payload = ArtifactPayload.safeParse(input.data.payload);
     if (payload.success && payload.data.channel === 'release' && payload.data.sha === sha) return { runId: run.id, createdAt: run.created_at, conclusion: run.conclusion!, input: input.data };
@@ -160,6 +167,10 @@ export function ghGateRunsApi(repo: string): GateRunsApi {
     },
     async artifacts(runId, page) {
       return (JSON.parse(gh(['api', `repos/${repo}/actions/runs/${runId}/artifacts?per_page=${RUN_PAGE_SIZE}&page=${page}`])) as { artifacts: RunArtifact[] }).artifacts;
+    },
+    async readHandshakeInput(runId, attempt) {
+      const text = downloadVerifiedHandshake(repo, runId, attempt);
+      return text === undefined ? undefined : (JSON.parse(text) as unknown);
     },
     async readJson(runId, artifact, file) {
       const dir = mkdtempSync(join(tmpdir(), `gate-${runId}-`));
@@ -193,7 +204,7 @@ export async function securityHistory(api: GateRunsApi, limit: number): Promise<
     const created = at(run.created_at);
     const window = [created, newer] as const;
     const attempt = await findHandshakeAttempt((p) => api.artifacts(run.id, p), run.run_attempt);
-    const input = attempt === undefined ? undefined : HandshakeInput.safeParse(await api.readJson(run.id, `handshake-input-${attempt}`, 'handshake.json'));
+    const input = attempt === undefined ? undefined : HandshakeInput.safeParse(await api.readHandshakeInput(run.id, attempt));
     const payload = input?.success ? ArtifactPayload.safeParse(input.data.payload) : undefined;
     // No readable input is a red night, never a skipped one: it cannot be shown green.
     if (!input?.success || !payload?.success) {

@@ -58,6 +58,8 @@ jobs:
       # The run artifact is named for RESOLVE's attempt: a re-run of failed jobs keeps this
       # job's outputs from the attempt that made the artifact (BT-5314).
       artifact: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+      # BT-5766: the sha256 of the bundle's manifest.json; every leg checks its download against it.
+      manifest_sha256: ${{ steps.resolve.outputs.manifest_sha256 }}
       run: ${{ steps.moved.outputs.run }}
       j9_matrix: ${{ steps.resolve.outputs.j9_matrix }}
       j9_registry_ref: ${{ steps.resolve.outputs.j9_registry_ref }}
@@ -179,6 +181,7 @@ jobs:
     with:
       matrix: ${{ needs.resolve.outputs.j9_matrix }}
       artifact: ${{ needs.resolve.outputs.artifact }}
+      manifest-sha256: ${{ needs.resolve.outputs.manifest_sha256 }}
       registry-ref: ${{ needs.resolve.outputs.j9_registry_ref }}
 
   report:
@@ -213,6 +216,8 @@ jobs:
       contents: read
     env:
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      # BT-5766: install-toolchain checks the bundle against the resolve job's digest first.
+      BEAMTALK_UAT_MANIFEST_SHA256: ${{ needs.resolve.outputs.manifest_sha256 }}
       BEAMTALK_UAT_OTP: ${{ needs.resolve.outputs.j6_otp }}
       BEAMTALK_UAT_LEG: j6-linux-x86_64-otp${{ needs.resolve.outputs.j6_otp }}-1
       BEAMTALK_UAT_TARGET: linux-x86_64

@@ -61,6 +61,10 @@ on:
         description: "The run's resolve artifact (toolchain archives + manifest.json)"
         required: true
         type: string
+      manifest-sha256:
+        description: "BT-5766: the resolve job's sha256 of the artifact's manifest.json (the legs refuse any other bundle)"
+        required: true
+        type: string
       registry-ref:
         description: 'The registry index commit every shard tests (read once by the resolve job)'
         required: false
@@ -148,6 +152,8 @@ jobs:
       p31: ${{ matrix.slot == 31 && steps.provenance.outputs.entry || '' }}
     env: &canary-env
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      # BT-5766: install-toolchain checks the bundle against the resolve job's digest first.
+      BEAMTALK_UAT_MANIFEST_SHA256: ${{ inputs.manifest-sha256 }}
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
       BEAMTALK_UAT_LEG: ${{ matrix.suite || 'j9' }}-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
       BEAMTALK_UAT_J9_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}

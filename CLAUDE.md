@@ -257,11 +257,21 @@ decision 2026-12-01). So:
   on its own job, which later attempts, graduate.yml, the linked-issues check and the status page
   read. A file with no matching digest is absent (`inconclusive`, never `success` or a green night).
   What a macOS or Windows leg records about its OWN files stays the residual risk until the
-  dedicated user covers those targets. Not yet provenance-checked (BT-5766): handshake.yml's
-  `handshake-input-*`, the manifest and resolve bundle artifacts, and triage.yml's `report-*`
-  (Zod-checked; a forged one can only file or comment). fast-set.yml, pr-gate.yml and ci.yml's
-  perf check read by name on purpose: their runs hold no job that runs third-party code as the
-  runner user. Never add a consumer that executes, sources or trusts one
+  dedicated user covers those targets. Since BT-5766 the rest are read on provenance too:
+  - `handshake-input-<attempt>`: the `Gate result` job writes it and records its sha256 in its
+    `uat-provenance` record; handshake.yml, the security tie and the status page read it only on
+    that record (an unrecorded input is a red handshake that sends nothing);
+  - the resolve bundle (`beamtalk-artifact-*`) and the perf baseline: the resolve job outputs the
+    sha256 of each `manifest.json` (`manifest_sha256`), and every leg checks the whole bundle
+    against it before installing (`BEAMTALK_UAT_MANIFEST_SHA256`, `lib/provenance.ts`
+    `verifyBundle`); the result job records that digest for the bundle and for
+    `beamtalk-manifest-<run_id>-<attempt>` (names and contents unchanged: promote.yml's contract);
+  - triage.yml's `report-*`: a Gate run's are read only on its records (each gate leg's
+    `r<slot>` output, the J9 and perf report jobs' `triage_provenance`). The workflows listed in
+    `lib/triage-input.ts` `BY_NAME_WORKFLOWS` are read by name on purpose, like fast-set.yml,
+    pr-gate.yml and ci.yml's perf check: their runs hold no job that runs third-party code as the
+    runner user (`tests/harness/provenance-followup.test.ts` pins it).
+  Never add a consumer that executes, sources or trusts one
   of these artifacts or caches, or one that reads an artifact without checking its provenance.
 
 **Adversarial tests that point the toolchain at a malicious registry or index entry**

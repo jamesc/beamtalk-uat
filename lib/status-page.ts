@@ -28,7 +28,7 @@ import { HandshakeInput } from './handshake.ts';
 import { combineResults, securityGate } from './security-results.ts';
 import { findSecurityRecord, type GateRunsApi } from './security-tie.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
-import { readRecords, sha256, type RecordsApi } from './provenance.ts';
+import { HANDSHAKE_FILE, handshakeArtifact, readRecord, readRecords, sha256, type RecordsApi } from './provenance.ts';
 
 /** The issue's title, label and hidden marker (the marker identifies the issue the bot owns). */
 export const STATUS_ISSUE_TITLE = 'UAT status';
@@ -179,6 +179,18 @@ export async function readRunLegs(api: StatusApi, run: StatusRun, artifacts?: St
   return mergeLegs(parts);
 }
 
+/**
+ * BT-5766: `handshake.json` of a run's `handshake-input-<n>` artifact, only when attempt n's own
+ * `Gate result` job recorded its sha256 (when the API reads records, as status.yml's does).
+ */
+async function handshakeFile(api: StatusApi, runId: number, n: number, art: StatusArtifact): Promise<{ path: string; text: string } | undefined> {
+  const file = (await api.readArtifact(art)).find((f) => f.path === HANDSHAKE_FILE);
+  if (!file || !api.records) return file;
+  const record = readRecord(api.records, runId, n);
+  const want = record?.entries.filter((e) => e.artifact === handshakeArtifact(n)).map((e) => e.files[HANDSHAKE_FILE]) ?? [];
+  return want.includes(sha256(file.text)) ? file : undefined;
+}
+
 /** The newest `handshake-input-<n>` (n <= the run's attempt), parsed; `undefined` if none is usable. */
 async function readHandshake(api: StatusApi, run: StatusRun, artifacts: StatusArtifact[]): Promise<{ result: string; payload: ArtifactPayload } | undefined> {
   let best: { art: StatusArtifact; n: number } | undefined;
@@ -189,7 +201,7 @@ async function readHandshake(api: StatusApi, run: StatusRun, artifacts: StatusAr
     if (n >= 1 && n <= run.run_attempt && (!best || n > best.n)) best = { art: a, n };
   }
   if (!best) return undefined;
-  const file = (await api.readArtifact(best.art)).find((f) => f.path === 'handshake.json');
+  const file = await handshakeFile(api, run.id, best.n, best.art);
   if (!file) return undefined;
   let json: unknown;
   try {
@@ -218,6 +230,11 @@ export function gateRunsApi(api: StatusApi): GateRunsApi {
   return {
     runs: (page) => api.gateRuns(page),
     artifacts: (runId, page) => api.artifacts(runId, page),
+    async readHandshakeInput(runId, attempt) {
+      const art = (await allArtifacts(api, runId)).find((a) => a.name === handshakeArtifact(attempt) && readable(a));
+      const f = art && (await handshakeFile(api, runId, attempt, art));
+      return f ? (JSON.parse(f.text) as unknown) : undefined;
+    },
     async readJson(runId, artifact, file) {
       const art = (await allArtifacts(api, runId)).find((a) => a.name === artifact && readable(a));
       if (!art) throw new Error(`run ${runId} has no readable artifact ${artifact}`);

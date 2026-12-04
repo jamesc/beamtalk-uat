@@ -17,6 +17,7 @@ import { promisify } from 'node:util';
 import { Manifest, ToolchainInfo, type TargetName } from '../schemas/index.ts';
 import { githubSource } from './github.ts';
 import { sha256File } from './hash.ts';
+import { MANIFEST_PIN_ENV, verifyBundle } from './provenance.ts';
 import { inputFromEvent, resolve, type ReleaseSource } from './resolve.ts';
 import { describeSelector, parseSelector } from './selector.ts';
 import { hostTarget } from './targets.ts';
@@ -133,6 +134,8 @@ export async function prepareToolchain(opts: PrepareOptions = {}): Promise<Toolc
   let info: ToolchainInfo;
 
   if (artifactDir) {
+    // BT-5766: a CI leg checks the bundle against the resolve job's manifest digest first.
+    if (process.env[MANIFEST_PIN_ENV] !== undefined) await verifyBundle(artifactDir, process.env[MANIFEST_PIN_ENV]);
     info = await installFromManifest(artifactDir, target, prefix);
   } else {
     const selector = parseSelector(opts.selector ?? process.env.BEAMTALK_UAT_VERSION ?? 'latest');

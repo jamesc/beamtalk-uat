@@ -33,6 +33,7 @@ import type { ReleaseHost } from './release.ts';
 import { parseWorkspaceIds, workspaceEpmdLeaks } from './project.ts';
 import { StdioRpc } from './rpc.ts';
 import { resolve } from './resolve.ts';
+import { BASELINE_PIN_ENV, verifyBundle } from './provenance.ts';
 import { parseSelector } from './selector.ts';
 import { hostTarget } from './targets.ts';
 import { installFromManifest, uatDir, useLocal } from './toolchain.ts';
@@ -59,6 +60,11 @@ export async function prepareBaseline(env: NodeJS.ProcessEnv = process.env): Pro
   const dir = env.BEAMTALK_UAT_BASELINE_DIR;
   const sel = env.BEAMTALK_UAT_BASELINE;
   let out: BaselineFile;
+  // BT-5766: a baseline that is not the resolve job's fails the job (outside the catch below): a
+  // missing baseline is a diagnostic, a replaced one is not.
+  if (dir && existsSync(dir) && env[BASELINE_PIN_ENV] !== undefined && (env[BASELINE_PIN_ENV] !== '' || existsSync(join(dir, 'manifest.json')))) {
+    await verifyBundle(dir, env[BASELINE_PIN_ENV]);
+  }
   try {
     if (dir && existsSync(join(dir, 'manifest.json'))) {
       out = { toolchain: await installFromManifest(dir, hostTarget(), prefix) };

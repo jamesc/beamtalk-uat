@@ -27,9 +27,12 @@
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
+import { Manifest } from '../schemas/manifest.ts';
+import { sha256File } from './hash.ts';
 
 /** How many matrix slots each producing job declares as outputs (`p0` .. `p<n-1>`). */
 export const PROVENANCE_SLOTS = { gate: 48, j9: 32, perf: 8 } as const;
@@ -133,8 +136,9 @@ export function digestTree(root: string, artifact: string, include: RegExp): Pro
  * keyed by slot. An empty output is a slot no leg of this job set; a malformed one is dropped
  * with a warning (its leg is then unverified, never trusted).
  */
-export function slotEntries(outputs: string | object | undefined, warn: (m: string) => void = () => {}): Map<number, ProvenanceEntry> {
+export function slotEntries(outputs: string | object | undefined, warn: (m: string) => void = () => {}, prefix: 'p' | 'r' = 'p'): Map<number, ProvenanceEntry> {
   const out = new Map<number, ProvenanceEntry>();
+  const key = prefix === 'p' ? /^p(\d+)$/ : /^r(\d+)$/;
   if (outputs === undefined || outputs === '') return out;
   let obj: unknown = outputs;
   try {
@@ -145,7 +149,7 @@ export function slotEntries(outputs: string | object | undefined, warn: (m: stri
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
   for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-    const m = /^p(\d+)$/.exec(k);
+    const m = key.exec(k);
     if (!m || typeof v !== 'string' || v === '') continue;
     let parsed: unknown;
     try {
@@ -330,4 +334,89 @@ export function ghRecordsApi(repo: string): RecordsApi {
       throw new Error(`job ${jobId} lists more than 2000 annotations`);
     },
   };
+}
+
+// ── BT-5766: the handshake input, the resolve bundle, and triage's report-* inputs ────────────
+
+/** The artifact the `Gate result` job uploads for handshake.yml, and the one file in it. */
+export const handshakeArtifact = (attempt: number): string => `handshake-input-${attempt}`;
+export const HANDSHAKE_FILE = 'handshake.json';
+/** The largest handshake input read: it is a payload of a few KB. */
+export const MAX_HANDSHAKE_BYTES = 1024 * 1024;
+
+/**
+ * The handshake input of `attempt`, downloaded into `dir`, as text: only when the `Gate result`
+ * job of that attempt recorded its sha256 in its `uat-provenance` record. Anything else (no
+ * record, a file it did not record, a symlink, too large) is undefined: the reader then sends
+ * nothing and fails loudly, never a dispatch built from a file another job of the run uploaded.
+ */
+export function verifiedHandshakeInput(record: ProvenanceRecord | undefined, dir: string, attempt: number): string | undefined {
+  if (!record || record.run_attempt !== attempt) return undefined;
+  const artifact = handshakeArtifact(attempt);
+  return new Trusted(record.entries.filter((e) => e.artifact === artifact)).read(artifact, dir, HANDSHAKE_FILE, MAX_HANDSHAKE_BYTES);
+}
+
+/** A triage input (`report-*`): the two files triage.yml reads from it (lib/triage-input.ts). */
+export const TRIAGE_FILES = /^test-results\/(report|gate-result)\.json$/;
+
+/**
+ * The environment variable a leg reads the resolve job's sha256 of the bundle's manifest.json from
+ * (a job output of the trusted resolve job: no other job can set it). See {@link verifyBundle}.
+ */
+export const MANIFEST_PIN_ENV = 'BEAMTALK_UAT_MANIFEST_SHA256';
+export const BASELINE_PIN_ENV = 'BEAMTALK_UAT_BASELINE_MANIFEST_SHA256';
+
+/**
+ * Check a downloaded resolve bundle (`beamtalk-artifact-*`, or the perf baseline) against the
+ * sha256 the resolve job recorded for its manifest.json, BEFORE anything in it is used.
+ *
+ * Any job of the run can upload an artifact, and `overwrite` replaces one, so the bundle a leg
+ * downloads is not the resolve job's for its NAME. Its manifest pins every asset (sha256 and size),
+ * so one trusted digest covers the whole bundle: manifest.json must hash to `pin`, every asset it
+ * lists must be a regular file under assets/ with that sha256 and size, and nothing else may be
+ * there (no extra file, directory or symlink). Anything else throws: a leg never installs or tests
+ * a bundle the resolve job did not write.
+ */
+export async function verifyBundle(dir: string, pin: string | undefined): Promise<void> {
+  const where = `the resolve bundle in ${dir}`;
+  if (!pin || !/^[0-9a-f]{64}$/.test(pin)) throw new Error(`${where}: no sha256 of its manifest from the resolve job (got ${JSON.stringify(pin ?? null)}); refusing to use it`);
+  const mf = join(dir, 'manifest.json');
+  if (!existsSync(mf) || !lstatSync(mf).isFile()) throw new Error(`${where}: manifest.json is missing or not a regular file`);
+  const text = readFileSync(mf);
+  if (sha256(text) !== pin) throw new Error(`${where}: manifest.json sha256 ${sha256(text)} is not the ${pin} the resolve job recorded; the artifact was replaced`);
+  const manifest = Manifest.parse(JSON.parse(text.toString('utf8')));
+  const seen = new Set<string>();
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === 'manifest.json') continue;
+    if (e.name !== 'assets' || !e.isDirectory()) throw new Error(`${where}: unexpected entry ${JSON.stringify(e.name)} (the resolve job writes only manifest.json and assets/)`);
+  }
+  const assetsDir = join(dir, 'assets');
+  if (existsSync(assetsDir)) {
+    for (const e of readdirSync(assetsDir, { withFileTypes: true })) {
+      const want = Object.hasOwn(manifest.assets, e.name) ? manifest.assets[e.name] : undefined;
+      if (!e.isFile() || !want) throw new Error(`${where}: assets/${JSON.stringify(e.name).slice(1, -1)} is not an asset its manifest lists`);
+      const got = await sha256File(join(assetsDir, e.name));
+      if (got.sha256 !== want.sha256 || got.size !== want.size) throw new Error(`${where}: assets/${e.name} sha256 ${got.sha256} (${got.size} bytes) is not the manifest's ${want.sha256} (${want.size} bytes)`);
+      seen.add(e.name);
+    }
+  }
+  const missing = Object.keys(manifest.assets).filter((n) => !seen.has(n));
+  if (missing.length) throw new Error(`${where}: the manifest lists ${missing.join(', ')}, which the bundle does not hold`);
+}
+
+/**
+ * The handshake input of a Gate run's `attempt` through gh (REST): downloaded into a fresh
+ * temporary directory and returned as text only when that attempt's record vouches for it
+ * ({@link verifiedHandshakeInput}); undefined otherwise. An API or download error throws, so a
+ * caller fails closed instead of treating the run as having no input.
+ */
+export function downloadVerifiedHandshake(repo: string, runId: number, attempt: number, api: RecordsApi = ghRecordsApi(repo)): string | undefined {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error(`not a repository name: ${JSON.stringify(repo)}`);
+  const dir = mkdtempSync(join(tmpdir(), `handshake-${runId}-`));
+  try {
+    execFileSync('gh', ['run', 'download', String(runId), '--repo', repo, '--name', handshakeArtifact(attempt), '--dir', dir], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return verifiedHandshakeInput(readRecord(api, runId, attempt), dir, attempt);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
