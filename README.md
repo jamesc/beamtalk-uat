@@ -246,6 +246,18 @@ and the `j9/*.json` records. `report.yml` is a separate job that parses those as
 (Zod), computes each leg's result from `targets.toml`, escapes everything it prints, and
 never executes anything it downloaded.
 
+**Provenance (BT-5650, `lib/provenance.ts`).** A name proves nothing about who uploaded an
+artifact, so no consumer reads one for its name. Each leg (a gate leg, a J9/J3/adversarial leg,
+a perf leg) records the sha256 of every file it uploads as its job's `p<matrix.slot>` output, in a
+step after its tests (on Linux, after the third-party user is stopped), and its consumer reads a
+file only when its sha256 matches. `j9.yml` and `perf.yml` run their Linux legs (isolated, as
+`uat-thirdparty`) in a job of their own, apart from the macOS and Windows legs, so no job that
+runs third-party code as the runner user can write the outputs that vouch for a Linux leg. The
+gate's `result` job records what it read and what it uploads (`gate-result-verdict-<attempt>`, the
+J9 and perf report jobs' gate results) as one `uat-provenance` notice on its own job: a later
+attempt's result job, graduate.yml, the linked-issues check and the status page read a file only
+on that record. A file with no matching digest is absent: `inconclusive`, never `success`.
+
 **Triage.** The report job also uploads one `report-j9-<target>-otp<role>-<attempt>`
 artifact per target, shaped like a gate leg's (the merged `report.json` and the gate result
 the report job computed), so `triage.yml` files J9 reds like any other, for Gate runs and

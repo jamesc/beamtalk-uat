@@ -11,12 +11,17 @@
 //   ARTIFACTS_DIR  where the perf-report-* artifacts were downloaded (one dir per artifact)
 //   OUT_DIR        where to write gate-result-perf-*.json, perf-report.json and triage/report-perf-*
 //   BEAMTALK_UAT_CHANNEL / _VERSION_LABEL / _TAG  what was tested (for the Bugs triage files)
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+//   PROVENANCE_ISOLATED / PROVENANCE_UNISOLATED   BT-5650: `toJSON(needs.<job>.outputs)` of the
+//                  isolated (Linux) and unisolated perf jobs, one `p<slot>` per leg (lib/provenance.ts).
+//                  A leg's files are read only when their sha256 is the one its own job recorded, and
+//                  a Linux leg's only from the isolated job. Anything else is absent.
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { writeOutput } from '../lib/gh-output.ts';
 import { BENCHMARKS, loadThresholds } from '../lib/bench.ts';
-import { buildPerfReport, perfArtifactDir, perfTriageLegs, type PerfLegInput } from '../lib/perf-report.ts';
+import { buildPerfReport, perfArtifact, perfArtifactDir, perfTriageLegs, type PerfLegInput } from '../lib/perf-report.ts';
+import { digestTree, isIsolatedTarget, slotEntries, Trusted } from '../lib/provenance.ts';
 import { loadTargets } from '../lib/targets.ts';
 import { TargetName } from '../schemas/index.ts';
 
@@ -33,17 +38,10 @@ const Matrix = z.object({
       shards: z.literal(1),
       name: z.string(),
       suite: z.literal('perf'),
+      slot: z.number().int().min(0),
     }),
   ),
 });
-
-/** A regular file's text (no symlinks, bounded), or undefined. */
-function readData(path: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  const st = lstatSync(path);
-  if (!st.isFile() || st.size > MAX_FILE) return undefined;
-  return readFileSync(path, 'utf8');
-}
 
 function output(k: string, v: string): void {
   writeOutput(k, v);
@@ -54,6 +52,23 @@ const artifacts = process.env.ARTIFACTS_DIR || 'perf-artifacts';
 const out = process.env.OUT_DIR || 'perf-out';
 mkdirSync(out, { recursive: true });
 
+// BT-5650: the digests each leg's own job recorded; a Linux leg is vouched for only by the isolated job.
+const warn = (m: string) => console.log(`::warning title=perf report::${m.replace(/[\r\n%]+/g, ' ')}`);
+const isolated = slotEntries(process.env.PROVENANCE_ISOLATED, warn);
+const unisolated = slotEntries(process.env.PROVENANCE_UNISOLATED, warn);
+const trusted = new Trusted();
+for (const leg of matrix.include) {
+  const e = (isIsolatedTarget(leg.target) ? isolated : unisolated).get(leg.slot);
+  if (e && e.artifact === perfArtifact(leg)) trusted.add(e);
+  else if (e) warn(`provenance output p${leg.slot} names ${e.artifact}, not ${perfArtifact(leg)}; not used`);
+  else warn(`${perfArtifact(leg)}: no provenance from its job; its files are not read`);
+}
+const readData = (leg: (typeof matrix.include)[number], dir: string, rel: string): string | undefined => {
+  const text = trusted.read(perfArtifact(leg), dir, rel, MAX_FILE);
+  if (text === undefined && existsSync(join(dir, ...rel.split('/')))) warn(`${perfArtifact(leg)}: ${rel} is not the file its leg recorded; not read`);
+  return text;
+};
+
 const inputs: PerfLegInput[] = matrix.include.map((leg) => {
   const dir = perfArtifactDir(artifacts, leg, matrix.include.length);
   const records: Record<string, string> = {};
@@ -62,11 +77,11 @@ const inputs: PerfLegInput[] = matrix.include.map((leg) => {
     for (const f of readdirSync(recDir)) {
       // Only the 14 benchmarks' records, by name: nothing else from the artifact is read.
       if (!(BENCHMARKS as readonly string[]).some((b) => `${b}.json` === f)) continue;
-      const text = readData(join(recDir, f));
+      const text = readData(leg, dir, `bench/${f}`);
       if (text !== undefined) records[f] = text;
     }
   }
-  return { leg, report: readData(join(dir, 'report.json')), records };
+  return { leg, report: readData(leg, dir, 'report.json'), records };
 });
 
 const r = buildPerfReport(inputs, loadTargets(), loadThresholds());
@@ -88,5 +103,7 @@ for (const t of perfTriageLegs(inputs, r, { channel: process.env.BEAMTALK_UAT_CH
 console.log(r.summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${r.summary}\n`);
 for (const c of r.commands) console.log(c);
+// BT-5650: what this job uploads as `gate-result-perf`, for the gate's record (graduate.yml reads it).
+output('provenance', JSON.stringify(digestTree(out, 'gate-result-perf', /^gate-result-perf-[^/]+\.json$/)));
 output('verdict', r.verdict);
 output('complete', String(r.complete));

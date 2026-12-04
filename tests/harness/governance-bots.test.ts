@@ -329,7 +329,8 @@ test('linked-issues.yml runs on main and on a schedule only, with LINEAR_API_KEY
   expect(yml).toContain('scripts/governance/check-linked-issues.ts');
   expect(yml).toMatch(/^permissions:\n\s+contents: read\n/m);
   // BT-5736: it reads the latest nightly's gate results with its own token, and nothing more.
-  expect(yml).toMatch(/^permissions:\n\s+contents: read\n\s+actions: read\n\n/m);
+  // BT-5650: and their provenance records (the `Gate result` job's annotation), nothing more.
+  expect(yml).toMatch(/^permissions:\n\s+contents: read\n\s+actions: read\n\s+# BT-5650: .*\n\s+checks: read\n\n/m);
   expect(yml).toContain('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}');
 });
 

@@ -8,6 +8,7 @@
 // BT-5380: the artifacts are untrusted data. Only the names the trusted jobs upload are read
 // (lib/graduation.ts isGraduationArtifact), only regular files, and each is Zod-checked
 // (GateResultFile); anything else is skipped, so a forged or malformed file is never a green.
+// BT-5650: and only a file whose sha256 the run's `Gate result` job recorded (lib/provenance.ts).
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,6 +16,7 @@ import { join } from 'node:path';
 import type { GateResult } from '../../lib/gate-result.ts';
 import { isGraduationArtifact, parseGateResultFile } from '../../lib/graduation.ts';
 import { latestNightlyFrom, type Nightly, type NightlyRow } from './linked-issues.ts';
+import { ghRecordsApi, readRecords, type RecordsApi } from '../../lib/provenance.ts';
 
 const gh = (args: string[]) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 
@@ -51,7 +53,7 @@ export function completedNightlies(): RunRow[] {
  * One nightly's gate results, unmerged (one per result file): `undefined` when the run has no
  * `gate-result-*` artifacts at all, [] when it has some but none could be read.
  */
-export function nightlyGateResults(row: NightlyRow, warn: (msg: string) => void = () => {}): GateResult[] | undefined {
+export function nightlyGateResults(row: NightlyRow, warn: (msg: string) => void = () => {}, records: RecordsApi = ghRecordsApi(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat')): GateResult[] | undefined {
   const dir = mkdtempSync(join(tmpdir(), `gate-${row.databaseId}-`));
   try {
     gh(['run', 'download', String(row.databaseId), '--pattern', 'gate-result-*', '--dir', dir]);
@@ -61,6 +63,9 @@ export function nightlyGateResults(row: NightlyRow, warn: (msg: string) => void 
     if (/no valid artifacts found/i.test(String((e as { stderr?: unknown }).stderr ?? '') + String((e as Error).message ?? ''))) return undefined;
     throw e;
   }
+  // BT-5650: what the run's own `Gate result` jobs recorded (an API error is thrown: fail closed).
+  const { trusted, missing } = readRecords(records, row.databaseId, row.attempt);
+  if (missing.length) warn(`run ${row.databaseId}: no provenance record for attempt(s) ${missing.join(', ')}; their gate results are not read`);
   // `gh run download --pattern` writes one directory per artifact, named for it.
   const parts: GateResult[] = [];
   for (const art of readdirSync(dir, { withFileTypes: true })) {
@@ -69,6 +74,10 @@ export function nightlyGateResults(row: NightlyRow, warn: (msg: string) => void 
       if (!f.endsWith('.json')) continue;
       if (lstatSync(f).size > MAX_RESULT_BYTES) {
         warn(`run ${row.databaseId}: ${art.name}: a gate-result file is over ${MAX_RESULT_BYTES} bytes; not read`);
+        continue;
+      }
+      if (!trusted.recorded(art.name, join(dir, art.name), f, MAX_RESULT_BYTES)) {
+        warn(`run ${row.databaseId}: ${art.name}: a gate-result file is not one the run recorded; not read`);
         continue;
       }
       const res = parseGateResultFile(readFileSync(f, 'utf8'));

@@ -28,6 +28,7 @@ import { HandshakeInput } from './handshake.ts';
 import { combineResults, securityGate } from './security-results.ts';
 import { findSecurityRecord, type GateRunsApi } from './security-tie.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
+import { readRecords, sha256, type RecordsApi } from './provenance.ts';
 
 /** The issue's title, label and hidden marker (the marker identifies the issue the bot owns). */
 export const STATUS_ISSUE_TITLE = 'UAT status';
@@ -86,6 +87,11 @@ export interface StatusApi {
   readArtifact(artifact: StatusArtifact): Promise<ArtifactFile[]>;
   /** The newest completed run of a workflow on main, if any (the linked-issues check). */
   latestRun(workflowFile: string): Promise<{ id: number; conclusion: string | null; created_at: string } | undefined>;
+  /**
+   * BT-5650: the runs' provenance records (lib/provenance.ts). When set, a gate-result file is shown
+   * only when its sha256 is the one the run's `Gate result` job recorded for it.
+   */
+  records?: RecordsApi;
 }
 
 /** A decided Gate run of one channel, as the page shows it. */
@@ -153,11 +159,14 @@ export async function readRunLegs(api: StatusApi, run: StatusRun, artifacts?: St
   const chosen = (artifacts ?? (await allArtifacts(api, run.id))).filter((a) => readable(a) && isGraduationArtifact(a.name, run.run_attempt));
   if (chosen.length === 0) return undefined;
   const parts: GateResult[] = [];
+  // BT-5650: a file counts only on the sha256 its run's own `Gate result` job recorded.
+  const trusted = api.records ? readRecords(api.records, run.id, run.run_attempt).trusted : undefined;
   for (const art of chosen) {
     const own = parseLegResultArtifact(art.name);
     const verdict = /^gate-result-verdict-\d+$/.test(art.name);
     for (const f of await api.readArtifact(art)) {
       if (!f.path.endsWith('.json')) continue;
+      if (trusted && !trusted.digests(art.name, f.path).includes(sha256(f.text))) continue;
       // In the verdict artifact each file is named for its leg: the name must parse, for a reached attempt.
       const leg = verdict ? parseLegResultArtifact(LEG_FILE.exec(f.path)?.[1] ?? '') : own;
       if (verdict && (!leg || leg.attempt < 1 || leg.attempt > run.run_attempt)) continue;

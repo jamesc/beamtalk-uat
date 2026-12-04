@@ -40,6 +40,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { writeOutput } from '../lib/gh-output.ts';
+import { withSlots } from '../lib/provenance.ts';
 import { GIT_SAFE } from '../lib/canary.ts';
 import { lsRemoteHead, registrySource } from '../lib/registry.ts';
 import { githubSource } from '../lib/github.ts';
@@ -98,7 +99,8 @@ async function main(): Promise<void> {
     PlainToken.parse(manifest.tag);
     const postPromotion = process.env.POST_PROMOTION === 'true';
     if (fast && postPromotion) throw new Error('FAST_TARGET and POST_PROMOTION are exclusive');
-    const matrix = fast ? buildFastMatrix(manifest, fast) : postPromotion ? buildPostPromotionMatrix(manifest) : buildMatrix(manifest);
+    // BT-5650: each leg's slot names the job output its provenance step writes (lib/provenance.ts).
+    const matrix = withSlots(fast ? buildFastMatrix(manifest, fast) : postPromotion ? buildPostPromotionMatrix(manifest) : buildMatrix(manifest), 'gate');
     output('superseded', 'false');
     if (fast) {
       const archive = manifest.toolchains[fast.target];
@@ -118,7 +120,7 @@ async function main(): Promise<void> {
     output('sha', manifest.sha ?? '');
     output('matrix', JSON.stringify({ include: matrix }));
     const cadence = j9Cadence({ eventName: process.env.EVENT_NAME || 'workflow_dispatch', channel: manifest.channel, explicit: process.env.J9_CADENCE || undefined });
-    const j9 = postPromotion ? [] : buildJ9Matrix(manifest, cadence);
+    const j9 = withSlots(postPromotion ? [] : buildJ9Matrix(manifest, cadence), 'j9');
     output('j9_cadence', cadence ?? '');
     output('j9_matrix', JSON.stringify({ include: j9 }));
     output('j9', j9.length ? 'true' : 'false');
@@ -137,7 +139,7 @@ async function main(): Promise<void> {
     // job, as the paired ratio's baseline: a separate artifact the perf jobs install from.
     const perfCadence = process.env.PERF_CADENCE ? CadenceSchema.parse(process.env.PERF_CADENCE) : cadence;
     const keep = process.env.PERF_TARGETS?.split(',').map((t) => t.trim()).filter(Boolean);
-    const perf = postPromotion || fast ? [] : buildPerfMatrix(manifest, perfCadence).filter((l) => !keep || keep.includes(l.target));
+    const perf = withSlots(postPromotion || fast ? [] : buildPerfMatrix(manifest, perfCadence).filter((l) => !keep || keep.includes(l.target)), 'perf');
     output('perf_matrix', JSON.stringify({ include: perf }));
     output('perf', perf.length ? 'true' : 'false');
     output('perf_baseline', perf.length ? await resolveBaseline(manifest.version) : '');

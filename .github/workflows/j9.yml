@@ -35,6 +35,15 @@
 #     restores an OTP cache (gate.yml, fast-set.yml, post-promotion.yml). A schema checks a
 #     file's shape, not who uploaded it: on macOS and Windows that stays a residual risk.
 #
+# PROVENANCE (BT-5650, lib/provenance.ts). A schema checks a file's shape, not who uploaded it, so
+# each leg records the sha256 of every file it uploads as its job's `p<matrix.slot>` output, in a
+# step after the tests, and report.yml reads a leg's files only when they match. The legs run in
+# TWO jobs: `canary` (Linux only, third-party code as uat-thirdparty, which cannot reach the
+# runner's files or token) and `canary-unisolated` (macOS and Windows). A job can set only its own
+# outputs, and report.yml takes a Linux leg's digests only from `canary`'s, so a macOS or Windows
+# leg (even with root on its runner) cannot vouch for a forged Linux report. The two jobs run the
+# same steps (the YAML anchor `canary-steps`); `split` divides the matrix by target.
+#
 # Called by gate.yml (nightly, release, weekly) and edge-hourly.yml.
 # An adversarial leg runs the `adversarial` project's `@adv` tests (local malicious fixtures
 # only: a local-directory registry, a bare-git remote; never a real external service).
@@ -57,12 +66,42 @@ on:
         required: false
         type: string
         default: ''
+    outputs:
+      isolated:
+        description: "BT-5650: the isolated (Linux) canary job's provenance outputs, `{p<slot>: entry}` (JSON)"
+        value: ${{ toJSON(jobs.canary.outputs) }}
+      unisolated:
+        description: "BT-5650: the macOS and Windows canary job's provenance outputs (JSON)"
+        value: ${{ toJSON(jobs.canary-unisolated.outputs) }}
 
 permissions: {}
 
 jobs:
+  # BT-5650: the Linux legs (isolated, uat-thirdparty) and the others, as two matrices. Trusted:
+  # it runs nothing from the checkout, only jq on the resolve job's matrix.
+  split:
+    name: Split the legs (isolated Linux; macOS and Windows)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      isolated: ${{ steps.split.outputs.isolated }}
+      unisolated: ${{ steps.split.outputs.unisolated }}
+    steps:
+      - name: Split the matrix by target
+        id: split
+        env:
+          MATRIX: ${{ inputs.matrix }}
+        run: |
+          set -euo pipefail
+          echo "isolated=$(jq -c '{include: [.include[] | select(.target | startswith("linux-"))]}' <<<"$MATRIX")" >> "$GITHUB_OUTPUT"
+          echo "unisolated=$(jq -c '{include: [.include[] | select(.target | startswith("linux-") | not)]}' <<<"$MATRIX")" >> "$GITHUB_OUTPUT"
+
+  # The Linux legs: third-party code runs as uat-thirdparty (BT-5380). Its outputs vouch for them.
   canary:
     name: ${{ matrix.name }}
+    needs: split
+    if: needs.split.outputs.isolated != '{"include":[]}'
     runs-on: ${{ matrix.runner }}
     permissions: {}
     # Setup (checkout, npm ci without a cache, OTP, install) plus the 75-min run below
@@ -71,15 +110,61 @@ jobs:
     timeout-minutes: 100
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.matrix) }}
-    env:
+      matrix: ${{ fromJSON(needs.split.outputs.isolated) }}
+    # BT-5650: one output per matrix slot (lib/provenance.ts PROVENANCE_SLOTS.j9), each set only by
+    # the leg whose `matrix.slot` it is: the sha256 of the files it uploads.
+    outputs:
+      p0: ${{ matrix.slot == 0 && steps.provenance.outputs.entry || '' }}
+      p1: ${{ matrix.slot == 1 && steps.provenance.outputs.entry || '' }}
+      p2: ${{ matrix.slot == 2 && steps.provenance.outputs.entry || '' }}
+      p3: ${{ matrix.slot == 3 && steps.provenance.outputs.entry || '' }}
+      p4: ${{ matrix.slot == 4 && steps.provenance.outputs.entry || '' }}
+      p5: ${{ matrix.slot == 5 && steps.provenance.outputs.entry || '' }}
+      p6: ${{ matrix.slot == 6 && steps.provenance.outputs.entry || '' }}
+      p7: ${{ matrix.slot == 7 && steps.provenance.outputs.entry || '' }}
+      p8: ${{ matrix.slot == 8 && steps.provenance.outputs.entry || '' }}
+      p9: ${{ matrix.slot == 9 && steps.provenance.outputs.entry || '' }}
+      p10: ${{ matrix.slot == 10 && steps.provenance.outputs.entry || '' }}
+      p11: ${{ matrix.slot == 11 && steps.provenance.outputs.entry || '' }}
+      p12: ${{ matrix.slot == 12 && steps.provenance.outputs.entry || '' }}
+      p13: ${{ matrix.slot == 13 && steps.provenance.outputs.entry || '' }}
+      p14: ${{ matrix.slot == 14 && steps.provenance.outputs.entry || '' }}
+      p15: ${{ matrix.slot == 15 && steps.provenance.outputs.entry || '' }}
+      p16: ${{ matrix.slot == 16 && steps.provenance.outputs.entry || '' }}
+      p17: ${{ matrix.slot == 17 && steps.provenance.outputs.entry || '' }}
+      p18: ${{ matrix.slot == 18 && steps.provenance.outputs.entry || '' }}
+      p19: ${{ matrix.slot == 19 && steps.provenance.outputs.entry || '' }}
+      p20: ${{ matrix.slot == 20 && steps.provenance.outputs.entry || '' }}
+      p21: ${{ matrix.slot == 21 && steps.provenance.outputs.entry || '' }}
+      p22: ${{ matrix.slot == 22 && steps.provenance.outputs.entry || '' }}
+      p23: ${{ matrix.slot == 23 && steps.provenance.outputs.entry || '' }}
+      p24: ${{ matrix.slot == 24 && steps.provenance.outputs.entry || '' }}
+      p25: ${{ matrix.slot == 25 && steps.provenance.outputs.entry || '' }}
+      p26: ${{ matrix.slot == 26 && steps.provenance.outputs.entry || '' }}
+      p27: ${{ matrix.slot == 27 && steps.provenance.outputs.entry || '' }}
+      p28: ${{ matrix.slot == 28 && steps.provenance.outputs.entry || '' }}
+      p29: ${{ matrix.slot == 29 && steps.provenance.outputs.entry || '' }}
+      p30: ${{ matrix.slot == 30 && steps.provenance.outputs.entry || '' }}
+      p31: ${{ matrix.slot == 31 && steps.provenance.outputs.entry || '' }}
+    env: &canary-env
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
       BEAMTALK_UAT_LEG: ${{ matrix.suite || 'j9' }}-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}
       BEAMTALK_UAT_J9_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
       BEAMTALK_UAT_REGISTRY_REF: ${{ inputs.registry-ref }}
+      # BT-5650: the name the upload step gives this leg's files (lib/j9-report.ts legArtifact).
+      PROVENANCE_ARTIFACT: j9-report-${{ matrix.suite && matrix.suite != 'j9' && format('{0}-', matrix.suite) || '' }}${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}of${{ matrix.shards }}
       CI: 'true'
-    steps:
+    steps: &canary-steps
+      # BT-5650: a Linux leg runs only in the isolated job, and the isolated job only Linux legs.
+      - name: Check the job's isolation
+        shell: bash
+        env:
+          ISOLATED_JOB: ${{ github.job == 'canary' }}
+        run: |
+          if [ "$ISOLATED_JOB" = true ] && [ "$RUNNER_OS" != Linux ]; then echo "::error::the isolated job runs Linux legs only"; exit 1; fi
+          if [ "$ISOLATED_JOB" != true ] && [ "$RUNNER_OS" = Linux ]; then echo "::error::a Linux leg runs only in the isolated job"; exit 1; fi
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
           persist-credentials: false
@@ -142,11 +227,20 @@ jobs:
         shell: bash
         run: npx tsx scripts/thirdparty-user.ts collect
 
+      # BT-5650: the sha256 of every file the next step uploads, as this leg's `p<slot>` output. On
+      # Linux this runs as the runner user after `collect`: uat-thirdparty could not touch it.
+      - name: Record the uploaded files' provenance (read by the report job)
+        id: provenance
+        if: always()
+        shell: bash
+        run: npx tsx scripts/provenance.ts record test-results '^(report\.json|junit-[^/]+\.xml|j9/[^/]+\.json)$'
+
       - name: Upload JUnit and report (data for the report job)
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           # lib/j9-report.ts legArtifact: `<suite>-` before the target for a J3 or adversarial leg.
+          # The same name as PROVENANCE_ARTIFACT above (tests/harness/provenance.test.ts).
           name: j9-report-${{ matrix.suite && matrix.suite != 'j9' && format('{0}-', matrix.suite) || '' }}${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}of${{ matrix.shards }}
           path: |
             test-results/report.json
@@ -155,3 +249,51 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
           overwrite: true
+
+  # The macOS and Windows legs: third-party code still runs as the runner user (BT-5380's residual
+  # risk). The same steps; its outputs vouch only for its own legs.
+  canary-unisolated:
+    name: ${{ matrix.name }}
+    needs: split
+    if: needs.split.outputs.unisolated != '{"include":[]}'
+    runs-on: ${{ matrix.runner }}
+    permissions: {}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.split.outputs.unisolated) }}
+    outputs:
+      p0: ${{ matrix.slot == 0 && steps.provenance.outputs.entry || '' }}
+      p1: ${{ matrix.slot == 1 && steps.provenance.outputs.entry || '' }}
+      p2: ${{ matrix.slot == 2 && steps.provenance.outputs.entry || '' }}
+      p3: ${{ matrix.slot == 3 && steps.provenance.outputs.entry || '' }}
+      p4: ${{ matrix.slot == 4 && steps.provenance.outputs.entry || '' }}
+      p5: ${{ matrix.slot == 5 && steps.provenance.outputs.entry || '' }}
+      p6: ${{ matrix.slot == 6 && steps.provenance.outputs.entry || '' }}
+      p7: ${{ matrix.slot == 7 && steps.provenance.outputs.entry || '' }}
+      p8: ${{ matrix.slot == 8 && steps.provenance.outputs.entry || '' }}
+      p9: ${{ matrix.slot == 9 && steps.provenance.outputs.entry || '' }}
+      p10: ${{ matrix.slot == 10 && steps.provenance.outputs.entry || '' }}
+      p11: ${{ matrix.slot == 11 && steps.provenance.outputs.entry || '' }}
+      p12: ${{ matrix.slot == 12 && steps.provenance.outputs.entry || '' }}
+      p13: ${{ matrix.slot == 13 && steps.provenance.outputs.entry || '' }}
+      p14: ${{ matrix.slot == 14 && steps.provenance.outputs.entry || '' }}
+      p15: ${{ matrix.slot == 15 && steps.provenance.outputs.entry || '' }}
+      p16: ${{ matrix.slot == 16 && steps.provenance.outputs.entry || '' }}
+      p17: ${{ matrix.slot == 17 && steps.provenance.outputs.entry || '' }}
+      p18: ${{ matrix.slot == 18 && steps.provenance.outputs.entry || '' }}
+      p19: ${{ matrix.slot == 19 && steps.provenance.outputs.entry || '' }}
+      p20: ${{ matrix.slot == 20 && steps.provenance.outputs.entry || '' }}
+      p21: ${{ matrix.slot == 21 && steps.provenance.outputs.entry || '' }}
+      p22: ${{ matrix.slot == 22 && steps.provenance.outputs.entry || '' }}
+      p23: ${{ matrix.slot == 23 && steps.provenance.outputs.entry || '' }}
+      p24: ${{ matrix.slot == 24 && steps.provenance.outputs.entry || '' }}
+      p25: ${{ matrix.slot == 25 && steps.provenance.outputs.entry || '' }}
+      p26: ${{ matrix.slot == 26 && steps.provenance.outputs.entry || '' }}
+      p27: ${{ matrix.slot == 27 && steps.provenance.outputs.entry || '' }}
+      p28: ${{ matrix.slot == 28 && steps.provenance.outputs.entry || '' }}
+      p29: ${{ matrix.slot == 29 && steps.provenance.outputs.entry || '' }}
+      p30: ${{ matrix.slot == 30 && steps.provenance.outputs.entry || '' }}
+      p31: ${{ matrix.slot == 31 && steps.provenance.outputs.entry || '' }}
+    env: *canary-env
+    steps: *canary-steps

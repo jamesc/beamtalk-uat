@@ -196,6 +196,8 @@ jobs:
       status-context: uat/edge/${{ needs.resolve.outputs.version }}
       status-ref: ${{ needs.resolve.outputs.commit }}
       marker: ${{ needs.resolve.outputs.marker }}
+      # BT-5650: each leg's digests, from its own canary job (isolated or not).
+      provenance: ${{ toJSON(needs.j9.outputs) }}
     secrets:
       BEAMTALK_STATUS_TOKEN: ${{ secrets.BEAMTALK_STATUS_TOKEN }}
       BEAMTALK_GATE_APP_KEY: ${{ secrets.BEAMTALK_GATE_APP_KEY }}

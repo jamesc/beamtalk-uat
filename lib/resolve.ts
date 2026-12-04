@@ -442,6 +442,8 @@ export interface MatrixLeg {
   suite?: IsolatedSuite;
   /** Isolated legs only: the Playwright project the suite is in (j9.yml `--project`). */
   project?: string;
+  /** BT-5650: the leg's provenance output (`p<slot>`), set by scripts/resolve.ts (lib/provenance.ts withSlots). */
+  slot?: number;
 }
 
 /**

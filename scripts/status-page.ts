@@ -32,6 +32,7 @@ import {
   type StatusArtifact,
   type StatusRun,
 } from '../lib/status-page.ts';
+import { ghRecordsApi } from '../lib/provenance.ts';
 import { loadTargets } from '../lib/targets.ts';
 
 const repo = checkRepo(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat');
@@ -50,6 +51,8 @@ function* walk(dir: string): Generator<string> {
 }
 
 const api: StatusApi = {
+  // BT-5650: a gate-result file is shown only on its run's recorded sha256 (lib/provenance.ts).
+  records: ghRecordsApi(repo),
   async gateRuns(page) {
     const q = `status=completed&branch=main&event=repository_dispatch&per_page=${PAGE_SIZE}&page=${page}`;
     return ghJson<{ workflow_runs: StatusRun[] }>(`repos/${repo}/actions/workflows/gate.yml/runs?${q}`).workflow_runs;

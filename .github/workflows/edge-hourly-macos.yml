@@ -6,7 +6,8 @@
 # TLS: the `@fast` tests) on macos-arm64 at the OTP window's max-major, on 2 shards.
 #
 # "Edge moved" is per build: fast-set.yml remembers the sha256 of the macOS archive it
-# last ran (a cache marker) and skips the same bytes. Kept in its own file so it does
+# last ran (a marker artifact that counts only when a run of this workflow on main uploaded it,
+# BT-5650) and skips the same bytes. Kept in its own file so it does
 # not collide with edge-hourly.yml (J9 canaries, BT-5310); the two are one schedule in
 # spirit and can be folded together later.
 

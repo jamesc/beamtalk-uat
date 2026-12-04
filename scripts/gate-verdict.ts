@@ -22,6 +22,15 @@
 //   SUPERSEDED / SKIPPED   the resolve job's outputs
 //   J9 / J9_REPORT / J9_VERDICT   whether the run had J9 legs, the report job's result, its verdict
 //   PERF / PERF_REPORT / PERF_VERDICT   whether the run had perf legs, perf.yml's result, its report's verdict
+//   REQUIRE_PROVENANCE   `true` (gate.yml, BT-5650): read a leg report only when its sha256 is the one
+//                 the leg's trusted step recorded (lib/provenance.ts). The current attempt's come from
+//                 PROVENANCE (`toJSON(needs.gate.outputs)`, one `p<slot>` per leg); an earlier
+//                 attempt's from that attempt's own record (the `uat-provenance` notice of its
+//                 `Gate result` job, read with gh). An unrecorded report is not read: inconclusive.
+//                 This job then records, in the same way, what it verified and what it uploads, with
+//                 J9_PROVENANCE and PERF_PROVENANCE (the J9 and perf report jobs' gate-result files).
+//                 fast-set.yml and pr-gate.yml leave it unset: their runs hold no third-party job.
+//   PROVENANCE_RECORDS_FILE   test only: a JSON {attempt: record} used instead of the API
 //
 // Writes `result` to GITHUB_OUTPUT (success, failure, inconclusive, or superseded / skipped
 // when there is nothing to decide) and verdict.json, and exits 0: the workflow's next step
@@ -32,6 +41,8 @@ import { join } from 'node:path';
 import { writeOutput } from '../lib/gh-output.ts';
 import { legResultArtifact, runVerdict } from '../lib/gate-result.ts';
 import { listedIds, loadLegReports, toFound, type MatrixLegIn } from '../lib/leg-reports.ts';
+import { ghRecordsApi, ProvenanceEntry, ProvenanceRecord, readRecords, recordCommands, slotEntries, Trusted, digestTree, RECORD_JOB, type RecordsApi } from '../lib/provenance.ts';
+import { parseReportArtifact } from '../lib/leg-reports.ts';
 import { TargetName } from '../schemas/index.ts';
 import { GATED_PROJECTS, ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../lib/targets.ts';
 
@@ -50,7 +61,7 @@ if (process.env.SUPERSEDED === 'true' || process.env.SKIPPED === 'true') {
   process.exit(0);
 }
 
-const matrix = JSON.parse(process.env.MATRIX || '{"include":[]}') as { include: Array<{ target: string; otp: number; otp_role: string; shard: number; shards?: number; grep?: string }> };
+const matrix = JSON.parse(process.env.MATRIX || '{"include":[]}') as { include: Array<{ target: string; otp: number; otp_role: string; shard: number; shards?: number; grep?: string; slot?: number }> };
 const planned: MatrixLegIn[] = matrix.include.map((l) => ({
   target: TargetName.parse(l.target),
   otp: Number(l.otp),
@@ -66,13 +77,62 @@ const dirs = [...GATED_PROJECTS];
 const exclude = Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`).concat(isolatedExclusions(targets));
 // BT-5380: no leg uploads a report for an attempt this run has not reached.
 const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT || NaN);
+const warn = (m: string) => console.log(`::warning title=gate result::${m.replace(/[\r\n]+/g, ' ')}`);
+
+// BT-5650: which leg reports are the legs' own.
+const requireProvenance = process.env.REQUIRE_PROVENANCE === 'true';
+const trusted = new Trusted();
+const slotTrusted: ProvenanceEntry[] = [];
+const untrusted: string[] = [];
+if (requireProvenance) {
+  const slots = slotEntries(process.env.PROVENANCE, warn);
+  for (const leg of matrix.include) {
+    if (leg.slot === undefined) continue;
+    const e = slots.get(Number(leg.slot));
+    if (!e) continue;
+    // A slot vouches only for its own leg's report, whatever name it gives.
+    const id = parseReportArtifact(e.artifact);
+    if (!id || id.target !== leg.target || id.otp !== Number(leg.otp) || id.shard !== Number(leg.shard) || !(id.attempt >= 1 && id.attempt <= runAttempt)) {
+      warn(`provenance output p${leg.slot} names ${e.artifact}, not a report of its leg; not used`);
+      continue;
+    }
+    trusted.add(e);
+    slotTrusted.push(e);
+  }
+  // An earlier attempt's reports: that attempt's own record (its re-run legs' outputs are gone).
+  if (Number.isInteger(runAttempt) && runAttempt > 1) {
+    const runId = Number(process.env.GITHUB_RUN_ID);
+    let api: RecordsApi;
+    if (process.env.PROVENANCE_RECORDS_FILE) {
+      const recs = JSON.parse(readFileSync(process.env.PROVENANCE_RECORDS_FILE, 'utf8')) as Record<string, unknown>;
+      api = {
+        jobs(_run, attempt) {
+          return recs[String(attempt)] === undefined ? [] : [{ id: attempt, name: RECORD_JOB, run_attempt: attempt }];
+        },
+        annotations(id) {
+          const rec = recs[String(id)] as { run_attempt: number; entries: unknown[] };
+          return [{ annotation_level: 'notice', title: 'uat-provenance', message: JSON.stringify({ ...rec, part: 0, parts: 1 }) }];
+        },
+      };
+    } else api = ghRecordsApi(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat');
+    try {
+      const { trusted: earlier, missing } = readRecords(api, runId, runAttempt - 1);
+      for (const e of earlier.entries()) trusted.add(e);
+      for (const a of missing) warn(`attempt ${a} has no provenance record (its ${RECORD_JOB} job's uat-provenance notice); its reports are not read`);
+    } catch (e) {
+      untrusted.push(`the provenance records of attempts 1-${runAttempt - 1} could not be read (${(e as Error).message.split('\n')[0]}); their reports are not read`);
+    }
+  }
+}
+
 const legs = loadLegReports(process.env.REPORTS_DIR || 'reports', {
   planned,
   targets,
   runAttempt: Number.isInteger(runAttempt) ? runAttempt : undefined,
   dirs,
   exclude,
-  warn: (m) => console.log(`::warning title=gate result::${m.replace(/[\r\n]+/g, ' ')}`),
+  warn,
+  ...(requireProvenance ? { trusted, untrusted: (name: string) => untrusted.push(`${name}: not read: it is not the report its leg recorded`) } : {}),
 });
 
 // The expected tests of every grepped leg, from THIS checkout (BT-5716).
@@ -95,7 +155,33 @@ if (process.env.RESULTS_OUT) {
   }
 }
 
+// BT-5650: this attempt's record, as one notice on this job: the reports it read on the legs'
+// outputs, the gate results it uploads, and the J9 and perf report jobs' (their own outputs).
+if (requireProvenance && Number.isInteger(runAttempt)) {
+  const entries: ProvenanceEntry[] = [...slotTrusted];
+  if (process.env.RESULTS_OUT) entries.push(digestTree(process.env.RESULTS_OUT, `gate-result-verdict-${runAttempt}`, /^[^/]+\.json$/));
+  for (const [env, artifact] of [['J9_PROVENANCE', 'gate-result-j9'], ['PERF_PROVENANCE', 'gate-result-perf']] as const) {
+    const raw = process.env[env];
+    if (!raw) continue;
+    try {
+      const e = ProvenanceEntry.parse(JSON.parse(raw));
+      if (e.artifact === artifact) entries.push(e);
+      else warn(`${env} names ${e.artifact}, not ${artifact}; not recorded`);
+    } catch {
+      warn(`${env} is not a provenance entry; not recorded`);
+    }
+  }
+  // Several notices when it is large: the runner cuts one at 4096 characters (lib/provenance.ts).
+  // A record that cannot be printed is no record: later readers trust nothing of this attempt.
+  try {
+    for (const c of recordCommands(ProvenanceRecord.parse({ run_attempt: runAttempt, entries }))) console.log(c);
+  } catch (e) {
+    warn(`no provenance record for this attempt: ${(e as Error).message.split('\n')[0]}`);
+  }
+}
+
 const v = runVerdict({
+  untrusted,
   resolve: process.env.RESOLVE || 'unknown',
   // BT-5428, BT-5716: the same scope the legs run (J9/J3 and the isolated tests run elsewhere).
   completeness: { targets, dirs, exclude, listed },

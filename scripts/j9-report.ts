@@ -10,12 +10,17 @@
 //   ARTIFACTS_DIR  where the j9-report-* artifacts (J9 and J3 legs) were downloaded (one dir per artifact)
 //   OUT_DIR        where to write gate-result-j9-*.json, j9-report.json and triage/report-j9-*
 //   BEAMTALK_UAT_CHANNEL / _VERSION_LABEL / _TAG  what was tested (for the Bugs triage files)
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+//   PROVENANCE     BT-5650: `toJSON(needs.j9.outputs)` of j9.yml, `{isolated, unisolated}`: each the
+//                  `p<slot>` outputs of one canary job (lib/provenance.ts). A leg's files are read
+//                  only when their sha256 is the one its own job recorded, and a Linux leg's only from
+//                  the isolated job, which no macOS or Windows leg can write. Anything else is absent.
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { writeOutput } from '../lib/gh-output.ts';
 import { buildJ9Report, legArtifact, legSuite, statusFor, triageLegs, type LegInput } from '../lib/j9-report.ts';
 import { loadTargets } from '../lib/targets.ts';
+import { digestTree, isIsolatedTarget, slotEntries, Trusted } from '../lib/provenance.ts';
 import { TargetName } from '../schemas/index.ts';
 
 const MAX_FILE = 32 * 1024 * 1024;
@@ -32,17 +37,10 @@ const Matrix = z.object({
       name: z.string(),
       suite: z.enum(['j9', 'j3', 'adv']).optional(),
       project: z.string().optional(),
+      slot: z.number().int().min(0),
     }),
   ),
 });
-
-/** A regular file's text (no symlinks, bounded), or undefined. */
-function readData(path: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  const st = lstatSync(path);
-  if (!st.isFile() || st.size > MAX_FILE) return undefined;
-  return readFileSync(path, 'utf8');
-}
 
 function output(k: string, v: string): void {
   writeOutput(k, v);
@@ -53,18 +51,42 @@ const artifacts = process.env.ARTIFACTS_DIR || 'j9-artifacts';
 const out = process.env.OUT_DIR || 'j9-out';
 mkdirSync(out, { recursive: true });
 
+// BT-5650: the digests each leg's own job recorded. A Linux leg is vouched for only by the isolated
+// job; an output naming another leg's artifact vouches for nothing.
+const warn = (m: string) => console.log(`::warning title=J9 report::${m.replace(/[\r\n%]+/g, ' ')}`);
+const provenance = (() => {
+  try {
+    const p = JSON.parse(process.env.PROVENANCE || '{}') as { isolated?: unknown; unisolated?: unknown };
+    return { isolated: slotEntries(p.isolated as string | undefined, warn), unisolated: slotEntries(p.unisolated as string | undefined, warn) };
+  } catch {
+    warn('PROVENANCE is not JSON: no leg is verified');
+    return { isolated: new Map(), unisolated: new Map() };
+  }
+})();
+const trusted = new Trusted();
+for (const leg of matrix.include) {
+  const e = (isIsolatedTarget(leg.target) ? provenance.isolated : provenance.unisolated).get(leg.slot);
+  if (e && e.artifact === legArtifact(leg)) trusted.add(e);
+  else if (e) warn(`provenance output p${leg.slot} names ${e.artifact}, not ${legArtifact(leg)}; not used`);
+  else warn(`${legArtifact(leg)}: no provenance from its job; its files are not read`);
+}
+
 const inputs: LegInput[] = matrix.include.map((leg) => {
-  const dir = join(artifacts, legArtifact(leg));
+  const name = legArtifact(leg);
+  const dir = join(artifacts, name);
   const records: Record<string, string> = {};
   const recDir = join(dir, 'j9');
   if (existsSync(recDir) && lstatSync(recDir).isDirectory()) {
     for (const f of readdirSync(recDir)) {
       if (!/^[A-Za-z0-9_-]+-(tag|default)\.json$/.test(f)) continue;
-      const text = readData(join(recDir, f));
+      const text = trusted.read(name, dir, `j9/${f}`, MAX_FILE);
       if (text !== undefined) records[f] = text;
+      else warn(`${name}: j9/${f} is not the file its leg recorded; not read`);
     }
   }
-  return { leg, report: readData(join(dir, 'report.json')), records };
+  const report = trusted.read(name, dir, 'report.json', MAX_FILE);
+  if (report === undefined && existsSync(join(dir, 'report.json'))) warn(`${name}: report.json is not the file its leg recorded; not read`);
+  return { leg, report, records };
 });
 
 const r = buildJ9Report(inputs, loadTargets());
@@ -88,6 +110,8 @@ console.log(r.summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${r.summary}\n`);
 for (const c of r.commands) console.log(c);
 const status = statusFor(r);
+// BT-5650: what this job uploads as `gate-result-j9`, for the gate's record (graduate.yml reads it).
+output('provenance', JSON.stringify(digestTree(out, 'gate-result-j9', /^gate-result-j9-[^/]+\.json$/)));
 output('verdict', r.verdict);
 output('complete', String(r.complete));
 output('state', status.state);

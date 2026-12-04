@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { TargetName } from '../schemas/index.ts';
 import { collectResults, evaluateLeg, LegResultFile, type GateResult, type PlannedLeg, type PlaywrightReport, type RunInputs } from './gate-result.ts';
 import { parsePlaywrightReport } from './untrusted.ts';
+import type { Trusted } from './provenance.ts';
 import type { TargetsFile } from './targets.ts';
 
 /** A leg of the run's matrix, as resolve planned it (gate.yml, fast-set.yml, pr-gate.yml). */
@@ -62,6 +63,13 @@ export interface LoadOptions {
   dirs?: string[];
   exclude?: string[];
   warn?: (m: string) => void;
+  /**
+   * BT-5650: when set, a report is read only if its sha256 is the one the leg's trusted step
+   * recorded for that artifact (lib/provenance.ts). Any other is not read, and its artifact name is
+   * passed to `untrusted`: a file a third-party job uploaded under the leg's name is never its result.
+   */
+  trusted?: Trusted;
+  untrusted?: (artifact: string, attempt: number) => void;
 }
 
 /**
@@ -92,12 +100,21 @@ export function loadLegReports(dir: string, o: LoadOptions): EvaluatedLeg[] {
       warn(`${name}: no report.json (the leg stopped before Playwright reported)`);
       continue;
     }
+    let text: string | undefined;
+    if (o.trusted) {
+      text = o.trusted.read(name, join(dir, name), 'report.json', MAX_REPORT_BYTES);
+      if (text === undefined) {
+        warn(`${name}: its report.json is not the one the leg recorded (no trusted provenance); not read`);
+        o.untrusted?.(name, id.attempt);
+        continue;
+      }
+    }
     let report: PlaywrightReport;
     try {
       const st = lstatSync(file);
       if (!st.isFile()) throw new Error('report.json is not a regular file');
       if (st.size > MAX_REPORT_BYTES) throw new Error(`report.json is over ${MAX_REPORT_BYTES} bytes`);
-      report = parsePlaywrightReport(readFileSync(file, 'utf8'));
+      report = parsePlaywrightReport(text ?? readFileSync(file, 'utf8'));
     } catch (e) {
       const note = (e as Error).message.split('\n')[0]!;
       warn(`${name}: ${note}`);

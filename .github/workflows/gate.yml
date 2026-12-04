@@ -205,6 +205,59 @@ jobs:
     strategy:
       fail-fast: false # one target's red must not hide the others
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    # BT-5650: the provenance of this leg's report (lib/provenance.ts), one output per matrix slot
+    # (lib/provenance.ts PROVENANCE_SLOTS.gate), each set only by the leg whose `matrix.slot` it is.
+    # The result job reads a `leg-report-*` file only when its sha256 is the one its leg recorded
+    # here: a file another job uploaded under the leg's name is never read.
+    outputs:
+      p0: ${{ matrix.slot == 0 && steps.provenance.outputs.entry || '' }}
+      p1: ${{ matrix.slot == 1 && steps.provenance.outputs.entry || '' }}
+      p2: ${{ matrix.slot == 2 && steps.provenance.outputs.entry || '' }}
+      p3: ${{ matrix.slot == 3 && steps.provenance.outputs.entry || '' }}
+      p4: ${{ matrix.slot == 4 && steps.provenance.outputs.entry || '' }}
+      p5: ${{ matrix.slot == 5 && steps.provenance.outputs.entry || '' }}
+      p6: ${{ matrix.slot == 6 && steps.provenance.outputs.entry || '' }}
+      p7: ${{ matrix.slot == 7 && steps.provenance.outputs.entry || '' }}
+      p8: ${{ matrix.slot == 8 && steps.provenance.outputs.entry || '' }}
+      p9: ${{ matrix.slot == 9 && steps.provenance.outputs.entry || '' }}
+      p10: ${{ matrix.slot == 10 && steps.provenance.outputs.entry || '' }}
+      p11: ${{ matrix.slot == 11 && steps.provenance.outputs.entry || '' }}
+      p12: ${{ matrix.slot == 12 && steps.provenance.outputs.entry || '' }}
+      p13: ${{ matrix.slot == 13 && steps.provenance.outputs.entry || '' }}
+      p14: ${{ matrix.slot == 14 && steps.provenance.outputs.entry || '' }}
+      p15: ${{ matrix.slot == 15 && steps.provenance.outputs.entry || '' }}
+      p16: ${{ matrix.slot == 16 && steps.provenance.outputs.entry || '' }}
+      p17: ${{ matrix.slot == 17 && steps.provenance.outputs.entry || '' }}
+      p18: ${{ matrix.slot == 18 && steps.provenance.outputs.entry || '' }}
+      p19: ${{ matrix.slot == 19 && steps.provenance.outputs.entry || '' }}
+      p20: ${{ matrix.slot == 20 && steps.provenance.outputs.entry || '' }}
+      p21: ${{ matrix.slot == 21 && steps.provenance.outputs.entry || '' }}
+      p22: ${{ matrix.slot == 22 && steps.provenance.outputs.entry || '' }}
+      p23: ${{ matrix.slot == 23 && steps.provenance.outputs.entry || '' }}
+      p24: ${{ matrix.slot == 24 && steps.provenance.outputs.entry || '' }}
+      p25: ${{ matrix.slot == 25 && steps.provenance.outputs.entry || '' }}
+      p26: ${{ matrix.slot == 26 && steps.provenance.outputs.entry || '' }}
+      p27: ${{ matrix.slot == 27 && steps.provenance.outputs.entry || '' }}
+      p28: ${{ matrix.slot == 28 && steps.provenance.outputs.entry || '' }}
+      p29: ${{ matrix.slot == 29 && steps.provenance.outputs.entry || '' }}
+      p30: ${{ matrix.slot == 30 && steps.provenance.outputs.entry || '' }}
+      p31: ${{ matrix.slot == 31 && steps.provenance.outputs.entry || '' }}
+      p32: ${{ matrix.slot == 32 && steps.provenance.outputs.entry || '' }}
+      p33: ${{ matrix.slot == 33 && steps.provenance.outputs.entry || '' }}
+      p34: ${{ matrix.slot == 34 && steps.provenance.outputs.entry || '' }}
+      p35: ${{ matrix.slot == 35 && steps.provenance.outputs.entry || '' }}
+      p36: ${{ matrix.slot == 36 && steps.provenance.outputs.entry || '' }}
+      p37: ${{ matrix.slot == 37 && steps.provenance.outputs.entry || '' }}
+      p38: ${{ matrix.slot == 38 && steps.provenance.outputs.entry || '' }}
+      p39: ${{ matrix.slot == 39 && steps.provenance.outputs.entry || '' }}
+      p40: ${{ matrix.slot == 40 && steps.provenance.outputs.entry || '' }}
+      p41: ${{ matrix.slot == 41 && steps.provenance.outputs.entry || '' }}
+      p42: ${{ matrix.slot == 42 && steps.provenance.outputs.entry || '' }}
+      p43: ${{ matrix.slot == 43 && steps.provenance.outputs.entry || '' }}
+      p44: ${{ matrix.slot == 44 && steps.provenance.outputs.entry || '' }}
+      p45: ${{ matrix.slot == 45 && steps.provenance.outputs.entry || '' }}
+      p46: ${{ matrix.slot == 46 && steps.provenance.outputs.entry || '' }}
+      p47: ${{ matrix.slot == 47 && steps.provenance.outputs.entry || '' }}
     env:
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
       BEAMTALK_UAT_OTP: ${{ matrix.otp }}
@@ -295,6 +348,15 @@ jobs:
           BEAMTALK_UAT_TEST_DIRS: smoke,cli,journeys,editors,adversarial
         run: npx tsx scripts/governance/gate-result.ts
 
+      # BT-5650: the sha256 of the report the next step uploads, as this leg's `p<slot>` output.
+      - name: Record the report's provenance (read by the result job)
+        id: provenance
+        if: always()
+        shell: bash
+        env:
+          PROVENANCE_ARTIFACT: leg-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
+        run: npx tsx scripts/provenance.ts record test-results '^report\.json$'
+
       # The leg's raw report, alone, for the `result` job (BT-5716), which evaluates it as data. The
       # leg uploads no gate result of its own: the step above only colours this job (and decides
       # which legs triage.yml's one infra re-run covers), it never decides the run.
@@ -365,6 +427,8 @@ jobs:
       tag: ${{ needs.resolve.outputs.tag }}
       # The candidate commit for triage (BT-5630). No status-context: nothing is posted.
       status-ref: ${{ needs.resolve.outputs.sha }}
+      # BT-5650: each leg's digests, from its own canary job (isolated or not).
+      provenance: ${{ toJSON(needs.j9.outputs) }}
 
   # User-level perf (BT-5321): isolated jobs, one per target, plus their trusted report job.
   # It builds and runs registry code: do not pass `secrets:` here.
@@ -401,7 +465,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read # download this run's leg reports
+      actions: read # download this run's leg reports; list an earlier attempt's jobs (BT-5650)
+      checks: read # read an earlier attempt's provenance record (its annotation, BT-5650)
     outputs:
       result: ${{ steps.verdict.outputs.result }}
     steps:
@@ -440,6 +505,13 @@ jobs:
           PERF: ${{ needs.resolve.outputs.perf }}
           PERF_REPORT: ${{ needs.perf.result }}
           PERF_VERDICT: ${{ needs.perf.outputs.verdict }}
+          # BT-5650: a leg report is read only on its leg's recorded sha256 (lib/provenance.ts);
+          # this job records what it read and uploads as one `uat-provenance` notice.
+          REQUIRE_PROVENANCE: 'true'
+          PROVENANCE: ${{ toJSON(needs.gate.outputs) }}
+          J9_PROVENANCE: ${{ needs.j9-report.outputs.provenance }}
+          PERF_PROVENANCE: ${{ needs.perf.outputs.provenance }}
+          GH_TOKEN: ${{ github.token }}
         run: npx tsx scripts/gate-verdict.ts
 
       # This attempt's legs, as this job evaluated them: what graduate.yml and the linked-issues
