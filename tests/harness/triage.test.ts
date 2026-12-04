@@ -112,6 +112,118 @@ test('a red is extracted with its step, class, status and a stable fingerprint',
   expect(new Set([red!.fingerprint, mac.fingerprint, max.fingerprint]).size).toBe(3);
 });
 
+// BT-5754: a step's caught error (a perf baseline that failed to set up) stays in the report, but
+// the error filed is the one that made the test red.
+const CLUSTER = 'bench/perf.test.ts::cluster.send: 1000 sync sends to an actor on another node';
+const perfReport = (result: object): DetailedReport => ({
+  suites: [{ file: 'bench/perf.test.ts', title: 'bench/perf.test.ts', specs: [{ title: 'cluster.send: 1000 sync sends to an actor on another node', tests: [{ status: 'unexpected', results: [result] }] }] }],
+});
+const BASELINE_ERR = 'Error: baseline: rpc "Bench nodeName" on B: exit 1\nClass \'Bench\' is not loaded in this workspace';
+const CANDIDATE_ERR = 'Error: candidate: rpc "Bench clusterSend" exited 1\nString does not understand \'asSymbol\'';
+const MEASURE = 'cluster.send: 2 warmup + 5 measured runs, interleaved';
+
+test('the error filed is the one that failed the test, not an earlier caught step error (BT-5754)', () => {
+  const report = perfReport({
+    status: 'failed',
+    error: { message: CANDIDATE_ERR },
+    errors: [{ message: CANDIDATE_ERR }],
+    steps: [
+      { title: 'cluster.send: set up the candidate (0.6.0)' },
+      // caught by runBenchmark: only the baseline is dropped
+      { title: 'cluster.send: set up the baseline (beamtalk 0.5.0)', error: { message: BASELINE_ERR } },
+      { title: MEASURE, error: { message: CANDIDATE_ERR } },
+      { title: 'cluster.send: tear down the candidate' },
+    ],
+  });
+  const [red, ...rest] = extractReds(report, targets, LEG, 1);
+  expect(rest).toEqual([]);
+  expect(red).toMatchObject({ test: CLUSTER, step: MEASURE, errorRaw: 'Error: candidate: rpc "Bench clusterSend" exited 1', error: normaliseError(CANDIDATE_ERR) });
+  // the fingerprint is the candidate step's: the same as a report where the baseline never failed
+  const alone = extractReds(perfReport({ status: 'failed', error: { message: CANDIDATE_ERR }, steps: [{ title: MEASURE, error: { message: CANDIDATE_ERR } }] }), targets, LEG, 1)[0]!;
+  expect(red!.fingerprint).toBe(alone.fingerprint);
+  expect(red!.detail).toContain('asSymbol');
+  expect(red!.detail).not.toContain('Bench nodeName');
+  // the caught error is context in the Bug body, never the first error line
+  expect(red!.caught).toEqual([{ step: 'cluster.send: set up the baseline (beamtalk 0.5.0)', line: 'Error: baseline: rpc "Bench nodeName" on B: exit 1' }]);
+  const body = bodyFor({ ...red!, flaky: false }, ctx(), 'file');
+  expect(body).toMatch(/First error line:\n\n```\nError: candidate: rpc "Bench clusterSend" exited 1\n```/);
+  expect(body).toContain('Other steps that failed in this test (context only: not the failure filed here):\n- step `cluster.send: set up the baseline (beamtalk 0.5.0)`: `Error: baseline: rpc "Bench nodeName" on B: exit 1`');
+  expect(titleFor({ ...red!, flaky: false }, 'file')).toContain('Bench clusterSend');
+  expect(alone.caught).toBeUndefined();
+  expect(bodyFor({ ...alone, flaky: false }, ctx(), 'file')).not.toContain('Other steps that failed');
+});
+
+test('the failure is matched through nesting and ANSI; with no matching step it is the test\'s own error (BT-5754)', () => {
+  const nested = perfReport({
+    status: 'failed',
+    error: { message: `\u001b[31m${CANDIDATE_ERR}\u001b[39m` },
+    steps: [
+      { title: 'setup', error: { message: BASELINE_ERR }, steps: [{ title: 'setup inner', error: { message: BASELINE_ERR } }] },
+      { title: 'measure', error: { message: CANDIDATE_ERR }, steps: [{ title: 'measure inner', error: { message: CANDIDATE_ERR } }] },
+    ],
+  });
+  expect(extractReds(nested, targets, LEG, 1)[0]).toMatchObject({ step: 'measure inner', caught: [{ step: 'setup inner' }] });
+  // a test timeout (Playwright puts it on the test, not on the running step) after a caught baseline
+  const timeout = perfReport({
+    status: 'timedOut',
+    error: { message: '\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m' },
+    errors: [{ message: '\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m' }],
+    steps: [{ title: 'cluster.send: set up the baseline (beamtalk 0.5.0)', error: { message: BASELINE_ERR } }, { title: MEASURE }],
+  });
+  expect(extractReds(timeout, targets, LEG, 1)[0]).toMatchObject({ step: '', errorRaw: 'Test timeout of 1000ms exceeded.', caught: [{ step: 'cluster.send: set up the baseline (beamtalk 0.5.0)' }] });
+  // the same first line is not enough: a caught step's generic assertion is not the test's
+  const generic = perfReport({
+    status: 'failed',
+    error: { message: 'Error: expect(received).toBe(expected)\nExpected: 2\nReceived: 1' },
+    steps: [{ title: 'caught', error: { message: 'Error: expect(received).toBe(expected)\nExpected: 0\nReceived: 1' } }],
+  });
+  expect(extractReds(generic, targets, LEG, 1)[0]).toMatchObject({ step: '', caught: [{ step: 'caught' }] });
+  // several steps with the test's one error: the last (a caught attempt comes first)
+  const retry = perfReport({ status: 'failed', error: { message: 'Error: same' }, errors: [{ message: 'Error: same' }], steps: [{ title: 'attempt 1', error: { message: 'Error: same' } }, { title: 'attempt 2', error: { message: 'Error: same' } }] });
+  expect(extractReds(retry, targets, LEG, 1)[0]).toMatchObject({ step: 'attempt 2', caught: [{ step: 'attempt 1' }] });
+  // soft assertions (several test errors; the test's error is the first): the first
+  const soft = perfReport({ status: 'failed', error: { message: 'Error: same' }, errors: [{ message: 'Error: same' }, { message: 'Error: same' }], steps: [{ title: 'linux', error: { message: 'Error: same' } }, { title: 'mac', error: { message: 'Error: same' } }] });
+  expect(extractReds(soft, targets, LEG, 1)[0]).toMatchObject({ step: 'linux', caught: [{ step: 'mac' }] });
+  // a step that caught a child's error and then failed itself is the failure; the child is context
+  const outer = perfReport({ status: 'failed', error: { message: 'Error: real' }, steps: [{ title: 'build', error: { message: 'Error: real' }, steps: [{ title: 'try fast path', error: { message: 'Error: caught' } }] }] });
+  expect(extractReds(outer, targets, LEG, 1)[0]).toMatchObject({ step: 'build', errorRaw: 'Error: real', caught: [{ step: 'try fast path', line: 'Error: caught' }] });
+  // a non-Error throw (Playwright records a value, no message) still names its step
+  const value = perfReport({ status: 'failed', error: { value: "'boom'" }, errors: [{ message: "'boom'" }], steps: [{ title: 'only', error: { value: "'boom'" } }] });
+  const v = extractReds(value, targets, LEG, 1)[0]!;
+  expect(v).toMatchObject({ step: 'only', errorRaw: "'boom'" });
+  expect(v.caught).toBeUndefined();
+  // the test has no error of its own: the first failing step, as before
+  const bare = perfReport({ status: 'failed', steps: [{ title: 'a', error: { message: 'Error: one' } }, { title: 'b', error: { message: 'Error: two' } }] });
+  expect(extractReds(bare, targets, LEG, 1)[0]).toMatchObject({ step: 'a', errorRaw: 'Error: one', caught: [{ step: 'b', line: 'Error: two' }] });
+  // a caught step's title is one capped line in the body (J9 titles carry registry names)
+  const loud = perfReport({ status: 'failed', error: { message: 'Error: x' }, steps: [{ title: `pkg\n# injected ${'y'.repeat(400)}`, error: { message: 'Error: caught' } }] });
+  const caught = extractReds(loud, targets, LEG, 1)[0]!.caught![0]!;
+  expect(caught.step).not.toContain('\n');
+  expect(caught.step.length).toBeLessThanOrEqual(200);
+});
+
+test('single-error fingerprints are unchanged by BT-5754 (the same values on the code before it)', () => {
+  expect(attemptOne()[0]!).toMatchObject({ step: 'run build', fingerprint: '43ae1e84eb714bdd' });
+  expect(attemptOne()[0]!.caught).toBeUndefined();
+  // The triage fixture's earlier shape: an inner step's error that its parent step caught (the
+  // parent has none), then the test's own assertion failing outside every step. Before BT-5754 it
+  // was filed as the caught step; now it is the test's own error, the caught step as context.
+  const old = fixture('in', 'report-linux-x86_64-otp28-1-1');
+  const result = old.suites![0]!.specs![0]!.tests![0]!.results![0]!;
+  result.steps = [{ title: 'beamtalk build', steps: [{ title: 'run build', error: { message: 'Error: beamtalk build exited 101 after 4213ms in /tmp/uat-ab12cd34/proj\nstack...' } }] }];
+  expect(extractReds(old, targets, LEG, 1)[0]).toMatchObject({
+    step: '',
+    errorRaw: 'Error: expect(received).toBe(expected)',
+    caught: [{ step: 'run build', line: 'Error: beamtalk build exited 101 after 4213ms in /tmp/uat-ab12cd34/proj' }],
+  });
+  const mk = (res: object): DetailedReport => ({
+    suites: [{ file: 'smoke/plumbing.test.ts', title: 'smoke/plumbing.test.ts', specs: [{ title: 'beamtalk new scaffolds a project that builds', tests: [{ status: 'unexpected', results: [res] }] }] }],
+  });
+  expect(extractReds(mk({ status: 'failed', error: { message: 'Error: boom 42' } }), targets, LEG, 1)[0]!.fingerprint).toBe('c5a7f91a0fab0311');
+  const chain = { status: 'failed', error: { message: 'Error: boom 42' }, steps: [{ title: 'outer', error: { message: 'Error: boom 42' }, steps: [{ title: 'inner', error: { message: 'Error: boom 42' } }] }] };
+  expect(extractReds(mk(chain), targets, LEG, 1)[0]).toMatchObject({ step: 'inner', fingerprint: '12fb0fadf6d0878e' });
+});
+
 test('a green leg yields no reds; a report error is infra; an unlisted test is a harness red', () => {
   expect(redsOf('in-flaky', 'report-linux-x86_64-otp28-1-2', 2)).toEqual([]);
   const withError: DetailedReport = { suites: [], errors: [{ message: 'Worker process crashed' }] };

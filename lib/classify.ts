@@ -70,7 +70,7 @@ export function annotateDownstream(info: { annotations: Annotation[] }, repo: st
   info.annotations.push({ type: 'downstream-repo', description: repo });
 }
 
-const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
+export const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 
 /**
  * The first error line, made stable across runs so one defect keeps one fingerprint:
