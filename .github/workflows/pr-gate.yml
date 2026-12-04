@@ -63,12 +63,12 @@ jobs:
       matrix: ${{ steps.resolve.outputs.matrix }}
       version: ${{ steps.resolve.outputs.version }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           repository: jamesc/beamtalk-uat
           ref: ${{ inputs.uat_ref }}
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - run: npm ci
@@ -91,7 +91,7 @@ jobs:
 
       # No run-id: a called workflow runs inside the caller's run, so its artifacts are ours.
       - name: Download the caller's bundle
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ steps.name.outputs.artifact }}
           path: local-input
@@ -111,7 +111,7 @@ jobs:
         run: npx tsx scripts/resolve.ts
 
       - name: Upload the run's artifact
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: uat-pr-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved
@@ -139,24 +139,24 @@ jobs:
       BEAMTALK_UAT_COMPLETE: 'false'
       CI: 'true'
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           repository: jamesc/beamtalk-uat
           ref: ${{ inputs.uat_ref }}
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - run: npm ci
 
       - name: Download the run's artifact
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
 
       - name: Install Erlang/OTP ${{ matrix.otp }}
-        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
         with:
           otp-version: ${{ matrix.otp }}
           version-type: loose
@@ -182,7 +182,7 @@ jobs:
 
       - name: Upload report and failure bundles
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: uat-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
@@ -194,7 +194,7 @@ jobs:
       # The leg's raw report, alone, for the result job, which evaluates it as data (BT-5716).
       - name: Upload the leg's report (read by the result job)
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: uat-leg-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: test-results/report.json
@@ -230,18 +230,18 @@ jobs:
       # BT-5716: the verdict from the legs' raw reports, in this job (not a leg that ran the
       # bundle), against the pinned UAT checkout's targets.toml: every blocking @fast test that
       # gates on the leg must have run on some shard, and a leg that ran no tests is red.
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           repository: jamesc/beamtalk-uat
           ref: ${{ inputs.uat_ref }}
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - run: npm ci
       - name: Download the legs' reports
         if: needs.resolve.result == 'success'
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: uat-leg-report-*
           path: leg-reports

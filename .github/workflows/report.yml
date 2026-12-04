@@ -75,17 +75,17 @@ jobs:
       verdict: ${{ steps.report.outputs.verdict }}
       complete: ${{ steps.report.outputs.complete }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - run: npm ci
 
       # Data only: unpacked into its own directory, read by scripts/j9-report.ts, never run.
       - name: Download the J9 legs' artifacts
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: j9-report-*
           path: j9-artifacts
@@ -107,28 +107,28 @@ jobs:
       # like a gate leg's, with the gate result THIS job computed. A fixed step per target,
       # because an upload step cannot loop.
       - if: steps.report.outputs.triage_linux_x86_64 != ''
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.report.outputs.triage_linux_x86_64 }}-${{ github.run_attempt }}
           path: j9-out/triage/${{ steps.report.outputs.triage_linux_x86_64 }}
           retention-days: 14
           overwrite: true
       - if: steps.report.outputs.triage_macos_arm64 != ''
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.report.outputs.triage_macos_arm64 }}-${{ github.run_attempt }}
           path: j9-out/triage/${{ steps.report.outputs.triage_macos_arm64 }}
           retention-days: 14
           overwrite: true
       - if: steps.report.outputs.triage_macos_x86_64 != ''
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.report.outputs.triage_macos_x86_64 }}-${{ github.run_attempt }}
           path: j9-out/triage/${{ steps.report.outputs.triage_macos_x86_64 }}
           retention-days: 14
           overwrite: true
       - if: steps.report.outputs.triage_windows_x86_64 != ''
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.report.outputs.triage_windows_x86_64 }}-${{ github.run_attempt }}
           path: j9-out/triage/${{ steps.report.outputs.triage_windows_x86_64 }}
@@ -136,7 +136,7 @@ jobs:
           overwrite: true
 
       - name: Upload the J9 gate results (read by graduate.yml)
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gate-result-j9
           path: j9-out/gate-result-j9-*.json
@@ -145,7 +145,7 @@ jobs:
           overwrite: true
 
       - name: Upload the J9 summary
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: j9-summary
           path: j9-out/j9-report.json
@@ -160,7 +160,7 @@ jobs:
         id: status-token
         continue-on-error: true # display only, like the post
         if: vars.BEAMTALK_GATE_APP_ID != '' && inputs.status-context != '' && inputs.status-ref != ''
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.BEAMTALK_GATE_APP_ID }}
           private-key: ${{ secrets.BEAMTALK_GATE_APP_KEY }}
@@ -195,7 +195,7 @@ jobs:
         if: inputs.marker != ''
         run: echo attempt > attempt.txt
       - if: inputs.marker != ''
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.marker }}-attempt-${{ github.run_id }}
           path: attempt.txt
@@ -211,7 +211,7 @@ jobs:
           VERDICT: ${{ steps.report.outputs.verdict }}
         run: printf '%s %s\n' "$CONTEXT" "$VERDICT" > tested.txt
       - if: inputs.marker != '' && steps.report.outputs.complete == 'true'
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.marker }}
           path: tested.txt

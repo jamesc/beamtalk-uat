@@ -80,17 +80,17 @@ jobs:
       BEAMTALK_UAT_REGISTRY_REF: ${{ inputs.registry-ref }}
       CI: 'true'
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
       # No `cache: npm`: a cache saved from this job could be restored into another one.
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - run: npm ci
 
       - name: Download the run's artifact
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.artifact }}
           path: resolved
@@ -98,7 +98,7 @@ jobs:
       # setup-beam reads the OTP builds index; it gets this job's token, which has no
       # permissions (`permissions: {}`), and only this step sees it. No tool cache save.
       - name: Install Erlang/OTP ${{ matrix.otp }}
-        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
         with:
           otp-version: ${{ matrix.otp }}
           version-type: loose
@@ -144,7 +144,7 @@ jobs:
 
       - name: Upload JUnit and report (data for the report job)
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # lib/j9-report.ts legArtifact: `<suite>-` before the target for a J3 or adversarial leg.
           name: j9-report-${{ matrix.suite && matrix.suite != 'j9' && format('{0}-', matrix.suite) || '' }}${{ matrix.target }}-otp${{ matrix.otp_role }}-${{ matrix.shard }}of${{ matrix.shards }}
