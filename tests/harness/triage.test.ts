@@ -192,6 +192,10 @@ test('the failure is matched through nesting and ANSI; with no matching step it 
   const v = extractReds(value, targets, LEG, 1)[0]!;
   expect(v).toMatchObject({ step: 'only', errorRaw: "'boom'" });
   expect(v.caught).toBeUndefined();
+  // (that is Playwright's real shape: `error` and the step carry `value`, `errors[]` a message);
+  // with no message anywhere, the value is filed, and a caught non-Error keeps its value as context
+  const bareValue = perfReport({ status: 'failed', error: { value: "'boom'" }, steps: [{ title: 'caught', error: { value: '{ code: 7 }' } }, { title: 'only', error: { value: "'boom'" } }] });
+  expect(extractReds(bareValue, targets, LEG, 1)[0]).toMatchObject({ step: 'only', errorRaw: "'boom'", caught: [{ step: 'caught', line: '{ code: 7 }' }] });
   // the test has no error of its own: the first failing step, as before
   const bare = perfReport({ status: 'failed', steps: [{ title: 'a', error: { message: 'Error: one' } }, { title: 'b', error: { message: 'Error: two' } }] });
   expect(extractReds(bare, targets, LEG, 1)[0]).toMatchObject({ step: 'a', errorRaw: 'Error: one', caught: [{ step: 'b', line: 'Error: two' }] });

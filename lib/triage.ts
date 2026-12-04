@@ -109,13 +109,21 @@ export function fingerprint(parts: { layer: string; test: string; step: string; 
 
 type DetailedError = { message?: string; value?: string };
 
-/** Every failing step, innermost first (post-order), in report order. */
-function failingSteps(steps: DetailedStep[] | undefined, out: DetailedStep[] = []): DetailedStep[] {
+/**
+ * One walk of a result's steps (linear in their number): the innermost failing steps (no failing
+ * step inside them) in report order, and the outermost step of each chain whose error is `own`.
+ * Returns whether `steps` holds a failing step.
+ */
+function walkSteps(steps: DetailedStep[] | undefined, own: string | undefined, inChain: boolean, acc: { inner: DetailedStep[]; heads: DetailedStep[] }): boolean {
+  let any = false;
   for (const s of steps ?? []) {
-    failingSteps(s.steps, out);
-    if (s.error) out.push(s);
+    const matches = own !== undefined && !!s.error && errorText(s.error) === own;
+    if (matches && !inChain) acc.heads.push(s);
+    const childFailed = walkSteps(s.steps, own, inChain || matches, acc);
+    if (s.error && !childFailed) acc.inner.push(s);
+    any ||= childFailed || !!s.error;
   }
-  return out;
+  return any;
 }
 
 const stripAnsi = (m: string | undefined) => (m ?? '').replace(ANSI, '');
@@ -148,27 +156,25 @@ type DetailedResult = { error?: DetailedError; errors?: DetailedError[]; steps?:
  *    no step, since every failing step was caught;
  *  - the test has no error of its own: the first failing step, as before.
  * The message filed is the step's, else the test's (`result.error`, else `result.errors[0]`), as
- * before. The other failing steps (innermost of each chain) are returned as `caught`, context.
+ * before; a `value` (a non-Error throw) only when there is no message at all. The other failing steps (innermost of each chain) are returned as `caught`, context.
  */
 function failure(result: DetailedResult | undefined): { step?: DetailedStep; message?: string; caught: DetailedStep[] } {
-  const failing = failingSteps(result?.steps);
-  const inner = failing.filter((s) => !failingSteps(s.steps).length);
-  const testMessage = result?.error?.message ?? result?.errors?.[0]?.message;
   const own = [result?.error, ...(result?.errors ?? [])].map(errorText).find((t) => t);
+  const { inner, heads } = { inner: [] as DetailedStep[], heads: [] as DetailedStep[] };
+  walkSteps(result?.steps, own, false, { inner, heads });
   let step: DetailedStep | undefined;
   if (own === undefined) step = inner[0];
   else {
-    const matches = failing.filter((s) => errorText(s.error) === own);
-    // post-order: a chain's outermost step comes last; the chain's own steps are its descendants
-    const outer = matches.filter((s) => !matches.some((o) => o !== s && failingSteps(o.steps).includes(s)));
-    step = (result?.errors?.length ?? 0) > 1 ? outer[0] : outer.at(-1);
+    step = (result?.errors?.length ?? 0) > 1 ? heads[0] : heads.at(-1);
     // down the chain to its innermost step with the same error
     for (let next = step; next; ) {
       step = next;
-      next = (next.steps ?? []).findLast((c) => matches.includes(c));
+      next = (next.steps ?? []).findLast((c) => !!c.error && errorText(c.error) === own);
     }
   }
-  return { step, message: step?.error?.message ?? testMessage, caught: inner.filter((s) => s !== step) };
+  // As before: the step's message, else the test's. A non-Error throw has only a `value`.
+  const message = step?.error?.message ?? result?.error?.message ?? result?.errors?.[0]?.message ?? (step?.error?.value || result?.error?.value || undefined);
+  return { step, message, caught: inner.filter((s) => s !== step) };
 }
 
 function makeRed(leg: Leg, attempt: number, base: Omit<Red, 'fingerprint' | 'layer' | 'error' | 'errorRaw' | 'detail' | keyof Leg | 'attempt'> & { errorMessage?: string }): Red {
@@ -214,7 +220,7 @@ export function extractReds(report: DetailedReport, targets: TargetsFile, leg: L
             cls: entry ? classify(t.annotations) : 'harness',
             status: entry ? statusOn(entry, leg.target) : 'unlisted',
             ...(entry?.issues.length ? { linked: [...entry.issues] } : {}),
-            ...(caught.length ? { caught: caught.slice(0, 3).map((c) => ({ step: oneLine(c.title), line: firstLine(c.error?.message).slice(0, 200) })) } : {}),
+            ...(caught.length ? { caught: caught.slice(0, 3).map((c) => ({ step: oneLine(c.title), line: firstLine(c.error?.message ?? c.error?.value).slice(0, 200) })) } : {}),
           })
         );
         reds.push(made.cls === 'downstream' && pkg && /^[\w.-]+\/[\w.-]+$/.test(pkg) ? { ...made, repo: pkg } : made);
