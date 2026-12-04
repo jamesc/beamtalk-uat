@@ -13,6 +13,8 @@ import { DEFAULT_CLASS, annotateDownstream, FAILURE_CLASSES, annotateFailureClas
 import { loadTargets } from '../../lib/targets.ts';
 import {
   bodyFor,
+  commentFor,
+  pendingCommentFor,
   dropCuredLegReds,
   legProblemReds,
   missingLegReds,
@@ -226,6 +228,44 @@ test('single-error fingerprints are unchanged by BT-5754 (the same values on the
   expect(extractReds(mk({ status: 'failed', error: { message: 'Error: boom 42' } }), targets, LEG, 1)[0]!.fingerprint).toBe('c5a7f91a0fab0311');
   const chain = { status: 'failed', error: { message: 'Error: boom 42' }, steps: [{ title: 'outer', error: { message: 'Error: boom 42' }, steps: [{ title: 'inner', error: { message: 'Error: boom 42' } }] }] };
   expect(extractReds(mk(chain), targets, LEG, 1)[0]).toMatchObject({ step: 'inner', fingerprint: '12fb0fadf6d0878e' });
+});
+
+// A test id, a step title and a first error line come from the report (some test ids quote a
+// command in backticks; J9 step titles carry registry names; the error line is the toolchain's
+// output): none may break the Bug's markdown.
+test('a test id, a step title and the first error line cannot break out of the Bug body or comments (BT-5754 follow-up)', () => {
+  const base = attemptOne()[0]!;
+  const test = 'bench/perf.test.ts::repl.startup: from `beamtalk repl` to the first prompt';
+  const step = `pkg \`x\`\n# injected heading\n${'y'.repeat(400)}`;
+  const errorRaw = 'Error: see ```js boom``` and ````four```` and `one`';
+  const red = { ...base, test, step, errorRaw, flaky: false };
+  const issue = { id: 'i', identifier: 'BT-1' };
+  const texts = {
+    body: bodyFor(red, ctx(), 'file'),
+    comment: commentFor(red, ctx(), { kind: 'comment', issue, via: 'test', regressedFrom: [] }),
+    pending: pendingCommentFor(red, ctx(), { issue, from: 'BT-1', reason: 'fix commit unknown' }),
+  };
+  for (const [name, text] of Object.entries(texts)) {
+    const lines = text.split('\n');
+    // the test id and the step are each one code span on one line; the step is capped
+    expect(lines.filter((l) => l.includes('injected')), name).toHaveLength(1);
+    const testLine = lines.find((l) => l.startsWith('- Test:'))!;
+    expect(testLine, name).toMatch(/^- Test: `bench\/perf\.test\.ts::repl\.startup: from 'beamtalk repl' to the first prompt`, step `pkg 'x' # injected heading y+`/);
+    expect(testLine.split('`'), name).toHaveLength(5);
+    expect(testLine.length, name).toBeLessThan(400);
+  }
+  // the first error line cannot end its ``` block early: a 3+ backtick run is shown as quotes
+  const lines = texts.body.split('\n');
+  const at = lines.indexOf('First error line:');
+  expect(lines.slice(at + 2, at + 5)).toEqual(['```', "Error: see '''js boom''' and ''''four'''' and `one`", '```']);
+  expect(lines[at + 6]).toBe('Repro:');
+  // an empty step title is named, not an empty span
+  expect(bodyFor({ ...red, step: ' \n ' }, ctx(), 'file')).toContain(', step `(untitled)`');
+  // an ordinary red renders exactly as before
+  const plain = bodyFor({ ...base, flaky: false }, ctx(), 'file').split('\n');
+  expect(plain.find((l) => l.startsWith('- Test:'))).toBe(`- Test: \`${base.test}\`, step \`run build\``);
+  const i = plain.indexOf('First error line:');
+  expect(plain.slice(i + 2, i + 5)).toEqual(['```', base.errorRaw, '```']);
 });
 
 test('a green leg yields no reds; a report error is infra; an unlisted test is a harness red', () => {

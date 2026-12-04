@@ -140,6 +140,17 @@ function firstLine(message: string | undefined): string {
 }
 /** A step title as one short line, for the Bug body (J9 titles carry registry names). */
 const oneLine = (title: string) => title.replace(/\s+/g, ' ').trim().slice(0, 200);
+/**
+ * Report text as an inline code span: one line, no backtick to end it. A step title (J9's carry
+ * registry names) is capped like {@link oneLine}; a test id is never cut (some are 200 chars).
+ */
+const span = (text: string, cap = true) => `\`${(cap ? oneLine(text) : text.replace(/\s+/g, ' ').trim()).replaceAll('`', "'") || '(untitled)'}\``;
+/**
+ * A one-line message as a ``` code block. A run of 3+ backticks in it (a toolchain message
+ * quoting markdown) would end the block early, so it is shown as quotes; a fence longer than
+ * ``` is not used, since not every tracker's markdown honours one.
+ */
+const fenced = (text: string): string[] => ['```', text.replace(/`{3,}/g, (m) => "'".repeat(m.length)), '```'];
 
 type DetailedResult = { error?: DetailedError; errors?: DetailedError[]; steps?: DetailedStep[] };
 
@@ -464,7 +475,7 @@ export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'f
     ``,
     `- Fingerprint: \`${fpToken(red.fingerprint)}\`, test \`${testToken(red.test, red.cls)}\``,
     `- Failure class: \`${red.cls}\`${red.flaky ? ' (flaky: red, then green on a rerun of the same run)' : ''}`,
-    `- Test: \`${red.test}\`${red.step ? `, step \`${red.step}\`` : ''}`,
+    `- Test: ${span(red.test, false)}${red.step ? `, step ${span(red.step)}` : ''}`,
     `- Layer: \`${red.layer}\`, status \`${red.status}\``,
     `- Leg: \`${red.target}\`, OTP \`${red.otp}\` major`,
     `- Channel: \`${t?.channel ?? 'unknown'}\`, version \`${t?.version ?? 'unknown'}\`, tag \`${t?.tag ?? 'unknown'}\``,
@@ -475,10 +486,10 @@ export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'f
   const url = PUBLIC_CLASSES.has(red.cls) ? assetUrl(t, ctx) : null;
   if (url) lines.push(`- Artifact: ${url}`);
   if (red.cls !== 'security') {
-    lines.push(``, `First error line:`, ``, '```', red.errorRaw || '(none)', '```');
+    lines.push(``, `First error line:`, ``, ...fenced(red.errorRaw || '(none)'));
     if (red.caught?.length) {
       lines.push(``, `Other steps that failed in this test (context only: not the failure filed here):`);
-      for (const c of red.caught) lines.push(`- step \`${c.step.replaceAll('`', "'")}\`: \`${(c.line || '(none)').replaceAll('`', "'")}\``);
+      for (const c of red.caught) lines.push(`- step ${span(c.step)}: \`${(c.line || '(none)').replaceAll('`', "'")}\``);
     }
     lines.push(``, `Repro:`, ``, '```', reproFor(red, ctx), '```');
   } else {
@@ -797,7 +808,7 @@ export function commentFor(red: Red & { flaky: boolean }, ctx: RunContext, d: Ex
   for (const f of d.fixedIn ?? []) lines.push(`- Fix in the candidate (BT-5599): ${f}`);
   if (red.cls === 'security') lines.push(`- Details withheld: a security-class red.`);
   else {
-    if (d.via !== 'fingerprint') lines.push(`- Test: \`${red.test}\`${red.step ? `, step \`${red.step}\`` : ''}${d.via === 'linked' ? ' (this issue is linked from its targets.toml entry)' : ''}`);
+    if (d.via !== 'fingerprint') lines.push(`- Test: ${span(red.test, false)}${red.step ? `, step ${span(red.step)}` : ''}${d.via === 'linked' ? ' (this issue is linked from its targets.toml entry)' : ''}`);
     lines.push(`- First error line: \`${(red.errorRaw || red.error || '(none)').replaceAll('`', "'")}\``);
   }
   lines.push(``, runToken(ctx, red));
@@ -816,7 +827,7 @@ export function pendingCommentFor(red: Red & { flaky: boolean }, ctx: RunContext
     `- Run: ${ctx.runUrl} (attempt ${ctx.attempt})`,
     `- Leg: \`${red.target}\`, OTP \`${red.otp}\`; channel \`${tc?.channel ?? 'unknown'}\`, version \`${tc?.version ?? 'unknown'}\`, candidate commit \`${p.candidate ?? candidateCommit(tc) ?? 'unknown'}\``,
     `- Fix commit: ${fix}`,
-    `- Test: \`${red.test}\`${red.step ? `, step \`${red.step}\`` : ''} (linked from its targets.toml entry${p.from !== p.issue.identifier ? ` as ${p.from}` : ''})`,
+    `- Test: ${span(red.test, false)}${red.step ? `, step ${span(red.step)}` : ''} (linked from its targets.toml entry${p.from !== p.issue.identifier ? ` as ${p.from}` : ''})`,
     `- First error line: \`${(red.errorRaw || red.error || '(none)').replaceAll('`', "'")}\``,
     ``,
     p.reason === 'fix not in candidate'
