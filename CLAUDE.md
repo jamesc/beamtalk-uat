@@ -157,7 +157,13 @@ uat decides whether a release candidate reaches users. beamtalk only acts on uat
      `ide_image` is `null` when the payload had none, so the key always exists; `run_id`
      is a number.
    - Superseded or skipped runs, manual runs and the weekly run send nothing.
-5. **Promotion (beamtalk `promote.yml`, BT-5315, not this repo).** It refuses unless the
+5. **Promotion (beamtalk `promote.yml`, BT-5315, not this repo).** It reads the gate run's
+   manifest from **`beamtalk-manifest-<run_id>-<attempt>`** (BT-5759): resolve uploads its
+   `manifest.json` alone under that name, the same file as in `beamtalk-artifact-<run_id>-<attempt>`,
+   so promotion never downloads the ~500 MB bundle. Same `<attempt>` (resolve's) and retention (7
+   days) as the bundle; like any artifact of a run that executes third-party code, it is data that
+   promote.yml cross-checks against the `uat-gate` payload. `tests/harness/manifest-artifact.test.ts`
+   pins the name, the job and the contents; changing them changes promote.yml's contract. It refuses unless the
    tag still resolves to `sha`, every asset re-hashes to `assets`, the image digest matches
    `ide_image`, `run_id` is a successful gate.yml run on uat's main for this `version` and
    `sha`, and `result` is `success`. Then it makes the release `latest`.

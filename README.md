@@ -75,7 +75,9 @@ on `PATH` is that major.
 
 1. **`resolve`** takes the trigger (a `beamtalk-artifact` payload or a selector). It downloads every asset **once**,
    checks each sha256 (the payload's `assets` map; for a selector GitHub's asset digest,
-   else the published `.sha256` file) and uploads one workflow artifact: `assets/` + `manifest.json`.
+   else the published `.sha256` file) and uploads one workflow artifact: `assets/` + `manifest.json`
+   (`beamtalk-artifact-<run_id>-<attempt>`). It also uploads that `manifest.json` alone, as
+   `beamtalk-manifest-<run_id>-<attempt>` (BT-5759), for promote.yml (below).
 2. A hash that no longer matches means the rolling release (`edge`/`nightly`) was
    replaced mid-flight. The run ends **`superseded`**: cancelled, nothing filed.
    A mismatch on a tagged release is a real integrity failure. Concurrency groups
@@ -352,6 +354,20 @@ beamtalk promote.yml ──beamtalk-promoted {tag, version, sha}──▶ uat po
   - Payload: `schemas/dispatch.ts` `UatGatePayload`, which is strict. `assets` is echoed
     unchanged, `ide_image` is `null` when the candidate had none, and `run_id` is a number.
   - promote.yml (BT-5315) verifies it and promotes only on `success`.
+- **The manifest artifact (BT-5759).** promote.yml reads the gate run's `manifest.json` from
+  `beamtalk-manifest-<run_id>-<attempt>`: resolve's `manifest.json` alone (`schemas/manifest.ts`),
+  byte for byte the one inside `beamtalk-artifact-<run_id>-<attempt>`, uploaded by the same
+  `resolve` job whenever it uploads the bundle, kept 7 days (as the bundle: promote.yml has 7
+  days from the gate). `<attempt>` is resolve's attempt, so a re-run of failed jobs leaves
+  `-<n>` at the attempt that resolved: both artifacts always carry the same suffix, and
+  promote.yml's attempt rule for `beamtalk-artifact-<run_id>-<n>` applies unchanged. Like every
+  artifact of a run that executes the candidate or third-party code (on macOS and Windows as the
+  runner user: the residual risk in CLAUDE.md § Third-party code), a name proves nothing about who
+  uploaded it: promote.yml treats the manifest as data and cross-checks it against the `uat-gate`
+  payload (`tag`, `sha`, `assets`). Downloading the whole bundle (every target's archives, ~500 MB)
+  just for that file ran into GitHub's artifact egress limit for v0.7.0. The name, the job and
+  the contents are pinned by `tests/harness/manifest-artifact.test.ts`; changing them changes
+  promote.yml's contract.
 - **Post-promotion.** `post-promotion.yml` runs on `beamtalk-promoted` `{tag, version,
   sha}`, or by hand with the same inputs. One leg per target follows
   docs/beamtalk-installation.md with no flags:
