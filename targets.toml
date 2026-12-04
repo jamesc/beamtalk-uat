@@ -841,6 +841,7 @@ id = "promotion/j1-unflagged.test.ts::J1 unflagged: the plain installer installs
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5761"]
 
 # ── Layer 1 contracts for the remaining leaf commands (BT-5316) ─────────────────
 # Every new test lands incubating (BT-5314); graduate.yml promotes it after 10 green nightlies.
@@ -2037,6 +2038,7 @@ id = "bench/perf.test.ts::repl.startup: from `beamtalk repl` to the first prompt
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5756"]
 
 [[test]]
 id = "bench/perf.test.ts::repl.eval_rtt: one evaluation in a REPL on a running workspace"
@@ -2044,6 +2046,7 @@ id = "bench/perf.test.ts::repl.eval_rtt: one evaluation in a REPL on a running w
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5757"]
 
 [[test]]
 id = "bench/perf.test.ts::release.start: from bin/<name> foreground to the first answered ping"
