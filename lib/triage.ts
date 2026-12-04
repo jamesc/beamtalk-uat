@@ -18,7 +18,7 @@
  */
 import { createHash } from 'node:crypto';
 import { TargetName as TargetNameSchema, type TargetName } from '../schemas/index.ts';
-import { PUBLIC_CLASSES, classify, normaliseError, type Annotation, type FailureClass } from './classify.ts';
+import { ANSI, PUBLIC_CLASSES, classify, normaliseError, type Annotation, type FailureClass } from './classify.ts';
 import { GLOBAL_TIMEOUT_ERROR, NON_FAILING_CLASSES } from './gate-result.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
 
@@ -38,14 +38,14 @@ interface DetailedSuite {
     tests?: Array<{
       status?: string;
       annotations?: Annotation[];
-      results?: Array<{ status?: string; error?: { message?: string }; errors?: Array<{ message?: string }>; steps?: DetailedStep[] }>;
+      results?: Array<{ status?: string; error?: { message?: string; value?: string }; errors?: Array<{ message?: string; value?: string }>; steps?: DetailedStep[] }>;
     }>;
   }>;
   suites?: DetailedSuite[];
 }
 interface DetailedStep {
   title: string;
-  error?: { message?: string };
+  error?: { message?: string; value?: string };
   steps?: DetailedStep[];
 }
 
@@ -89,6 +89,12 @@ export interface Red extends Leg {
   linked?: string[];
   /** Playwright attempt of the workflow run this red was seen in. */
   attempt: number;
+  /**
+   * The test's other failing steps, not the failure (BT-5754): mostly errors a step caught and
+   * recovered from, such as a perf baseline's set-up. Context for the Bug only: never in the
+   * fingerprint. At most 3, each first line capped.
+   */
+  caught?: Array<{ step: string; line: string }>;
 }
 
 export function layerOf(testId: string): string {
@@ -101,24 +107,80 @@ export function fingerprint(parts: { layer: string; test: string; step: string; 
   return h.digest('hex').slice(0, 16);
 }
 
-function failingStep(steps: DetailedStep[] | undefined): DetailedStep | undefined {
+type DetailedError = { message?: string; value?: string };
+
+/**
+ * One walk of a result's steps (linear in their number): the innermost failing steps (no failing
+ * step inside them) in report order, and the outermost step of each chain whose error is `own`.
+ * Returns whether `steps` holds a failing step.
+ */
+function walkSteps(steps: DetailedStep[] | undefined, own: string | undefined, inChain: boolean, acc: { inner: DetailedStep[]; heads: DetailedStep[] }): boolean {
+  let any = false;
   for (const s of steps ?? []) {
-    const inner = failingStep(s.steps);
-    if (inner) return inner;
-    if (s.error) return s;
+    const matches = own !== undefined && !!s.error && errorText(s.error) === own;
+    if (matches && !inChain) acc.heads.push(s);
+    const childFailed = walkSteps(s.steps, own, inChain || matches, acc);
+    if (s.error && !childFailed) acc.inner.push(s);
+    any ||= childFailed || !!s.error;
   }
-  return undefined;
+  return any;
+}
+
+const stripAnsi = (m: string | undefined) => (m ?? '').replace(ANSI, '');
+/** An error as text to compare: its message, or the value Playwright records for a non-Error throw. */
+const errorText = (e: DetailedError | undefined) => stripAnsi(e?.message ?? e?.value).trim();
+/** The first non-empty line of a message, ANSI stripped. */
+function firstLine(message: string | undefined): string {
+  return (
+    stripAnsi(message)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l) ?? ''
+  );
+}
+/** A step title as one short line, for the Bug body (J9 titles carry registry names). */
+const oneLine = (title: string) => title.replace(/\s+/g, ' ').trim().slice(0, 200);
+
+type DetailedResult = { error?: DetailedError; errors?: DetailedError[]; steps?: DetailedStep[] };
+
+/**
+ * What made the test red (BT-5754). A step whose error the test caught and recovered from (a
+ * perf baseline that failed to set up) keeps its error in the report, so the first failing step
+ * is not always the failure. Playwright records an uncaught step error as the test's own error
+ * (`result.error`, else the first of `result.errors`) as well, all the way up its parent steps:
+ *  - the failure is a failing step whose error is the test's error (ANSI aside), the innermost
+ *    of its chain. With several such chains: the last for a single test error (a caught attempt
+ *    comes before the one that ended the test), the first when the test has several errors (soft
+ *    assertions: the test's error is the first). A single-error red is unchanged;
+ *  - no step has it (a test timeout, an `expect` outside every step): the test's own error, with
+ *    no step, since every failing step was caught;
+ *  - the test has no error of its own: the first failing step, as before.
+ * The message filed is the step's, else the test's (`result.error`, else `result.errors[0]`), as
+ * before; a `value` (a non-Error throw) only when there is no message at all. The other failing steps (innermost of each chain) are returned as `caught`, context.
+ */
+function failure(result: DetailedResult | undefined): { step?: DetailedStep; message?: string; caught: DetailedStep[] } {
+  const own = [result?.error, ...(result?.errors ?? [])].map(errorText).find((t) => t);
+  const { inner, heads } = { inner: [] as DetailedStep[], heads: [] as DetailedStep[] };
+  walkSteps(result?.steps, own, false, { inner, heads });
+  let step: DetailedStep | undefined;
+  if (own === undefined) step = inner[0];
+  else {
+    step = (result?.errors?.length ?? 0) > 1 ? heads[0] : heads.at(-1);
+    // down the chain to its innermost step with the same error
+    for (let next = step; next; ) {
+      step = next;
+      next = (next.steps ?? []).findLast((c) => !!c.error && errorText(c.error) === own);
+    }
+  }
+  // As before: the step's message, else the test's. A non-Error throw has only a `value`.
+  const message = step?.error?.message ?? result?.error?.message ?? result?.errors?.[0]?.message ?? (step?.error?.value || result?.error?.value || undefined);
+  return { step, message, caught: inner.filter((s) => s !== step) };
 }
 
 function makeRed(leg: Leg, attempt: number, base: Omit<Red, 'fingerprint' | 'layer' | 'error' | 'errorRaw' | 'detail' | keyof Leg | 'attempt'> & { errorMessage?: string }): Red {
   const { errorMessage, ...rest } = base;
   const error = normaliseError(errorMessage);
-  const errorRaw =
-    (errorMessage ?? '')
-      .replace(/\u001b\[[0-9;]*[A-Za-z]/g, '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l) ?? '';
+  const errorRaw = firstLine(errorMessage);
   const layer = layerOf(rest.test);
   return {
     ...rest,
@@ -127,7 +189,7 @@ function makeRed(leg: Leg, attempt: number, base: Omit<Red, 'fingerprint' | 'lay
     layer,
     error,
     errorRaw: errorRaw.slice(0, 300),
-    detail: (errorMessage ?? '').replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').slice(0, 3000),
+    detail: stripAnsi(errorMessage).slice(0, 3000),
     fingerprint: fingerprint({ layer, test: rest.test, step: rest.step, target: leg.target, otp: leg.otp, error }),
   };
 }
@@ -148,8 +210,7 @@ export function extractReds(report: DetailedReport, targets: TargetsFile, leg: L
       for (const t of spec.tests ?? []) {
         if (t.status === 'expected' || t.status === 'skipped') continue;
         const result = t.results?.at(-1);
-        const stepFail = failingStep(result?.steps);
-        const message = stepFail?.error?.message ?? result?.error?.message ?? result?.errors?.[0]?.message;
+        const { step: stepFail, message, caught } = failure(result);
         const pkg = t.annotations?.findLast((a) => a.type === 'downstream-repo')?.description;
         const made = (
           makeRed(leg, attempt, {
@@ -159,6 +220,7 @@ export function extractReds(report: DetailedReport, targets: TargetsFile, leg: L
             cls: entry ? classify(t.annotations) : 'harness',
             status: entry ? statusOn(entry, leg.target) : 'unlisted',
             ...(entry?.issues.length ? { linked: [...entry.issues] } : {}),
+            ...(caught.length ? { caught: caught.slice(0, 3).map((c) => ({ step: oneLine(c.title), line: firstLine(c.error?.message ?? c.error?.value).slice(0, 200) })) } : {}),
           })
         );
         reds.push(made.cls === 'downstream' && pkg && /^[\w.-]+\/[\w.-]+$/.test(pkg) ? { ...made, repo: pkg } : made);
@@ -413,7 +475,12 @@ export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'f
   const url = PUBLIC_CLASSES.has(red.cls) ? assetUrl(t, ctx) : null;
   if (url) lines.push(`- Artifact: ${url}`);
   if (red.cls !== 'security') {
-    lines.push(``, `First error line:`, ``, '```', red.errorRaw || '(none)', '```', ``, `Repro:`, ``, '```', reproFor(red, ctx), '```');
+    lines.push(``, `First error line:`, ``, '```', red.errorRaw || '(none)', '```');
+    if (red.caught?.length) {
+      lines.push(``, `Other steps that failed in this test (context only: not the failure filed here):`);
+      for (const c of red.caught) lines.push(`- step \`${c.step.replaceAll('`', "'")}\`: \`${(c.line || '(none)').replaceAll('`', "'")}\``);
+    }
+    lines.push(``, `Repro:`, ``, '```', reproFor(red, ctx), '```');
   } else {
     lines.push(``, `Details withheld: this is a security-class red. Report privately; see the run for the log.`);
   }
