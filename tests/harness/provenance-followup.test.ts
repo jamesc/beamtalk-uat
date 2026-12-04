@@ -110,6 +110,21 @@ test.describe('the handshake input is read only on its attempt\'s record', () =>
     }
   });
 
+  test('a verdict that cannot be decided still records an `inconclusive` input, never success and never none', () => {
+    // A matrix the job cannot read (here an unknown target) throws inside the verdict.
+    const { dir, stdout, out } = verdictWithHandshake({ MATRIX: JSON.stringify({ include: [{ target: 'bogus', otp: 27, otp_role: 'min', shard: 1, slot: 0 }] }), RESOLVE: 'success' });
+    try {
+      const text = readFileSync(join(dir, 'handshake-input', HANDSHAKE_FILE), 'utf8');
+      expect((JSON.parse(text) as { result: string }).result).toBe('inconclusive');
+      expect(out).toMatch(/^result=inconclusive$/m);
+      expect(stdout).toContain('::error title=gate result::the verdict could not be decided');
+      expect(notices(stdout)).toHaveLength(1);
+      expect(entriesOf(stdout)).toContainEqual({ artifact: 'handshake-input-2', files: { [HANDSHAKE_FILE]: sha256(text) } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('verifiedHandshakeInput: the recorded file only, for that attempt only', () => {
     const dir = tmp('hs-verify-');
     try {

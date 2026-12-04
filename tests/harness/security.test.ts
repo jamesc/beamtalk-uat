@@ -262,7 +262,7 @@ function fakeApi(runs: (Partial<GateRun> & { id: number; display_title: string; 
       reads.push(`${id}/${artifact}`);
       return runs.find((x) => x.id === id)!.files![artifact];
     },
-    // BT-5766: the real one reads it only on its attempt's record (tests/harness/provenance-handshake.test.ts).
+    // BT-5766: the real one reads it only on its attempt's record (tests/harness/provenance-followup.test.ts).
     async readHandshakeInput(id, attempt) {
       reads.push(`${id}/handshake-input-${attempt}`);
       return runs.find((x) => x.id === id)!.files![`handshake-input-${attempt}`];

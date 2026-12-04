@@ -63,6 +63,19 @@ function priorityArg(): number | undefined {
 }
 
 
+/** `f`, tried up to `times` times, 5 s apart; the last error is thrown. */
+function withRetry<T>(f: () => T, times: number): T {
+  for (let i = 1; ; i++) {
+    try {
+      return f();
+    } catch (e) {
+      if (i >= times) throw e;
+      console.log(`::warning title=triage::reading the run's provenance records failed (${(e as Error).message.split('\n')[0]}); retrying`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+    }
+  }
+}
+
 function line(o: Outcome): string {
   switch (o.kind) {
     case 'created':
@@ -118,7 +131,9 @@ async function main(): Promise<void> {
   const workflow = arg('workflow');
   let trusted: Trusted | undefined;
   if (workflow !== undefined && triageNeedsProvenance(workflow)) {
-    const { trusted: t, missing } = readRecords(ghRecordsApi(repo), runId, attempt);
+    // A transient API error is retried; one that persists fails the step (a red triage run, never
+    // the run's reds read by name).
+    const { trusted: t, missing } = withRetry(() => readRecords(ghRecordsApi(repo), runId, attempt), 3);
     for (const a of missing) console.log(`::warning title=triage::attempt ${a} of run ${runId} has no provenance record; its report bundles are not read`);
     trusted = t;
   }

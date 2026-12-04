@@ -78,7 +78,11 @@ const recorded: ProvenanceEntry[] = [];
  * record (`entries` and the handshake input), then set the result. The record is printed last, so it
  * covers everything this job uploads.
  */
+let finished = false;
 function finish(result: string, entries: ProvenanceEntry[]): void {
+  // Once: a second record would make the attempt's notices unreadable (lib/provenance.ts readRecord).
+  if (finished) throw new Error('the verdict was already recorded');
+  finished = true;
   const out = process.env.HANDSHAKE_OUT;
   if (out) {
     mkdirSync(out, { recursive: true });
@@ -141,150 +145,160 @@ if (process.env.SUPERSEDED === 'true' || process.env.SKIPPED === 'true') {
   process.exit(0);
 }
 
-const matrix = JSON.parse(process.env.MATRIX || '{"include":[]}') as { include: Array<{ target: string; otp: number; otp_role: string; shard: number; shards?: number; grep?: string; slot?: number }> };
-const planned: MatrixLegIn[] = matrix.include.map((l) => ({
-  target: TargetName.parse(l.target),
-  otp: Number(l.otp),
-  otp_role: l.otp_role === 'max' ? 'max' : 'min',
-  shard: Number(l.shard),
-  shards: Number(l.shards ?? 1),
-  grep: l.grep ?? '',
-}));
+// BT-5766: whatever goes wrong below, this attempt still gets a record and a vouched handshake input,
+// with the result `inconclusive` (never `success`): handshake.yml then sends what it sent before
+// for a missing result, and a re-run still finds this attempt's record.
+try {
+  const matrix = JSON.parse(process.env.MATRIX || '{"include":[]}') as { include: Array<{ target: string; otp: number; otp_role: string; shard: number; shards?: number; grep?: string; slot?: number }> };
+  const planned: MatrixLegIn[] = matrix.include.map((l) => ({
+    target: TargetName.parse(l.target),
+    otp: Number(l.otp),
+    otp_role: l.otp_role === 'max' ? 'max' : 'min',
+    shard: Number(l.shard),
+    shards: Number(l.shards ?? 1),
+    grep: l.grep ?? '',
+  }));
 
-// Loaded here, not at the top: a superseded or skipped run needs nothing from targets.toml.
-const targets = loadTargets();
-const dirs = [...GATED_PROJECTS];
-const exclude = Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`).concat(isolatedExclusions(targets));
-// BT-5380: no leg uploads a report for an attempt this run has not reached (runAttempt, above).
-const trusted = new Trusted();
-const slotTrusted: ProvenanceEntry[] = [];
-const untrusted: string[] = [];
-if (requireProvenance) {
-  const slots = slotEntries(process.env.PROVENANCE, warn);
-  for (const leg of matrix.include) {
-    if (leg.slot === undefined) continue;
-    const e = slots.get(Number(leg.slot));
-    if (!e) continue;
-    // A slot vouches only for its own leg's report, whatever name it gives.
-    const id = parseReportArtifact(e.artifact);
-    if (!id || id.target !== leg.target || id.otp !== Number(leg.otp) || id.shard !== Number(leg.shard) || !(id.attempt >= 1 && id.attempt <= runAttempt)) {
-      warn(`provenance output p${leg.slot} names ${e.artifact}, not a report of its leg; not used`);
-      continue;
+  // Loaded here, not at the top: a superseded or skipped run needs nothing from targets.toml.
+  const targets = loadTargets();
+  const dirs = [...GATED_PROJECTS];
+  const exclude = Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`).concat(isolatedExclusions(targets));
+  // BT-5380: no leg uploads a report for an attempt this run has not reached (runAttempt, above).
+  const trusted = new Trusted();
+  const slotTrusted: ProvenanceEntry[] = [];
+  const untrusted: string[] = [];
+  if (requireProvenance) {
+    const slots = slotEntries(process.env.PROVENANCE, warn);
+    for (const leg of matrix.include) {
+      if (leg.slot === undefined) continue;
+      const e = slots.get(Number(leg.slot));
+      if (!e) continue;
+      // A slot vouches only for its own leg's report, whatever name it gives.
+      const id = parseReportArtifact(e.artifact);
+      if (!id || id.target !== leg.target || id.otp !== Number(leg.otp) || id.shard !== Number(leg.shard) || !(id.attempt >= 1 && id.attempt <= runAttempt)) {
+        warn(`provenance output p${leg.slot} names ${e.artifact}, not a report of its leg; not used`);
+        continue;
+      }
+      trusted.add(e);
+      slotTrusted.push(e);
     }
-    trusted.add(e);
-    slotTrusted.push(e);
-  }
-  // BT-5766: each leg's `report-*` triage files (its `r<slot>` output), for its own name only.
-  const reports = slotEntries(process.env.PROVENANCE, warn, 'r');
-  for (const leg of matrix.include) {
-    if (leg.slot === undefined) continue;
-    const e = reports.get(Number(leg.slot));
-    if (!e) continue;
-    const m = /^report-(.+)-otp(\d+)-(\d+)-(\d+)$/.exec(e.artifact);
-    if (!m || m[1] !== leg.target || Number(m[2]) !== Number(leg.otp) || Number(m[3]) !== Number(leg.shard) || !(Number(m[4]) >= 1 && Number(m[4]) <= runAttempt)) {
-      warn(`provenance output r${leg.slot} names ${e.artifact}, not the report bundle of its leg; not recorded`);
-      continue;
+    // BT-5766: each leg's `report-*` triage files (its `r<slot>` output), for its own name only.
+    const reports = slotEntries(process.env.PROVENANCE, warn, 'r');
+    for (const leg of matrix.include) {
+      if (leg.slot === undefined) continue;
+      const e = reports.get(Number(leg.slot));
+      if (!e) continue;
+      const m = /^report-(.+)-otp(\d+)-(\d+)-(\d+)$/.exec(e.artifact);
+      if (!m || m[1] !== leg.target || Number(m[2]) !== Number(leg.otp) || Number(m[3]) !== Number(leg.shard) || !(Number(m[4]) >= 1 && Number(m[4]) <= runAttempt)) {
+        warn(`provenance output r${leg.slot} names ${e.artifact}, not the report bundle of its leg; not recorded`);
+        continue;
+      }
+      recorded.push(e);
     }
-    recorded.push(e);
-  }
-  recorded.push(...entriesFrom('J9_TRIAGE_PROVENANCE', upTo(/^report-j9-[a-z0-9_]+(?:-[a-z0-9_]+)*-(\d+)$/)));
-  recorded.push(...entriesFrom('PERF_TRIAGE_PROVENANCE', upTo(/^report-perf-[a-z0-9_]+(?:-[a-z0-9_]+)*-(\d+)$/)));
-  // An earlier attempt's reports: that attempt's own record (its re-run legs' outputs are gone).
-  if (Number.isInteger(runAttempt) && runAttempt > 1) {
-    const runId = Number(process.env.GITHUB_RUN_ID);
-    let api: RecordsApi;
-    if (process.env.PROVENANCE_RECORDS_FILE) {
-      const recs = JSON.parse(readFileSync(process.env.PROVENANCE_RECORDS_FILE, 'utf8')) as Record<string, unknown>;
-      api = {
-        jobs(_run, attempt) {
-          return recs[String(attempt)] === undefined ? [] : [{ id: attempt, name: RECORD_JOB, run_attempt: attempt }];
-        },
-        annotations(id) {
-          const rec = recs[String(id)] as { run_attempt: number; entries: unknown[] };
-          return [{ annotation_level: 'notice', title: 'uat-provenance', message: JSON.stringify({ ...rec, part: 0, parts: 1 }) }];
-        },
-      };
-    } else api = ghRecordsApi(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat');
-    try {
-      const { trusted: earlier, missing } = readRecords(api, runId, runAttempt - 1);
-      for (const e of earlier.entries()) trusted.add(e);
-      for (const a of missing) warn(`attempt ${a} has no provenance record (its ${RECORD_JOB} job's uat-provenance notice); its reports are not read`);
-    } catch (e) {
-      untrusted.push(`the provenance records of attempts 1-${runAttempt - 1} could not be read (${(e as Error).message.split('\n')[0]}); their reports are not read`);
-    }
-  }
-}
-
-const legs = loadLegReports(process.env.REPORTS_DIR || 'reports', {
-  planned,
-  targets,
-  runAttempt: Number.isInteger(runAttempt) ? runAttempt : undefined,
-  dirs,
-  exclude,
-  warn,
-  ...(requireProvenance ? { trusted, untrusted: (name: string) => untrusted.push(`${name}: not read: it is not the report its leg recorded`) } : {}),
-});
-
-// The expected tests of every grepped leg, from THIS checkout (BT-5716).
-function listFor(grep: string): string[] {
-  const root = join(import.meta.dirname, '..');
-  const args = [join(root, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--list', '--reporter=json', ...GATED_PROJECTS.map((p) => `--project=${p}`), '--grep', grep, '--grep-invert', process.env.GREP_INVERT || '@thirdparty'];
-  return listedIds(execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
-}
-const greps = [...new Set(planned.map((l) => l.grep ?? '').filter(Boolean))];
-const listed: Record<string, string[]> = {};
-if (process.env.LISTED_FILE) Object.assign(listed, JSON.parse(readFileSync(process.env.LISTED_FILE, 'utf8')) as Record<string, string[]>);
-else for (const g of greps) listed[g] = listFor(g);
-
-// This attempt's evaluated leg results, for graduate.yml and the linked-issues check.
-if (process.env.RESULTS_OUT) {
-  mkdirSync(process.env.RESULTS_OUT, { recursive: true });
-  for (const e of legs) {
-    if (!e.result || (Number.isInteger(runAttempt) && e.attempt !== runAttempt)) continue;
-    writeFileSync(join(process.env.RESULTS_OUT, `${legResultArtifact(e.leg, e.attempt)}.json`), JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, ...e.result }, null, 2));
-  }
-}
-
-// BT-5650: this attempt's record, as one notice on this job: the reports it read on the legs'
-// outputs, the gate results it uploads, and the J9 and perf report jobs' (their own outputs).
-// BT-5766: with the triage inputs, the resolve artifacts and the handshake input (`finish`).
-const entries: ProvenanceEntry[] = [];
-if (requireProvenance && Number.isInteger(runAttempt)) {
-  entries.push(...slotTrusted);
-  if (process.env.RESULTS_OUT) entries.push(digestTree(process.env.RESULTS_OUT, `gate-result-verdict-${runAttempt}`, /^[^/]+\.json$/));
-  for (const [env, artifact] of [['J9_PROVENANCE', 'gate-result-j9'], ['PERF_PROVENANCE', 'gate-result-perf']] as const) {
-    const raw = process.env[env];
-    if (!raw) continue;
-    try {
-      const e = ProvenanceEntry.parse(JSON.parse(raw));
-      if (e.artifact === artifact) entries.push(e);
-      else warn(`${env} names ${e.artifact}, not ${artifact}; not recorded`);
-    } catch {
-      warn(`${env} is not a provenance entry; not recorded`);
+    recorded.push(...entriesFrom('J9_TRIAGE_PROVENANCE', upTo(/^report-j9-[a-z0-9_]+(?:-[a-z0-9_]+)*-(\d+)$/)));
+    recorded.push(...entriesFrom('PERF_TRIAGE_PROVENANCE', upTo(/^report-perf-[a-z0-9_]+(?:-[a-z0-9_]+)*-(\d+)$/)));
+    // An earlier attempt's reports: that attempt's own record (its re-run legs' outputs are gone).
+    if (Number.isInteger(runAttempt) && runAttempt > 1) {
+      const runId = Number(process.env.GITHUB_RUN_ID);
+      let api: RecordsApi;
+      if (process.env.PROVENANCE_RECORDS_FILE) {
+        const recs = JSON.parse(readFileSync(process.env.PROVENANCE_RECORDS_FILE, 'utf8')) as Record<string, unknown>;
+        api = {
+          jobs(_run, attempt) {
+            return recs[String(attempt)] === undefined ? [] : [{ id: attempt, name: RECORD_JOB, run_attempt: attempt }];
+          },
+          annotations(id) {
+            const rec = recs[String(id)] as { run_attempt: number; entries: unknown[] };
+            return [{ annotation_level: 'notice', title: 'uat-provenance', message: JSON.stringify({ ...rec, part: 0, parts: 1 }) }];
+          },
+        };
+      } else api = ghRecordsApi(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat');
+      try {
+        const { trusted: earlier, missing } = readRecords(api, runId, runAttempt - 1);
+        for (const e of earlier.entries()) trusted.add(e);
+        for (const a of missing) warn(`attempt ${a} has no provenance record (its ${RECORD_JOB} job's uat-provenance notice); its reports are not read`);
+      } catch (e) {
+        untrusted.push(`the provenance records of attempts 1-${runAttempt - 1} could not be read (${(e as Error).message.split('\n')[0]}); their reports are not read`);
+      }
     }
   }
-  entries.push(...recorded);
-}
 
-const v = runVerdict({
-  untrusted,
-  resolve: process.env.RESOLVE || 'unknown',
-  // BT-5428, BT-5716: the same scope the legs run (J9/J3 and the isolated tests run elsewhere).
-  completeness: { targets, dirs, exclude, listed },
-  planned,
-  found: toFound(legs),
-  j9: process.env.J9 === 'true' ? { job: process.env.J9_REPORT || 'unknown', verdict: process.env.J9_VERDICT || '' } : undefined,
-  perf: process.env.PERF === 'true' ? { job: process.env.PERF_REPORT || 'unknown', verdict: process.env.PERF_VERDICT || '' } : undefined,
-});
-writeFileSync('verdict.json', JSON.stringify({ ...v, attempts: legs.map((e) => ({ leg: legResultArtifact(e.leg, e.attempt), ran: e.ran ?? null, malformed: e.result === null })) }, null, 2));
-const md = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/`/g, "'").slice(0, 500);
-const attempts = [...new Set(legs.map((e) => e.attempt))].sort((a, b) => a - b);
-summary(
-  [
-    `## Gate result: ${v.result.toUpperCase()}`,
-    `${planned.length} leg(s) planned; ${legs.length} leg report(s) read from attempt(s) ${attempts.join(', ') || '(none)'}. Every attempt counts: a blocking red on any attempt fails the run. Only blocking tests count; incubating and advisory reds never fail the gate, and an infra-only red makes it inconclusive.`,
-    ...v.failures.map((f) => `- ❌ ${md(f)}`),
-    ...v.inconclusive.map((f) => `- ⚠️ ${md(f)}`),
-  ].join('\n'),
-);
-finish(v.result, entries);
+  const legs = loadLegReports(process.env.REPORTS_DIR || 'reports', {
+    planned,
+    targets,
+    runAttempt: Number.isInteger(runAttempt) ? runAttempt : undefined,
+    dirs,
+    exclude,
+    warn,
+    ...(requireProvenance ? { trusted, untrusted: (name: string) => untrusted.push(`${name}: not read: it is not the report its leg recorded`) } : {}),
+  });
+
+  // The expected tests of every grepped leg, from THIS checkout (BT-5716).
+  function listFor(grep: string): string[] {
+    const root = join(import.meta.dirname, '..');
+    const args = [join(root, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--list', '--reporter=json', ...GATED_PROJECTS.map((p) => `--project=${p}`), '--grep', grep, '--grep-invert', process.env.GREP_INVERT || '@thirdparty'];
+    return listedIds(execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
+  }
+  const greps = [...new Set(planned.map((l) => l.grep ?? '').filter(Boolean))];
+  const listed: Record<string, string[]> = {};
+  if (process.env.LISTED_FILE) Object.assign(listed, JSON.parse(readFileSync(process.env.LISTED_FILE, 'utf8')) as Record<string, string[]>);
+  else for (const g of greps) listed[g] = listFor(g);
+
+  // This attempt's evaluated leg results, for graduate.yml and the linked-issues check.
+  if (process.env.RESULTS_OUT) {
+    mkdirSync(process.env.RESULTS_OUT, { recursive: true });
+    for (const e of legs) {
+      if (!e.result || (Number.isInteger(runAttempt) && e.attempt !== runAttempt)) continue;
+      writeFileSync(join(process.env.RESULTS_OUT, `${legResultArtifact(e.leg, e.attempt)}.json`), JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, ...e.result }, null, 2));
+    }
+  }
+
+  // BT-5650: this attempt's record, as one notice on this job: the reports it read on the legs'
+  // outputs, the gate results it uploads, and the J9 and perf report jobs' (their own outputs).
+  // BT-5766: with the triage inputs, the resolve artifacts and the handshake input (`finish`).
+  const entries: ProvenanceEntry[] = [];
+  if (requireProvenance && Number.isInteger(runAttempt)) {
+    entries.push(...slotTrusted);
+    if (process.env.RESULTS_OUT) entries.push(digestTree(process.env.RESULTS_OUT, `gate-result-verdict-${runAttempt}`, /^[^/]+\.json$/));
+    for (const [env, artifact] of [['J9_PROVENANCE', 'gate-result-j9'], ['PERF_PROVENANCE', 'gate-result-perf']] as const) {
+      const raw = process.env[env];
+      if (!raw) continue;
+      try {
+        const e = ProvenanceEntry.parse(JSON.parse(raw));
+        if (e.artifact === artifact) entries.push(e);
+        else warn(`${env} names ${e.artifact}, not ${artifact}; not recorded`);
+      } catch {
+        warn(`${env} is not a provenance entry; not recorded`);
+      }
+    }
+    entries.push(...recorded);
+  }
+
+  const v = runVerdict({
+    untrusted,
+    resolve: process.env.RESOLVE || 'unknown',
+    // BT-5428, BT-5716: the same scope the legs run (J9/J3 and the isolated tests run elsewhere).
+    completeness: { targets, dirs, exclude, listed },
+    planned,
+    found: toFound(legs),
+    j9: process.env.J9 === 'true' ? { job: process.env.J9_REPORT || 'unknown', verdict: process.env.J9_VERDICT || '' } : undefined,
+    perf: process.env.PERF === 'true' ? { job: process.env.PERF_REPORT || 'unknown', verdict: process.env.PERF_VERDICT || '' } : undefined,
+  });
+  writeFileSync('verdict.json', JSON.stringify({ ...v, attempts: legs.map((e) => ({ leg: legResultArtifact(e.leg, e.attempt), ran: e.ran ?? null, malformed: e.result === null })) }, null, 2));
+  const md = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/`/g, "'").slice(0, 500);
+  const attempts = [...new Set(legs.map((e) => e.attempt))].sort((a, b) => a - b);
+  summary(
+    [
+      `## Gate result: ${v.result.toUpperCase()}`,
+      `${planned.length} leg(s) planned; ${legs.length} leg report(s) read from attempt(s) ${attempts.join(', ') || '(none)'}. Every attempt counts: a blocking red on any attempt fails the run. Only blocking tests count; incubating and advisory reds never fail the gate, and an infra-only red makes it inconclusive.`,
+      ...v.failures.map((f) => `- ❌ ${md(f)}`),
+      ...v.inconclusive.map((f) => `- ⚠️ ${md(f)}`),
+    ].join('\n'),
+  );
+  finish(v.result, entries);
+} catch (e) {
+  if (finished) throw e;
+  console.log(`::error title=gate result::the verdict could not be decided: ${(e as Error).message.split('\n')[0]!.replace(/[\r\n]+/g, ' ')}`);
+  summary('## Gate result: INCONCLUSIVE\nThe verdict could not be decided (see the error above); a missing verdict is never a pass.');
+  finish('inconclusive', recorded);
+}
