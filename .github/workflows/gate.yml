@@ -8,7 +8,8 @@
 #   resolve  downloads every asset ONCE, verifies each sha256 and uploads one
 #            workflow artifact. A hash that no longer matches means the rolling
 #            release (edge/nightly) was replaced mid-flight: the run ends
-#            `superseded` -- cancelled, nothing filed.
+#            `superseded` -- cancelled, nothing filed. It also uploads manifest.json alone
+#            (`beamtalk-manifest-<run_id>-<attempt>`, BT-5759): beamtalk's promote.yml reads that.
 #   gate     one job per (target x OTP major x shard) leg from targets.toml. Every
 #            leg installs the bundle from the resolve artifact; none touches the
 #            release again.
@@ -157,6 +158,19 @@ jobs:
         with:
           name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved
+          retention-days: 7
+          if-no-files-found: error
+
+      # BT-5759: manifest.json alone (the same file as the bundle's, a few KB). beamtalk's
+      # promote.yml reads it from here instead of downloading the whole bundle (every target's
+      # archives, ~500 MB), which GitHub's artifact egress limit refused for v0.7.0. Its name,
+      # this job and its contents are promote.yml's contract (tests/harness/manifest-artifact.test.ts).
+      - name: Upload the run's manifest
+        if: steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true'
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: beamtalk-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: resolved/manifest.json
           retention-days: 7
           if-no-files-found: error
 
