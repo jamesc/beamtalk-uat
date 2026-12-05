@@ -197,3 +197,20 @@ export async function fetchExternalAsset(info: { annotations: Annotation[] }, se
     throw e;
   }
 }
+
+/**
+ * After a git command THE HARNESS ran (never the candidate) against `service` failed: class the
+ * test `infra` when it timed out or its stderr says the network failed (DNS, connect, reset,
+ * timeout, 5xx); anything else (a missing ref, a stale cache, a bad source) keeps the default
+ * class. Returns whether it classed it. J9 uses it for its own clone/fetch of the registry index
+ * only (tests/harness/external.test.ts checks that).
+ */
+export function externalGitFailure(
+  info: { annotations: Annotation[] },
+  service: ExternalService,
+  r: { code: number | null; timedOut: boolean; stderr: string },
+): boolean {
+  if (r.code === 0 || !(r.timedOut || looksLikeNetworkFailure(r.stderr))) return false;
+  externalFailure(info, service);
+  return true;
+}

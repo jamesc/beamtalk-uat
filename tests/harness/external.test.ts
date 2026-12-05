@@ -10,7 +10,12 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { classify, external, EXTERNAL_SERVICES, externalFailure, fetchExternalAsset, hostReachable, looksLikeNetworkFailure, type Annotation } from '../../lib/classify.ts';
+import { classify, external, EXTERNAL_SERVICES, externalFailure, externalGitFailure, fetchExternalAsset, FAILURE_CLASS_ANNOTATION, hostReachable, looksLikeNetworkFailure, type Annotation } from '../../lib/classify.ts';
+import { runVerdict } from '../../lib/gate-result.ts';
+import { buildJ9Report, J9_CONSUMER_TAG } from '../../lib/j9-report.ts';
+import { buildJ9Matrix } from '../../lib/resolve.ts';
+import { loadTargets, parseTargets } from '../../lib/targets.ts';
+import type { Manifest } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 
@@ -72,7 +77,7 @@ test('every external service is in README § External dependencies, and used by 
   const sources = files(join(ROOT, 'tests')).filter((f) => !f.includes(`${join('tests', 'harness')}`)).map((f) => readFileSync(f, 'utf8')).join('\n');
   for (const s of Object.keys(EXTERNAL_SERVICES)) {
     expect(section, `README lists ${s}`).toContain(`\`${s}\``);
-    expect(sources, `a gated or promotion test classes ${s}`).toMatch(new RegExp(`(?:external|externalFailure|fetchExternalAsset)\\(test\\.info\\(\\), '${s}'`));
+    expect(sources, `a gated or promotion test classes ${s}`).toMatch(new RegExp(`(?:external|externalFailure|externalGitFailure|fetchExternalAsset)\\(test\\.info\\(\\), '${s}'`));
   }
 });
 
@@ -130,4 +135,92 @@ test('hostReachable: an answer below 500 is reachable; a 5xx or no answer is not
     await s.close();
   }
   expect(await hostReachable(`${s.url}/`, 5_000)).toBe(false);
+});
+
+// ── J9's registry index (the one blocking test this touches): owner condition on #124 ──────
+
+const J9 = join(ROOT, 'tests', 'journeys', 'j9-canaries.test.ts');
+
+test('externalGitFailure: infra only for the network (DNS, connect, timeout, 5xx); a git error that is an answer keeps its class', () => {
+  const cases: [string, { code: number | null; timedOut: boolean; stderr: string }, boolean][] = [
+    ['DNS', { code: 128, timedOut: false, stderr: "fatal: unable to access 'https://github.com/jamesc/beamtalk-registry.git/': Could not resolve host: github.com" }, true],
+    ['connect', { code: 128, timedOut: false, stderr: "fatal: unable to access 'https://github.com/jamesc/beamtalk-registry.git/': Failed to connect to github.com port 443: Connection refused" }, true],
+    ['5xx', { code: 128, timedOut: false, stderr: "fatal: unable to access 'https://github.com/jamesc/beamtalk-registry.git/': The requested URL returned error: 503" }, true],
+    ['timeout', { code: null, timedOut: true, stderr: '' }, true],
+    ['a pinned ref the remote no longer has', { code: 128, timedOut: false, stderr: 'fatal: couldn\'t find remote ref 0123456789abcdef0123456789abcdef01234567' }, false],
+    ['a stale cache', { code: 128, timedOut: false, stderr: "fatal: destination path 'registry' already exists and is not an empty directory." }, false],
+    ['a 404 (an answer)', { code: 128, timedOut: false, stderr: "fatal: unable to access 'https://github.com/x/nope.git/': The requested URL returned error: 404" }, false],
+    ['success', { code: 0, timedOut: false, stderr: '' }, false],
+  ];
+  for (const [what, r, infra] of cases) {
+    const info = { annotations: [] as Annotation[] };
+    expect(externalGitFailure(info, 'registry-index', r), what).toBe(infra);
+    expect(classify(info.annotations), what).toBe(infra ? 'infra' : 'toolchain');
+  }
+});
+
+test('J9 classes infra ONLY on the harness\'s own git clone/fetch of the registry index, never on anything beamtalk runs', () => {
+  const src = readFileSync(J9, 'utf8');
+  const start = src.indexOf('async function indexCheckout(');
+  expect(start, 'indexCheckout is where J9 reads the index').toBeGreaterThan(0);
+  const body = src.slice(start, src.indexOf('\n}\n', start));
+  // Every external classification in the file is in indexCheckout...
+  const calls = (text: string) => [...text.matchAll(/\b(external|externalFailure|externalGitFailure|fetchExternalAsset|annotateFailureClass|provisioning)\(/g)].length;
+  expect(calls(src), 'external/infra classifications in j9-canaries.test.ts').toBe(2);
+  expect(calls(body), 'all of them inside indexCheckout').toBe(2);
+  // ...whose only runner is the harness's own git, never the toolchain...
+  expect(body).toMatch(/const git = \(args: string\[\]\) => uat\.run\('git', /);
+  expect(body).not.toMatch(/uat\.bt\(|toolchain\.bin|beamtalk/);
+  // ...and each classifies the result of that git: the clone, and the fetch of the pinned commit.
+  expect(body).toMatch(/const r = await git\(\['clone'[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*externalGitFailure\(test\.info\(\), 'registry-index', r\);/);
+  expect(body).toMatch(/const f = await git\(\['-C', dir, 'fetch'[^\n]*\n\s*externalGitFailure\(test\.info\(\), 'registry-index', f\);/);
+});
+
+/** A J9 leg's report where the latest-tag consumer test is red, with `cls` as its failure class (or none). */
+function j9ConsumerRed(cls?: string): string {
+  const red = { status: 'unexpected', annotations: cls ? [{ type: FAILURE_CLASS_ANNOTATION, description: cls }] : [] };
+  return JSON.stringify({
+    suites: [
+      {
+        title: 'journeys/j9-canaries.test.ts',
+        file: 'journeys/j9-canaries.test.ts',
+        suites: [
+          {
+            title: 'J9 canaries',
+            suites: ['latest tag', 'default branch'].map((ref) => ({
+              title: ref,
+              specs: ['consumer: build and test', 'new warnings: build and test --warnings-as-errors'].map((t) => ({
+                title: t,
+                file: 'journeys/j9-canaries.test.ts',
+                tests: [ref === 'latest tag' && t.startsWith('consumer') ? red : { status: 'expected' }],
+              })),
+            })),
+          },
+        ],
+      },
+    ],
+  });
+}
+
+test('a BLOCKING J9 latest-tag red is a gate failure whatever its class: an infra index fetch never makes it inconclusive', () => {
+  // The latest-tag consumer test as blocking (it is the blocking-set member; graduated or not).
+  const blocking = parseTargets(
+    readFileSync(join(ROOT, 'targets.toml'), 'utf8').replace(
+      /(id = "journeys\/j9-canaries\.test\.ts::J9 canaries › latest tag › consumer: build and test"\n)status = "incubating"/,
+      '$1status = "blocking"',
+    ),
+  );
+  expect(blocking.test.find((t) => t.id === J9_CONSUMER_TAG)?.status).toBe('blocking');
+  const m = { toolchains: { 'linux-x86_64': 'beamtalk-1-linux-x86_64.tar.gz' }, otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
+  const legs = buildJ9Matrix(m, 'edge-hourly').filter((l) => l.suite === 'j9');
+  for (const cls of [undefined, 'toolchain', 'infra']) {
+    const inputs = legs.map((leg, k) => ({ leg, report: k === 0 ? j9ConsumerRed(cls) : j9ConsumerRed('none-red').replace('"unexpected"', '"expected"'), records: {} }));
+    const r = buildJ9Report(inputs, blocking);
+    expect(r.legs[0]!.blocking_failures, String(cls)).toEqual([J9_CONSUMER_TAG]);
+    expect(r.verdict, `J9 verdict with the red classed ${cls ?? '(none)'}`).toBe('fail');
+    // ...and the gate's result reads that verdict as a failure, never inconclusive.
+    expect(runVerdict({ resolve: 'success', planned: [], found: [], j9: { job: 'success', verdict: r.verdict } }).result, String(cls)).toBe('failure');
+  }
+  // The incubating state of today (BT-5723 does not change it) is unaffected.
+  expect(loadTargets().test.find((t) => t.id === J9_CONSUMER_TAG)).toBeDefined();
 });
