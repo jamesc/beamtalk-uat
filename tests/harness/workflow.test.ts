@@ -112,6 +112,44 @@ test('edge-hourly macOS fast set: hourly, only if edge moved, macos-arm64 max-ma
   expect(eh).toMatch(/cancel-in-progress:\s*false/);
 });
 
+// BT-5793: GitHub dropped most of the hourly schedule's runs (6 runs in 5 days), so both edge-hourly
+// workflows are woken by every edge publish (the dispatch edge-fast receives), with the schedule
+// kept as a fallback. The run still resolves the current edge by selector, and its markers still
+// stop one edge from being tested twice.
+test('edge-hourly and its macOS fast set are woken by every edge publish, with the schedule as a fallback (BT-5793)', () => {
+  const onlyEdge = "if: github.event_name != 'repository_dispatch' || github.event.client_payload.channel == 'edge'";
+  for (const f of ['edge-hourly.yml', 'edge-hourly-macos.yml']) {
+    const y = wf(f);
+    const on = /^on:\n([\s\S]*?)\n(?=\S)/m.exec(y)?.[1] ?? '';
+    expect(on, `${f}: the edge publish wakes it`).toMatch(/^ {2}repository_dispatch:\n {4}types: \[beamtalk-artifact\]$/m);
+    expect(on, `${f}: the schedule stays as a fallback`).toMatch(/^ {2}schedule:\n {4}- cron: '\d{1,2} \* \* \* \*'$/m);
+    expect(on, f).toMatch(/^ {2}workflow_dispatch:/m);
+    // A nightly or release dispatch does nothing, and never replaces a pending edge run.
+    expect(y, f).toContain(onlyEdge);
+    // A dispatch with no channel gets a group of its own too ('unknown'): it skips, so it must not replace one.
+    expect(y, f).toContain("group: edge-hourly" + (f === 'edge-hourly-macos.yml' ? '-macos' : '') + "-${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.channel || 'unknown') || 'edge' }}");
+    expect(y, f).toMatch(/^ {2}cancel-in-progress: false$/m);
+  }
+  // edge-hourly: the gate is on resolve, which every other job needs; resolve uses the selector,
+  // never the payload; the "tested" marker and the attempt cap are unchanged; J9 stays isolated.
+  const eh = wf('edge-hourly.yml');
+  expect(/^ {2}resolve:\n[\s\S]*?\n(?= {2}\S)/m.exec(eh)?.[0]).toContain(onlyEdge);
+  for (const j of ['j9', 'report', 'j6']) expect(new RegExp(`^ {2}${j}:\\n(?: {4}.*\\n)*? {4}needs: (\\[)?resolve\\b`, 'm').test(eh), `${j} needs resolve`).toBe(true);
+  expect(eh).toContain("EVENT_NAME: ${{ github.event_name == 'repository_dispatch' && 'workflow_dispatch' || github.event_name }}");
+  expect(eh).toMatch(/SELECTOR: edge\n/);
+  expect(eh).toContain('actions/artifacts?name=${MARKER}');
+  expect(eh).toContain('MAX_ATTEMPTS: 3');
+  const j9 = /^ {2}j9:\n([\s\S]*?)\n(?= {2}\S)/m.exec(eh)?.[1] ?? '';
+  expect(j9).toMatch(/^ {4}permissions: \{\}$/m);
+  expect(j9).toContain('uses: ./.github/workflows/j9.yml');
+  expect(j9).not.toContain('secrets');
+  // macOS: resolved by selector (fast-set.yml ignores the payload then), once per build.
+  const mac = wf('edge-hourly-macos.yml');
+  expect(mac).toMatch(/selector:\s*edge/);
+  expect(mac).toMatch(/once_per_build:\s*true/);
+  expect(wf('fast-set.yml')).toContain("EVENT_NAME: ${{ inputs.selector != '' && 'workflow_dispatch' || github.event_name }}");
+});
+
 test('every workflow that runs the journeys project excludes the third-party tests (@thirdparty: J9, J3; ADR 0154 § 7)', () => {
   for (const f of ['gate.yml', 'fast-set.yml', 'pr-gate.yml', 'ci.yml']) {
     const lines = wf(f).split('\n').map((l, i, a) => (l.trimEnd().endsWith('\\') ? l + a[i + 1] : l));

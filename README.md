@@ -69,7 +69,7 @@ on `PATH` is that major.
 | `.github/workflows/fast-set.yml` | Reusable: the `@fast` tests on one target and OTP role over N shards, with the gate's resolve/superseded/verdict rules. Called by `edge-fast.yml` and `edge-hourly-macos.yml`. |
 | `.github/workflows/pr-gate.yml` | Reusable, for beamtalk PRs (`ci:uat`, BT-5327): the edge-fast set against a bundle the caller built and uploaded in its own run (`version: local:<artifact>`). `contents: read` only, no secrets. See [PR gate](#pr-gate-called-from-a-beamtalk-pr). |
 | `.github/workflows/j9.yml`, `report.yml` | J9's isolated jobs (`permissions: {}`, no secrets) and the report job that reads their artifacts as data (ADR § 7). |
-| `.github/workflows/edge-hourly.yml` | Hourly, if edge moved: J9 on the latest edge (4 shards), J3 (one isolated leg) and a `uat/edge/<version>` status on the merged commit. |
+| `.github/workflows/edge-hourly.yml` | On every edge publish and hourly, if edge moved: J9 on the latest edge (4 shards), J3 (one isolated leg) and a `uat/edge/<version>` status on the merged commit. |
 
 ## How a run works
 
@@ -284,7 +284,7 @@ the report job computed), so `triage.yml` files J9 reds like any other, for Gate
 for `edge-hourly` runs. A J9 red's message names its first `(package, file, diagnostic)`;
 triage decides `toolchain` or `downstream`.
 
-**When it runs.** `edge-hourly.yml`: hourly, only if edge moved (a marker artifact per
+**When it runs.** `edge-hourly.yml`: on every edge publish (BT-5793) and hourly as a fallback, only if edge moved (a marker artifact per
 edge version), linux, 4 shards, posting `uat/edge/<version>` on the merged commit.
 `gate.yml`: nightly and release candidates on linux; weekly on `latest` on every target
 (`[[j9.leg]]` in `targets.toml`).
@@ -450,7 +450,7 @@ and `workflow_dispatch` with a selector. `ci.yml` runs the
 harness self-tests (Linux and Windows) and a smoke against `edge` on every PR.
 `governance.yml` runs on every PR and review; `graduate.yml` runs daily.
 A `repository_dispatch` of any other type (the retired `beamtalk-release` included) triggers nothing, silently.
-`gate.yml` also runs weekly on `latest`; `edge-hourly.yml` runs hourly (J9 on edge).
+`gate.yml` also runs weekly on `latest`; `edge-hourly.yml` runs on every edge publish and hourly as a fallback (J9 on edge).
 `gate.yml` calls `perf.yml` (user-level perf, BT-5321) on a nightly, a release candidate and
 the weekly run, never on edge.
 
@@ -465,10 +465,12 @@ and `BT-n` links, never an error line. Pinning the issue is a one-time owner act
 
 The fast set (ADR § 10, through `fast-set.yml`): `edge-fast.yml` runs on every
 `beamtalk-artifact` dispatch for the **edge** channel (linux-x86_64, OTP min-major,
-2 shards; a newer edge cancels the run in flight). `edge-hourly-macos.yml` runs hourly
-(macos-arm64, OTP max-major, 2 shards) and only when edge moved: it remembers the
-sha256 of the macOS archive it last ran (an Actions cache marker) and skips the same
-build. Both also take `workflow_dispatch` (against `edge`).
+2 shards; a newer edge cancels the run in flight). `edge-hourly-macos.yml` runs on every edge
+publish and hourly as a fallback (macos-arm64, OTP max-major, 2 shards) and only when edge
+moved: it remembers the sha256 of the macOS archive it last ran (a marker artifact, BT-5650)
+and skips the same build. GitHub dropped most scheduled runs of both edge-hourly workflows
+(about one a day), so the edge `beamtalk-artifact` dispatch wakes them too (BT-5793); each
+still resolves the current edge by selector, and a nightly or release dispatch does nothing. Both also take `workflow_dispatch` (against `edge`).
 
 ## PR gate (called from a beamtalk PR)
 
