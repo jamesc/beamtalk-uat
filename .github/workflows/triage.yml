@@ -179,6 +179,10 @@ jobs:
         run: echo "has=$HAS" >> "$GITHUB_OUTPUT"
 
       # The agent's input, as data (BT-5717): one entry per new red, its log text untrusted.
+      # BT-5799: `overwrite`, because a re-run of this job uploads the same name again (409). It is a
+      # hand-off inside this run: analyse and post-analysis read it by name, and a re-run of this
+      # job re-runs them too, so they read the re-run's input. Not attempt-scoped: a re-run of only
+      # post-analysis must still find the input analyse used in the earlier attempt.
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         if: always() && hashFiles('triage-out/analysis-input.json') != ''
         with:
@@ -186,7 +190,13 @@ jobs:
           path: triage-out/analysis-input.json
           retention-days: 14
           if-no-files-found: ignore
+          overwrite: true
 
+      # BT-5799: `overwrite`, because a re-run of this job uploads the same name again (409). The link
+      # job reads it (`pattern: triage-*`, merged into one directory), so there must be exactly one:
+      # the latest triage attempt's, whose links.json matches the `links` output link runs on. Not
+      # attempt-scoped: two attempts' bundles would merge, and a re-run of only link (this job not
+      # re-run) must still find this attempt's.
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         if: always()
         with:
@@ -194,6 +204,7 @@ jobs:
           path: triage-out
           retention-days: 14
           if-no-files-found: ignore
+          overwrite: true
 
   # BT-5717: the analysis agent, alone. No secret but its own model token, no token permission,
   # one tool (Write into analysis-out/). It never sees the Linear key or a writable GitHub token,
@@ -234,12 +245,15 @@ jobs:
       - name: Validate the notes as data (schema, fingerprints, class allowlist, caps, secret scan)
         run: npx tsx scripts/triage/analysis.ts --validate analysis-out --input analysis-in/analysis-input.json --out analysis-valid/analysis.json
       # Only the validated fields: the agent's own files never leave this job.
+      # BT-5799: `overwrite`, like analysis-input: a re-run of this job writes notes for the input it
+      # just read, and post-analysis (re-run with it) reads that pair and validates it again.
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: analysis-notes
           path: analysis-valid/analysis.json
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
 
   # BT-5717: posts the validated notes. Holds the Linear key; never runs the agent; re-validates.
   post-analysis:
