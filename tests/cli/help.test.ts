@@ -5,9 +5,13 @@
 // `cli_help` scenario.
 
 import { existsSync } from 'node:fs';
+import { helpCommands } from '../../lib/cli-help.ts';
 import { expect, test } from '../../lib/index.ts';
+import { CLAP_HELP_COMMAND, CLI_COMMANDS } from '../../schemas/cli-commands.ts';
 
 const COMMANDS = ['build', 'run', 'new', 'fmt', 'fmt-check', 'lint', 'test', 'doctor', 'type-coverage'];
+/** The whole documented surface (owner-gated, schemas/cli-commands.ts), not a sample (BT-5723). */
+const SURFACE: readonly string[] = CLI_COMMANDS;
 
 test('--help lists the command surface on stdout and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   for (const flag of ['--help', '-h']) {
@@ -17,6 +21,8 @@ test('--help lists the command surface on stdout and exits 0', { tag: ['@max-otp
       expect(r.stdout).toContain('Beamtalk compiler command-line interface');
       expect(r.stdout).toMatch(/Usage: beamtalk(\.exe)?/);
       for (const c of COMMANDS) expect(r.stdout, `${c} missing from --help`).toMatch(new RegExp(`^\\s+${c}\\s`, 'm'));
+      // Exactly the documented surface: a missing command and an extra one both fail.
+      expect([...helpCommands(r.stdout)].sort(), 'the Commands: section of --help').toEqual([...SURFACE, CLAP_HELP_COMMAND].sort());
       expect(r.stderr).toBe('');
     });
   }

@@ -2352,7 +2352,7 @@ otp = ["min", "max"]
 issues = ["BT-5416"]
 
 [[test]]
-id = "adversarial/exhaustion.test.ts::a corrupt .beam in _build: the next build notices and rebuilds it, or refuses with a hint"
+id = "adversarial/exhaustion.test.ts::a corrupt .beam in _build: the next build notices and rebuilds it"
 status = "incubating"
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
@@ -2361,12 +2361,13 @@ otp = ["min", "max"]
 issues = ["BT-5417"]
 
 [[test]]
-id = "adversarial/exhaustion.test.ts::a corrupt workspace metadata.json: workspace commands recover or give a structured error with a hint"
+id = "adversarial/exhaustion.test.ts::a corrupt workspace metadata.json: list warns with a hint, status refuses with a hint, run . recovers"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: structured, but no hint (BT-5416).
-issues = ["BT-5672"]
+# Red on 0.7.0-edge+46470d6: `workspace list` says "No workspaces found." without a word about the
+# corrupt metadata.json (BT-5787); status and run . behave as pinned.
+issues = ["BT-5787"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a read-only project: build gives a structured error with a hint, and changes nothing"
@@ -2378,7 +2379,7 @@ notes = ["POSIX: chmod -R a-w; Windows: icacls deny write to Everyone. Cannot be
 issues = ["BT-5447"]
 
 [[test]]
-id = "adversarial/exhaustion.test.ts::a corrupt registry cache: deps update recovers it or gives a structured error with a hint"
+id = "adversarial/exhaustion.test.ts::a corrupt registry cache: deps update recovers it"
 status = "incubating"
 isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]

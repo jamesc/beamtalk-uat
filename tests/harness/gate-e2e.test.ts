@@ -6,6 +6,10 @@
 // guard the three promises of ADR § 5: a red test ships a failure bundle, a
 // leftover process or epmd registration is a red step, a hung step is named.
 // POSIX only (the fake toolchain is a script); excluded on win32 in the config.
+//
+// Also (BT-5723): REAL gated tests run against a stub toolchain (stub/beamtalk.cjs) that is
+// right, then wrong in one way at a time. Each strengthened test passes on the right stub and
+// fails on the wrong one, so it is not a test that cannot fail.
 
 import { expect, test } from '@playwright/test';
 import { execFile } from 'node:child_process';
@@ -19,6 +23,7 @@ import { ArtifactPayload } from '../../schemas/index.ts';
 import { hostTarget } from '../../lib/targets.ts';
 import { classify } from '../../lib/classify.ts';
 import { FakeSource, payloadFor } from './fake-source.ts';
+import { runAgainstStub, type StubResult } from './stub-toolchain.ts';
 import { readFile } from 'node:fs/promises';
 
 const exec = promisify(execFile);
@@ -181,4 +186,42 @@ test.describe('the deliberately red tests', () => {
     expect(r.status).toBe('failed');
     expect(r.errors.join('\n')).toContain('step `rpc` exceeded');
   });
+});
+
+test.describe('strengthened tests fail on a stub toolchain that misbehaves (BT-5723)', () => {
+  const HELP = '--help lists the command surface on stdout and exits 0';
+  const EVERY_HELP = 'every covered command answers --help with its usage on stdout';
+  const TRANSCRIPT = 'workspace transcript stays connected to a running workspace until it is stopped';
+  const FOLLOW = 'workspace logs --follow streams until it is stopped, and --level rejects an unknown level';
+  const BEAM = 'a corrupt .beam in _build: the next build notices and rebuilds it';
+  const META = 'a corrupt workspace metadata.json: list warns with a hint, status refuses with a hint, run . recovers';
+
+  /** The fault, the test it must turn red, and the reason the red must give. */
+  const FAULTS: [fault: string, title: string, why: RegExp][] = [
+    ['help-missing', HELP, /the Commands: section of --help[\s\S]*deps/],
+    ['help-extra', HELP, /the Commands: section of --help[\s\S]*frobnicate/],
+    ['transcript-mute', TRANSCRIPT, /no output matching \/uat-transcript-before-/],
+    ['follow-stale', FOLLOW, /no output matching \/uat-logs-follow-/],
+    ['beam-refuse', BEAM, /build did not rebuild the corrupt/],
+    ['meta-silent', META, /workspace list skipped the corrupt workspace silently/],
+    ['meta-status-ok', META, /exit 0/],
+  ];
+
+  const show = (r: StubResult | undefined): string => `${r?.status}\n${r?.errors.join('\n') ?? ''}`;
+
+  test('each passes against the stub that behaves as documented', async () => {
+    test.setTimeout(4 * 60_000);
+    const titles = [HELP, EVERY_HELP, TRANSCRIPT, FOLLOW, BEAM, META];
+    const results = await runAgainstStub('', titles);
+    for (const t of titles) expect(results[t]?.status, `${t}: ${show(results[t])}`).toBe('passed');
+  });
+
+  for (const [fault, title, why] of FAULTS) {
+    test(`${fault}: "${title}" is red`, async () => {
+      test.setTimeout(4 * 60_000);
+      const r = (await runAgainstStub(fault, [title]))[title];
+      expect(r?.status, show(r)).toBe('failed');
+      expect(r!.errors.join('\n'), show(r)).toMatch(why);
+    });
+  }
 });
