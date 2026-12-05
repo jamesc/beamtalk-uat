@@ -550,7 +550,7 @@ test.describe("triage reads a Gate run's report bundles only on its records", ()
     expect(step).toBeLessThan(legs.indexOf('name: Upload report and failure bundles'));
     expect(legs).toContain("run: npx tsx scripts/provenance.ts record test-results '^(report|gate-result)\\.json$' test-results");
     const recorded = /PROVENANCE_ARTIFACT: (report-.*)/.exec(legs)![1];
-    expect(legs).toContain(`name: Upload report and failure bundles\n        if: always()\n        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0\n        with:\n          name: ${recorded}\n`);
+    expect(legs).toContain(`name: Upload report and failure bundles\n        if: always()\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: ${recorded}\n`);
     const result = job(gate, 'result');
     expect(result).toContain('J9_TRIAGE_PROVENANCE: ${{ needs.j9-report.outputs.triage_provenance }}');
     expect(result).toContain('PERF_TRIAGE_PROVENANCE: ${{ needs.perf.outputs.triage_provenance }}');

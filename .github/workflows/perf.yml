@@ -161,7 +161,7 @@ jobs:
           if [ "$ISOLATED_JOB" = true ] && [ "$RUNNER_OS" != Linux ]; then echo "::error::the isolated job runs Linux legs only"; exit 1; fi
           if [ "$ISOLATED_JOB" != true ] && [ "$RUNNER_OS" = Linux ]; then echo "::error::a Linux leg runs only in the isolated job"; exit 1; fi
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # No `cache: npm`: a cache saved from this job could be restored into another one.
@@ -292,7 +292,7 @@ jobs:
       provenance: ${{ steps.report.outputs.provenance }}
       triage_provenance: ${{ steps.report.outputs.triage_provenance }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
