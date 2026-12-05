@@ -66,8 +66,8 @@ const DEEP: { what: string; body: () => string }[] = [
   { what: 'a 20,000-term ** chain', body: () => Array(DEPTH).fill('2').join(' ** ') },
 ];
 
-/** A source file of one class whose only method (on line 3) is `body`: the file name agrees with the class. */
-const deepSource = (body: string) => `Object subclass: Deep\n\n  class v => ${body}\n`;
+/** A source file of one class (`cls`, distinct per file in a shared project) whose only method (on line 3) is `body`. */
+const deepSource = (body: string, cls = 'Deep') => `Object subclass: ${cls}\n\n  class v => ${body}\n`;
 
 /** `beamtalk <cmd>` on a project whose src/deep.bt is hostile: ended by exit code, located, no crash, bounded. */
 async function expectLocatedError(uat: Uat, project: string, cmd: string): Promise<void> {
@@ -94,7 +94,7 @@ for (const { what, body } of DEEP) {
       const r = await uat.bt(['fmt'], { cwd: project, timeoutMs: KILL_MS });
       expect(r.timedOut, outline(r)).toBe(false);
       expect(r.signal, outline(r)).toBeNull();
-      expect([0, 1], outline(r)).toContain(r.code);
+      expect(r.code, `a skip is a warning, not an error (as for any parse error, cli/fmt-corpus.test.ts)\n${outline(r)}`).toBe(0);
       expect(r.stdout + r.stderr, `a crash\n${outline(r)}`).not.toMatch(CRASH);
       expect(r.stderr, `the warning names the file\n${outline(r)}`).toMatch(/deep\.bt/);
       expect(r.durationMs, outline(r)).toBeLessThan(BOUND_MS);
@@ -141,7 +141,7 @@ test('the LSP on each deeply nested file: hover is answered, the next request to
   try {
     for (const [i, { what, body }] of DEEP.entries()) {
       await uat.step(`${what}: didOpen, hover, then documentSymbol, and the server is still running`, async () => {
-        const path = await writeSource(project, `src/deep${i}.bt`, deepSource(body()));
+        const path = await writeSource(project, `src/deep${i}.bt`, deepSource(body(), `Deep${i}`));
         const uri = pathToFileURL(path).href;
         lsp.notify('textDocument/didOpen', { textDocument: { uri, languageId: 'beamtalk', version: 1, text: await readFile(path, 'utf8') } });
         const hover = await lsp.request('textDocument/hover', { textDocument: { uri }, position: { line: 2, character: 20 } }, BOUND_MS);
@@ -171,7 +171,7 @@ test('MCP load_file and evaluate on deeply nested source: an explained tool erro
   await uat.privateEpmdForAll();
   const project = await scaffold(uat, 'hostile_mcp');
   // Outside src/, so `--start` loads a clean project: the hostile files come in through the tools.
-  const files = await Promise.all(DEEP.map(({ body }, i) => writeSource(project, `hostile/deep${i}.bt`, deepSource(body()))));
+  const files = await Promise.all(DEEP.map(({ body }, i) => writeSource(project, `hostile/deep${i}.bt`, deepSource(body(), `Deep${i}`))));
   const mcp = await uat.step('beamtalk-mcp --start', () => McpSession.start(uat, project), { timeoutMs: 150_000 });
   const timed = async (name: string, args: Record<string, unknown>) => {
     const t = Date.now();
