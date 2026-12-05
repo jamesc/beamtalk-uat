@@ -309,7 +309,7 @@ test('J7: the candidate IDE image (Linux, --network host) attaches to the instal
     const r = await docker(uat, ['pull', img.image], 10 * 60_000);
     // ghcr unreachable is infra (BT-5723), and only that: any answer from the registry (an image
     // that is not there, not public, or not built for this platform) is the candidate's.
-    if (r.code !== 0 && looksLikeNetworkFailure(r.stdout + r.stderr)) externalFailure(test.info(), 'ghcr');
+    if (r.code !== 0 && (r.timedOut || looksLikeNetworkFailure(r.stdout + r.stderr))) externalFailure(test.info(), 'ghcr');
     expect(r.code, r.stdout + r.stderr).toBe(0);
     const d = await docker(uat, ['image', 'inspect', '-f', '{{json .RepoDigests}}', img.image]);
     expect(d.stdout, 'the pulled image is the payload\'s digest').toContain(img.image.split('@')[1]!);
