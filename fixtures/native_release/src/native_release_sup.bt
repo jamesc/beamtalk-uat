@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// NativeReleaseSup — root supervisor for native_release (a release needs one).
+Supervisor subclass: NativeReleaseSup
+
+  strategy -> Symbol => #oneForOne
+
+  childSpecs => #()

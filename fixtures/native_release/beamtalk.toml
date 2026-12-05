@@ -1,0 +1,17 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-5721 (release contents): an application package with its own native Erlang module and a
+# priv/ file, and a path dependency (../native_release_dep) that has its own native module and
+# priv/ file. tests/cli/release.test.ts copies both side by side, runs `beamtalk release`,
+# inspects the tarball, and calls every native function over `rpc` (BT-5072).
+
+[package]
+name = "native_release"
+version = "1.0.0"
+
+[application]
+supervisor = "NativeReleaseSup"
+
+[dependencies]
+native_release_dep = { path = "../native_release_dep" }

@@ -1076,6 +1076,29 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-5721. Red on 0.8.0-edge+cacdfb7: the dependency's native beam is staged into the project's app ebin (BT-5784).
+[[test]]
+id = "cli/release.test.ts::release stages the project's and a path dependency's native modules and priv/ files into their own apps, in the release and its tarball (BT-5072)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5784"]
+
+# BT-5721. Red on 0.8.0-edge+cacdfb7: the tarball has no bin/ launcher (BT-5783).
+[[test]]
+id = "cli/release.test.ts::the release tarball, unpacked into a fresh directory, starts and answers its own and its dependency's native and priv calls over rpc (BT-5072)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5783"]
+
+# BT-5721.
+[[test]]
+id = "cli/release.test.ts::release refuses a priv/ symlink that points outside the project: exit 1 naming it, and no tarball"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 [[test]]
 id = "cli/version.test.ts::version X.Y.Z sets the version in beamtalk.toml and nothing else"
 status = "incubating"
@@ -1675,6 +1698,27 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-5721 (BT-5133 item 9).
+[[test]]
+id = "cli/deps/update.test.ts::a diamond of git dependencies (app to B and C, both to D at one tag) locks D once, through build and deps update"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721.
+[[test]]
+id = "cli/deps/update.test.ts::two git dependencies that need D at different tags: build and deps update fail naming both requesters, and write no lock"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721 (BT-5186 item 5).
+[[test]]
+id = "cli/deps/update.test.ts::a cycle through two git dependencies is refused, and the error names the cycle"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 [[test]]
 id = "cli/generate/native.test.ts::generate native on a class without native:, or a class with no source file, exits 1 and writes nothing"
 status = "incubating"
@@ -1912,6 +1956,57 @@ id = "journeys/j7-liveview.test.ts::J7: the candidate IDE image (Linux, --networ
 status = "incubating"
 # The candidate image runs on a Linux host only (--network host): the Linux variant of J7.
 targets = ["linux-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721. Red on 0.8.0-edge+cacdfb7: no warning without -v, and two per key with it (BT-5785).
+[[test]]
+id = "journeys/dependencies.test.ts::a path dependency whose manifest has unknown keys builds, with one warning per key naming the dependency's manifest"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5785"]
+
+# BT-5721 (BT-5133 item 4).
+[[test]]
+id = "journeys/dependencies.test.ts::a native dependency constraint with a 4-segment hex version is accepted; five segments are refused, naming the limit"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721.
+[[test]]
+id = "journeys/dependencies.test.ts::two dependencies defining the same class name: using it is an error naming both packages, never a silent pick"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721. Red on 0.8.0-edge+cacdfb7: the build is silent and the dependency's class wins at runtime (BT-5786).
+[[test]]
+id = "journeys/dependencies.test.ts::a dependency class with the same name as a project class is a named clash, never a silent override"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5786"]
+
+# BT-5721.
+[[test]]
+id = "journeys/dependencies.test.ts::a cycle of path dependencies is refused, and the error names the cycle"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721.
+[[test]]
+id = "journeys/dependencies.test.ts::an error in a dependency's source is reported against the dependency's file, not the project's"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721. On Windows this covers the .cmd launcher with ( ) and a space in its path.
+[[test]]
+id = "journeys/paths.test.ts::new, build, test, release and the launcher all work in a directory named \"my dir (1)\""
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 # ── Adversarial (BT-5319, ADR 0154 § 7) ──────────────────────────────────────
@@ -2166,6 +2261,21 @@ isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["0.6.0-edge+4ca00b3's LSP does not read the registry; it runs beside the CLI and MCP refreshes"]
+
+# BT-5721 (BT-5133 item 1, BT-5186 item 3).
+[[test]]
+id = "adversarial/locks.test.ts::build, test and check started together on one project, twice: all succeed, and the output is a clean sequential build's"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721 (BT-5133 item 2). Isolated: it fetches git dependencies (local remotes).
+[[test]]
+id = "adversarial/locks.test.ts::two deps update at once, and deps add during a build: the lock parses and equals a sequential run's"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
 
 # BT-5411's permanent regression test (rule 4): PATH precedence. Red on 0.6.0-edge+4ca00b3 when
 # another beamtalk is first on PATH (the test puts a decoy there).
