@@ -1,6 +1,6 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
-// Config for the soundness self-test (BT-5723, ../soundness.test.ts): runs REAL gated tests
+// Config for the soundness self-test (BT-5723, ../gate-e2e.test.ts via ../stub-toolchain.ts): runs REAL gated tests
 // against a stub toolchain (../stub/beamtalk.cjs) that misbehaves in one way, to show each
 // strengthened test fails on that behaviour. Not part of any gate project.
 import { defineConfig } from '@playwright/test';

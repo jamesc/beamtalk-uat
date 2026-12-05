@@ -11,6 +11,12 @@ import { CLAP_HELP_COMMAND, CLI_COMMANDS } from '../../schemas/cli-commands.ts';
 
 // The whole documented surface (owner-gated, schemas/cli-commands.ts), not a sample (BT-5723).
 const COMMANDS: readonly string[] = CLI_COMMANDS;
+/**
+ * The commands the blocking `<cmd> --help` test has always covered. Every other documented
+ * command is checked by its own incubating test below, until that graduates (new steps land
+ * incubating, CLAUDE.md).
+ */
+const BLOCKING_HELP_COMMANDS = ['build', 'run', 'new', 'fmt', 'fmt-check', 'lint', 'test', 'doctor', 'type-coverage'];
 
 test('--help lists the command surface on stdout and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   for (const flag of ['--help', '-h']) {
@@ -37,11 +43,23 @@ test('--help needs no project and leaves the directory untouched', { tag: ['@max
 });
 
 test('every covered command answers --help with its usage on stdout', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
-  for (const c of COMMANDS) {
+  for (const c of BLOCKING_HELP_COMMANDS) {
     await uat.step(`beamtalk ${c} --help`, async () => {
       const r = await uat.bt([c, '--help']);
       expect(r.code, r.stderr).toBe(0);
       // The usage line names the program as invoked: `beamtalk.exe` on Windows.
+      expect(r.stdout).toMatch(new RegExp(`Usage: beamtalk(\\.exe)? ${c}`));
+      expect(r.stdout).toContain('-v, --verbose');
+      expect(r.stderr).toBe('');
+    });
+  }
+});
+
+test('every documented command answers --help with its usage on stdout (BT-5723)', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  for (const c of COMMANDS.filter((c) => !BLOCKING_HELP_COMMANDS.includes(c))) {
+    await uat.step(`beamtalk ${c} --help`, async () => {
+      const r = await uat.bt([c, '--help']);
+      expect(r.code, r.stderr).toBe(0);
       expect(r.stdout).toMatch(new RegExp(`Usage: beamtalk(\\.exe)? ${c}`));
       expect(r.stdout).toContain('-v, --verbose');
       expect(r.stderr).toBe('');

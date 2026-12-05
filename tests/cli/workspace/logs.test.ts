@@ -65,9 +65,10 @@ test('workspace logs --level error drops lower-severity lines without --log-form
 });
 
 /**
- * The follower's whole budget, from the moment it is spawned: the 30 s the first line had, plus
- * the 1 s "still alive" sleep it replaces (BT-5723). Every wait below ends by this deadline, so
- * none waits longer than the old step could.
+ * How long the follower may be WAITED ON in all: the 30 s the first line had, plus the 1 s "still
+ * alive" sleep it replaces (BT-5723). The time the trigger (a `workspace attach` session) takes is
+ * not counted, so a slow REPL never eats the follower's budget, and no wait is longer than the old
+ * step's.
  */
 const FOLLOW_BUDGET_MS = 31_000;
 
@@ -86,11 +87,19 @@ test('workspace logs --follow streams until it is stopped, and --level rejects a
       expect(r.stdout).toBe('');
     });
     const proc = await uat.spawn(uat.toolchain.bin, ['workspace', 'logs', hot, '--follow'], { cwd: dir, env, label: 'workspace logs --follow' });
-    const deadline = Date.now() + FOLLOW_BUDGET_MS;
-    const left = () => Math.max(0, deadline - Date.now());
+    let waited = 0;
+    /** Wait for `re` on the follower within what is left of its budget, and count the time spent. */
+    const waitFor = async (re: RegExp, capMs: number) => {
+      const start = Date.now();
+      try {
+        return await proc.waitForOutput(re, Math.min(capMs, FOLLOW_BUDGET_MS - waited));
+      } finally {
+        waited += Date.now() - start;
+      }
+    };
     try {
       await uat.step('the follower prints the log and stays open', async () => {
-        await proc.waitForOutput(/"level"/, Math.min(30_000, left()));
+        await waitFor(/"level"/, 30_000);
         expect(proc.exited, `exited early (code ${proc.exitCode})`).toBe(false);
       });
       await uat.step('a line logged after the backlog arrives on the open follower, which stays open', async () => {
@@ -98,7 +107,7 @@ test('workspace logs --follow streams until it is stopped, and --level rejects a
         expect(r.ok, r.output).toBe(true);
         expect(r.code, r.output).toBe(0);
         // The whole line (its newline too), so the JSON below is never half-written.
-        await proc.waitForOutput(new RegExp(`${marker}[^\\n]*\\n`), left());
+        await waitFor(new RegExp(`${marker}[^\\n]*\\n`), FOLLOW_BUDGET_MS);
         const line = proc.stdout.split('\n').find((l) => l.includes(marker));
         expect(line, 'the logged line is program output (stdout)').toBeDefined();
         expect((JSON.parse(line!) as { level?: unknown }).level, line).toBe('info');

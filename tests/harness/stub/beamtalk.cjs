@@ -2,7 +2,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// A STUB `beamtalk` for the harness's soundness self-test (BT-5723, tests/harness/soundness.test.ts).
+// A STUB `beamtalk` for the harness's soundness self-test (BT-5723, tests/harness/gate-e2e.test.ts via stub-toolchain.ts).
 // Never a toolchain under test: it implements just enough of the documented CLI for a few gated
 // tests to pass against it, and `STUB_BT_FAULT` makes it misbehave in ONE way, so the self-test
 // can show the gated test now fails on that wrong behaviour (and passed on the right one).

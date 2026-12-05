@@ -223,6 +223,9 @@ test('a corrupt workspace metadata.json: list warns with a hint, status refuses 
       const r = await uat.bt(['run', '.'], { cwd: project, timeoutMs: 120_000 });
       expect(r.stdout + r.stderr, `a panic\n${out(r)}`).not.toMatch(PANIC);
       expect(r.code, `run . did not recover from the corrupt metadata.json\n${out(r)}`).toBe(0);
+      // Read it once the node is stopped: a running node is a second writer of the file.
+      const s = await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 });
+      expect(s.code, out(s)).toBe(0);
       const healed = JSON.parse(await readFile(meta, 'utf8')) as { project_path?: unknown };
       expect(String(healed.project_path).replace(/\\/g, '/'), 'the rewritten metadata.json names the project').toMatch(/\/meta_app$/);
     }, BUILD);

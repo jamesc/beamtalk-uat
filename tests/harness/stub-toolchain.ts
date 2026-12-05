@@ -6,9 +6,9 @@
 // Not a test file: Playwright only runs `*.test.ts`.
 
 import { execFile } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
@@ -45,6 +45,15 @@ export async function runAgainstStub(fault: string, titles: string[]): Promise<R
   const grep = `(?:install the fake toolchain|${titles.map((t) => ` ${escape(t)}`).join('|')})(?: @|$)`;
   const bin = await stubInstall();
   const scratch = await mkdtemp(join(tmpdir(), 'btuat-soundness-'));
+  try {
+    return await runIn(bin, scratch, fault, titles, grep);
+  } finally {
+    await rm(dirname(dirname(bin)), { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+async function runIn(bin: string, scratch: string, fault: string, titles: string[], grep: string): Promise<Record<string, StubResult>> {
   const env = {
     ...process.env,
     BEAMTALK_UAT_VERSION: `local:${bin}`,
