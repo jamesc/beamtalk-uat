@@ -33,7 +33,7 @@
 import { existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, readFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
-import { external } from '../../lib/classify.ts';
+import { fetchExternalAsset } from '../../lib/classify.ts';
 import { annotateFailureClass, expect, listFiles, parseWorkspaceIds, plain, remainingWorkspaceProcs, runInPty, test, type RunResult, type Uat } from '../../lib/index.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { IS_WIN, bashExe, bashPath, exe, fetchAsset, installerFlags, loadCandidate, supersededInstall, verifiedArchive } from '../../lib/install.ts';
@@ -99,9 +99,10 @@ async function extractOver(uat: Uat, archive: string, prefix: string, label: str
 async function publishedArchive(uat: Uat, tag: string): Promise<string> {
   const name = archiveName(tag, hostTarget());
   const archive = join(uat.env.tmp, name);
-  // The release before the candidate, from GitHub: failing to download it is infra (BT-5723).
-  await external(test.info(), 'github-previous-release', () => fetchAsset(assetUrl(tag, name), archive));
-  await external(test.info(), 'github-previous-release', () => fetchAsset(assetUrl(tag, `${name}.sha256`), `${archive}.sha256`));
+  // The release before the candidate, from GitHub: no answer, a 5xx or a rate limit is infra; a
+  // 404 is an answer and keeps its class (BT-5723). Bounded below the step's hang guard.
+  await fetchExternalAsset(test.info(), 'github-previous-release', assetUrl(tag, name), archive, 180_000);
+  await fetchExternalAsset(test.info(), 'github-previous-release', assetUrl(tag, `${name}.sha256`), `${archive}.sha256`, 20_000);
   const want = (await readFile(`${archive}.sha256`, 'utf8')).trim().split(/\s+/)[0];
   expect((await sha256File(archive)).sha256, `${name} must match its published .sha256`).toBe(want);
   return archive;
