@@ -197,9 +197,15 @@ export function targetsChanges(baseText: string | undefined, headText: string | 
     }
     for (const c of missing(b.required, h.required)) out.push({ kind: 'weakening', rule: 'targets-narrowed-required', text: `[targets.${name}]: ${c} no longer required` });
     if (missing(h.required, b.required).length) out.push({ kind: 'other', text: `[targets.${name}]: required widened` });
+    for (const c of missing(b.ide_required, h.ide_required)) out.push({ kind: 'weakening', rule: 'targets-narrowed-required', text: `[targets.${name}]: ${c} no longer required to publish the IDE archive` });
+    if (missing(h.ide_required, b.ide_required).length) out.push({ kind: 'other', text: `[targets.${name}]: ide_required widened` });
     if (b.runner !== h.runner) out.push({ kind: 'other', text: `[targets.${name}]: runner ${b.runner} -> ${h.runner}` });
   }
   for (const name of Object.keys(head.targets)) if (!(name in base.targets)) out.push({ kind: 'other', text: `[targets.${name}] added` });
+
+  // ── what each channel must publish beyond the toolchain (BT-5723): narrowing is weakening ──
+  for (const c of missing(base.editors.vsix_required, head.editors.vsix_required)) out.push({ kind: 'weakening', rule: 'targets-narrowed-required', text: `[editors]: ${c} no longer required to publish the .vsix` });
+  if (missing(head.editors.vsix_required, base.editors.vsix_required).length) out.push({ kind: 'other', text: '[editors]: vsix_required widened' });
 
   return out;
 }

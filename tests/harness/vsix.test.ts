@@ -92,12 +92,13 @@ test.describe('resolve carries the .vsix', () => {
 });
 
 test.describe('locating the .vsix', () => {
-  test('no .vsix in the manifest: not found, with the channel, tag and assets in the reason (the test skips on this)', async () => {
+  test('no .vsix in the manifest: not found, with the channel, tag and assets in the reason (red on a release, a skip elsewhere: publish-required.test.ts)', async () => {
     const dir = await out();
     await resolve(inputFromEvent({ eventName: 'workflow_dispatch', selector: 'v1.2.3' }), new FakeSource({ 'v1.2.3': bundleSet('1.2.3') }), dir);
     const loc = await locateVsix(dir, undefined);
     expect(loc.found).toBe(false);
     if (!loc.found) expect(loc.reason).toMatch(/release release v1\.2\.3 publishes no \.vsix/);
+    if (!loc.found) expect(loc.channel).toBe('release');
   });
 
   test('no resolve artifact at all (a local: selector): not found, and says how to test by hand', async () => {

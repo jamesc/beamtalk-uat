@@ -15,7 +15,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { Manifest } from '../schemas/index.ts';
+import { Manifest, type Channel } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
 import { artifactDir } from './install.ts';
 import { isVsix } from './resolve.ts';
@@ -24,7 +24,8 @@ export { isVsix };
 
 export type VsixLocation =
   | { found: true; path: string; name: string; sha256: string; tag: string }
-  | { found: false; reason: string };
+  /** `channel`: the channel of the release that has none, when there is a release to ask. */
+  | { found: false; reason: string; channel?: Channel };
 
 /** The .vsix in the resolve artifact, hash re-checked; or why there is none. */
 export async function locateVsix(dir: string = artifactDir(), override = process.env.BEAMTALK_UAT_VSIX): Promise<VsixLocation> {
@@ -40,7 +41,7 @@ export async function locateVsix(dir: string = artifactDir(), override = process
   const manifest = Manifest.parse(JSON.parse(await readFile(file, 'utf8')));
   const names = Object.keys(manifest.assets).filter(isVsix);
   if (names.length === 0) {
-    return { found: false, reason: `${manifest.channel} release ${manifest.tag} publishes no .vsix (assets: ${Object.keys(manifest.assets).join(', ') || 'none'})` };
+    return { found: false, channel: manifest.channel, reason: `${manifest.channel} release ${manifest.tag} publishes no .vsix (assets: ${Object.keys(manifest.assets).join(', ') || 'none'})` };
   }
   if (names.length > 1) throw new Error(`release ${manifest.tag} lists several .vsix assets (${names.join(', ')}); the editors test expects one`);
   const name = names[0]!;

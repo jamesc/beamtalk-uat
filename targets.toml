@@ -11,22 +11,34 @@
 # (pinned in BT-5306). `required` lists the channels in which a missing asset for
 # the target is an error rather than "not built yet" (edge builds macos-arm64
 # only once BT-5307 lands, so it is optional there).
+# `ide_required` lists the channels that must publish the target's LiveView IDE archive
+# (beamtalk liveview-release.yml: release and nightly, linux and both macOS). There a missing
+# archive fails J7; elsewhere J7 skips, saying so (BT-5723). Narrowing either list is weakening.
 
 [targets.linux-x86_64]
 runner = "ubuntu-24.04"
 required = ["edge", "nightly", "release"]
+ide_required = ["nightly", "release"]
 
 [targets.macos-arm64]
 runner = "macos-15"
 required = ["nightly", "release"]
+ide_required = ["nightly", "release"]
 
 [targets.macos-x86_64]
 runner = "macos-15-intel"
 required = ["nightly", "release"]
+ide_required = ["nightly", "release"]
 
 [targets.windows-x86_64]
 runner = "windows-2022"
 required = ["nightly", "release"]
+
+# The channels that must publish the VS Code extension (beamtalk release.yml attaches the .vsix to
+# a release; edge and nightly publish none). There a missing .vsix fails the editors test;
+# elsewhere it skips, saying so (BT-5723). Narrowing it is weakening.
+[editors]
+vsix_required = ["release"]
 
 # One [[leg]] per (target, OTP role) the gate runs. `otp` is "min" or "max" and is
 # resolved against the dispatch payload's otp window, so a window bump in

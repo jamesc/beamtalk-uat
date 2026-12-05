@@ -19,13 +19,15 @@
  *
  * A channel that publishes no IDE archive (edge) or no image (nightly, a selector run) has nothing
  * to test: the locate functions say so and the test skips with that reason, never passing vacuously.
+ * A channel that MUST publish the target's archive (targets.toml `ide_required`) and did not is red,
+ * never a skip (BT-5723).
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, type Browser, type Locator, type Page } from '@playwright/test';
-import { Manifest, type TargetName } from '../schemas/index.ts';
+import { Manifest, type Channel, type TargetName } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
 import type { Uat } from './index.ts';
 import { artifactDir } from './install.ts';
@@ -40,7 +42,8 @@ export const IDE_IMAGE_REPO = 'ghcr.io/jamesc/beamtalk-ide';
 
 export type IdeLocation =
   | { found: true; path: string; name: string; label: string; sha256: string; tag: string }
-  | { found: false; reason: string };
+  /** `channel`: the channel of the toolchain's own release that has none, when there is one to ask. */
+  | { found: false; reason: string; channel?: Channel };
 
 /**
  * The resolve artifact's manifest for the toolchain under test (`selector`: ToolchainInfo.selector),
@@ -84,6 +87,7 @@ export async function locateIde(
   if (names.length === 0) {
     return {
       found: false,
+      channel: manifest.channel,
       reason: `${manifest.channel} release ${manifest.tag} publishes no LiveView IDE archive for ${target} (assets: ${Object.keys(manifest.assets).join(', ') || 'none'})`,
     };
   }

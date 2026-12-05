@@ -7,7 +7,8 @@
 //
 //  - The .vsix is the release asset resolve downloaded and sha256-verified (a payload asset, or
 //    the release listing for a selector run). A channel that publishes none has nothing to
-//    test: the test SKIPS with that reason; it never passes vacuously.
+//    test: the test SKIPS with that reason; it never passes vacuously. A channel that must
+//    publish one (targets.toml `[editors] vsix_required`) and did not is RED (BT-5723).
 //  - @vscode/test-electron downloads a pinned VS Code (update.code.visualstudio.com), installs
 //    the .vsix into a throwaway extensions dir with VS Code's own CLI, then runs
 //    fixtures/vsix-host/run.cjs inside the extension host. That script only records what
@@ -23,6 +24,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from '@vscode/test-electron';
 import { expect, scaffold, test, writeSource } from '../../lib/index.ts';
+import { loadTargets, requiredButMissing } from '../../lib/targets.ts';
 import { REPO_ROOT, uatDir } from '../../lib/toolchain.ts';
 import { locateVsix, readVsixManifest } from '../../lib/vsix.ts';
 
@@ -53,6 +55,9 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
   test.setTimeout(15 * 60_000);
 
   const vsix = await locateVsix();
+  // A channel that must publish a .vsix (targets.toml `[editors] vsix_required`) and did not is
+  // red, never a skip: a release that failed to publish it must not show green (BT-5723).
+  expect(requiredButMissing(vsix, loadTargets().editors.vsix_required, 'a .vsix'), 'a release that failed to publish its .vsix').toBeNull();
   // A release without a .vsix is "nothing to test", said out loud (BT-5323): never a silent pass.
   test.skip(!vsix.found, vsix.found ? '' : `no .vsix to test: ${vsix.reason}`);
   if (!vsix.found) return;
