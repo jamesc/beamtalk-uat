@@ -148,6 +148,7 @@ test('lsp/document_symbol: the outline lists the class methods', { tag: '@max-ot
     // (line 3), and nothing earlier.
     expect(rangeWithin({ start: { line: 4, character: 0 }, end: cls.selectionRange.end }, cls.range), `the class range covers its declaration\n${raw}`).toBe(true);
     expect(cls.range.start.line, 'the class range starts no earlier than its doc comment').toBeGreaterThanOrEqual(3);
+    expect([{ line: 3, character: 0 }, { line: 4, character: 0 }], `the class range starts at its doc comment or its declaration\n${raw}`).toContainEqual(cls.range.start);
     const children = cls.children ?? [];
     expect(children.map((c) => c.name).sort(), raw).toEqual(['increment:', 'start']);
     const increment = children.find((c) => c.name === 'increment:')!;
