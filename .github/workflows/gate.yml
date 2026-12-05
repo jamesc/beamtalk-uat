@@ -136,10 +136,10 @@ jobs:
       baseline_manifest_sha256: ${{ steps.resolve.outputs.baseline_manifest_sha256 }}
       baseline_artifact: beamtalk-baseline-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -159,7 +159,7 @@ jobs:
 
       - name: Upload the run's artifact
         if: steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true'
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved
@@ -172,7 +172,7 @@ jobs:
       # this job and its contents are promote.yml's contract (tests/harness/manifest-artifact.test.ts).
       - name: Upload the run's manifest
         if: steps.resolve.outputs.superseded != 'true' && steps.resolve.outputs.skipped != 'true'
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: beamtalk-manifest-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved/manifest.json
@@ -183,7 +183,7 @@ jobs:
       # perf jobs download it.
       - name: Upload the perf baseline
         if: steps.resolve.outputs.perf_baseline != ''
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: beamtalk-baseline-${{ github.run_id }}-${{ github.run_attempt }}
           path: baseline
@@ -328,17 +328,17 @@ jobs:
       BEAMTALK_UAT_COMPLETE: ${{ matrix.grep == '' && matrix.shards == 1 }}
       CI: 'true'
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
 
       - name: Download the run's artifact
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
@@ -347,7 +347,7 @@ jobs:
       # third-party code (J9, J3, adversarial, perf) could have saved it under the same key. setup-beam
       # installs OTP fresh on every leg.
       - name: Install Erlang/OTP ${{ matrix.otp }}
-        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
         with:
           otp-version: ${{ matrix.otp }}
           version-type: loose
@@ -420,7 +420,7 @@ jobs:
       # which legs triage.yml's one infra re-run covers), it never decides the run.
       - name: Upload the leg's report (read by the result job)
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: leg-report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: test-results/report.json
@@ -439,7 +439,7 @@ jobs:
 
       - name: Upload report and failure bundles
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: report-${{ matrix.target }}-otp${{ matrix.otp }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
@@ -541,10 +541,10 @@ jobs:
     outputs:
       result: ${{ steps.verdict.outputs.result }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: npm ci
@@ -554,7 +554,7 @@ jobs:
       # report job's verdict is.
       - name: Download the legs' reports
         if: needs.resolve.result == 'success' && needs.resolve.outputs.superseded != 'true' && needs.resolve.outputs.skipped != 'true'
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: leg-report-*
           path: leg-reports
@@ -600,7 +600,7 @@ jobs:
       # check read (lib/graduation.ts isGraduationArtifact), and the verdict with every attempt.
       - name: Upload the evaluated leg results
         if: always() && hashFiles('gate-result-verdict/*.json') != ''
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gate-result-verdict-${{ github.run_attempt }}
           path: gate-result-verdict
@@ -608,7 +608,7 @@ jobs:
           if-no-files-found: ignore
       - name: Upload the verdict (every attempt it read)
         if: always() && hashFiles('verdict.json') != ''
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gate-verdict-${{ github.run_attempt }}
           path: verdict.json
@@ -633,7 +633,7 @@ jobs:
           echo "::warning title=handshake::the verdict step recorded no handshake input; this one is unrecorded, so handshake.yml will refuse it"
       - name: Upload the handshake input
         if: always() && github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact'
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: handshake-input-${{ github.run_attempt }}
           path: handshake-input/handshake.json
@@ -679,7 +679,7 @@ jobs:
         id: status-token
         continue-on-error: true # display only, like the post
         if: vars.BEAMTALK_GATE_APP_ID != ''
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.BEAMTALK_GATE_APP_ID }}
           private-key: ${{ secrets.BEAMTALK_GATE_APP_KEY }}
@@ -788,10 +788,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -810,7 +810,7 @@ jobs:
       # absent: `inconclusive` (never `success`), and the re-run's own handshake sends again.
       - name: Record the results for the candidate's sha
         if: always() && hashFiles('security-record/security-results.json') != ''
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-results
           path: security-record/security-results.json

@@ -432,7 +432,7 @@ test.describe('the fast-set marker (item 3)', () => {
     const fs = WF('fast-set.yml');
     expect(fs).not.toContain('actions/cache');
     expect(fs).toContain('run: npx tsx scripts/fast-set-marker.ts');
-    expect(job(fs, 'result')).toMatch(/uses: actions\/upload-artifact@\S+ # v5\.0\.0\n\s+with:\n\s+name: fast-set-ran-\$\{\{ inputs\.target \}\}-\$\{\{ inputs\.otp_role \}\}-\$\{\{ needs\.resolve\.outputs\.toolchain_sha256 \}\}\n/);
+    expect(job(fs, 'result')).toMatch(/uses: actions\/upload-artifact@\S+ # v7\.0\.2\n\s+with:\n\s+name: fast-set-ran-\$\{\{ inputs\.target \}\}-\$\{\{ inputs\.otp_role \}\}-\$\{\{ needs\.resolve\.outputs\.toolchain_sha256 \}\}\n/);
 
     const name = markerName('macos-arm64', 'max', 'a'.repeat(64));
     const REPO = 'jamesc/beamtalk-uat';

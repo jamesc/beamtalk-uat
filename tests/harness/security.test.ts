@@ -124,7 +124,7 @@ test('gate.yml: a security-results dispatch runs only its own job, as data, with
   // BT-5433: its one upload is the record the script rebuilt from the PARSED payload, nothing else.
   expect([...r.matchAll(/upload-artifact/g)].length).toBe(1);
   expect(r).toContain('RECORD_DIR: security-record');
-  expect(r).toMatch(/uses: actions\/upload-artifact@[0-9a-f]{40} # v5[.\d]*\n\s+with:\n\s+name: security-results\n\s+path: security-record\/security-results.json\n/);
+  expect(r).toMatch(/uses: actions\/upload-artifact@[0-9a-f]{40} # v7[.\d]*\n\s+with:\n\s+name: security-results\n\s+path: security-record\/security-results.json\n/);
   // Titled apart, so graduate.yml and triage.yml never take it for a release or nightly run, and
   // nothing from its (not yet validated) payload is in the public title.
   expect(gate).toContain("(github.event.action == 'security-results' && 'security results')");
