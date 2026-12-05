@@ -803,6 +803,7 @@ status = "advisory"
 advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking (only the latest tag is what users depend on)"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5811", "BT-5812"]
 
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canaries › default branch › new warnings: build and test --warnings-as-errors"
@@ -2298,6 +2299,7 @@ id = "adversarial/locks.test.ts::build, test and check started together on one p
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5813"]
 
 # BT-5721 (BT-5133 item 2). Isolated: it fetches git dependencies (local remotes).
 [[test]]
