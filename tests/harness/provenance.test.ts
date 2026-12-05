@@ -395,6 +395,39 @@ test.describe('the workflows carry the digests', () => {
 });
 
 test.describe('the fast-set marker (item 3)', () => {
+  // BT-5797: upload-artifact refuses a second artifact of one name in a run (409). A re-run of the
+  // result job (after an inconclusive attempt, say) uploads the marker again: without `overwrite`
+  // that step fails and the run cannot go green.
+  test('every upload in fast-set.yml survives a re-run: its name has the attempt, or it overwrites', () => {
+    const fs = WF('fast-set.yml');
+    const uploads = [...fs.matchAll(/uses: actions\/upload-artifact@[^\n]*\n(\s+)with:\n((?:\1 {2}[^\n]*\n)+)/g)].map((m) => m[2]!);
+    // Every upload step is read: none hides behind a key between `uses:` and `with:`.
+    expect(uploads.length).toBe([...fs.matchAll(/uses: actions\/upload-artifact@/g)].length);
+    expect(uploads.some((u) => u.includes('name: fast-set-ran-'))).toBe(true);
+    for (const u of uploads) {
+      const name = /name: ([^\n]*)/.exec(u)?.[1] ?? '';
+      expect(name.includes('github.run_attempt') || /\n\s+overwrite: true\n/.test(`\n${u}`), `upload ${name}`).toBe(true);
+    }
+  });
+
+  // BT-5797: the marker says "this build was tested". An inconclusive verdict (an infra red, a leg
+  // with no report) is not that, so the build is tested again; and recording it comes after the
+  // verdict and never decides the run, so a failed upload cannot skip the verdict or turn it red.
+  test('is recorded only after a success or failure verdict, and a failed upload never decides the run', () => {
+    const r = job(WF('fast-set.yml'), 'result');
+    const cond = `if: inputs.once_per_build && contains(fromJSON('["success","failure"]'), steps.verdict.outputs.result)`;
+    const mark = r.indexOf('- name: Mark this build as run');
+    const record = r.indexOf('- name: Record the marker');
+    expect(mark).toBeGreaterThan(r.indexOf('id: verdict'));
+    expect(record).toBeGreaterThan(mark);
+    expect(r.indexOf('- name: Summarise')).toBeGreaterThan(record);
+    expect(r.slice(mark).split('\n')[1]!.trim()).toBe(cond);
+    const recordStep = r.slice(record, r.indexOf('- name: Summarise'));
+    expect(recordStep.split('\n')[1]!.trim()).toBe(cond);
+    expect(recordStep).toContain('\n        continue-on-error: true\n');
+    expect(r).not.toContain('needs.gate.result == \'failure\')');
+  });
+
   test('is not a cache entry: an artifact that counts only from a run of the same workflow on main', async () => {
     const fs = WF('fast-set.yml');
     expect(fs).not.toContain('actions/cache');
