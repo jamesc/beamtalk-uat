@@ -295,8 +295,8 @@ another index).
 
 **Secret the owner adds:** `BEAMTALK_STATUS_TOKEN` (already used by `uat.yml`): a
 fine-grained token on `jamesc/beamtalk` with *Commit statuses: write*. `edge-hourly`'s
-report job uses it to post `uat/edge/<version>`; without it the status is skipped with a
-notice. It is passed to the report job only, never to a J9 job.
+report job uses it to post `uat/edge/<version>`; without it, or when the post fails, the
+status is skipped with a warning (BT-5773). It is passed to the report job only, never to a J9 job.
 
 ## J3: registry packages
 

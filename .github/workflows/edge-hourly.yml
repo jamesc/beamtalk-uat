@@ -133,13 +133,21 @@ jobs:
           # BT-5650: the attempt markers are named per run, so they are found among ALL the repo's
           # artifacts: every page, not the first 100. A listing that cannot be read to its end
           # stops the run (fail closed): a short count would re-test a broken edge every hour.
+          # BT-5773: each page goes to a file and jq reads them all as files. The listing only grows,
+          # and passed as an argument (`--argjson`) it outgrew Linux's 128 KiB per-argument limit.
           all_artifacts() {
-            local page body acc='[]'
+            local page n pages
+            pages="$(mktemp -d)"
             for page in $(seq 1 "$MAX_PAGES"); do
-              body="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100&page=${page}")" || return 1
-              acc="$(jq -c --argjson acc "$acc" '$acc + [.artifacts[] | {name, expired, workflow_run: {id: .workflow_run.id}}]' <<<"$body")" || return 1
-              if [ "$(jq '.artifacts | length' <<<"$body")" -lt 100 ]; then echo "$acc"; return 0; fi
+              gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100&page=${page}" > "${pages}/${page}.json" || { rm -rf "$pages"; return 1; }
+              n="$(jq '.artifacts | length' "${pages}/${page}.json")" || { rm -rf "$pages"; return 1; }
+              if [ "$n" -lt 100 ]; then
+                # An upload while paging shifts the pages: one artifact can be listed twice.
+                jq -c -s '[.[].artifacts[]] | unique_by([.id, .name, .workflow_run.id]) | map({name, expired, workflow_run: {id: .workflow_run.id}})' "${pages}"/*.json || { rm -rf "$pages"; return 1; }
+                rm -rf "$pages"; return 0
+              fi
             done
+            rm -rf "$pages"
             echo "::error title=edge-hourly::more than ${MAX_PAGES} pages of artifacts; the attempts cannot be counted" >&2
             return 1
           }
