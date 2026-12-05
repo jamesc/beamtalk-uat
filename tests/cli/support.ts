@@ -5,7 +5,7 @@
 // Not a test file: Playwright only runs `*.test.ts`.
 
 import { epmdPortEnv } from '../../lib/node.ts';
-import { expect, scaffold, type RunResult, type Uat } from '../../lib/index.ts';
+import { expect, runInPty, scaffold, type RunResult, type Uat } from '../../lib/index.ts';
 
 // Hang guards, sized so a setup, a body and a cleanup all fit in the 5-minute per-test budget.
 export const BUILD = { timeoutMs: 150_000 };
@@ -66,4 +66,29 @@ export async function createStopped(uat: Uat, name: string, dir: string, env: Re
     const r = await uat.bt(['workspace', 'create', name], { cwd: dir, env });
     expect(r.code, r.stdout + r.stderr).toBe(0);
   });
+}
+
+/**
+ * Evaluate `lines` in the running workspace `name` through one `workspace attach` REPL session
+ * in a pty (each line waits for the next prompt, so it has been evaluated when this returns).
+ * The trigger the stream tests use: something the workspace does that the stream must show.
+ */
+export async function attachAndEval(
+  uat: Uat,
+  ctx: { dir: string; env: Record<string, string> },
+  name: string,
+  lines: string[],
+): Promise<{ code: number | null; ok: boolean; output: string }> {
+  const steps = [
+    { waitFor: '> ', timeoutSeconds: 60 },
+    ...lines.flatMap((l) => [{ send: `${l}\r`, timeoutSeconds: 3 }, { waitFor: '> ', timeoutSeconds: 30 }]),
+    { send: '\x04', timeoutSeconds: 5 },
+  ];
+  const r = await runInPty(uat.env.tmp, uat.toolchain.bin, ['workspace', 'attach', name], steps, {
+    cwd: ctx.dir,
+    env: uat.env.childEnv(ctx.env),
+    transcript: uat.transcript,
+    exitTimeoutSeconds: 30,
+  });
+  return { code: r.code, ok: r.allWaitsMet, output: r.output };
 }

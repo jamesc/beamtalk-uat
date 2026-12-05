@@ -11,7 +11,7 @@
 # graduation bot reads, and (edge-hourly only) posts a commit status on jamesc/beamtalk.
 #
 # Secrets: BEAMTALK_STATUS_TOKEN (optional; commit statuses: write on jamesc/beamtalk).
-# Without it the status step is skipped with a notice.
+# Without it the status step is skipped with a warning (BT-5773).
 
 name: J9 report
 
@@ -195,13 +195,22 @@ jobs:
           TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "::notice title=no status token::BEAMTALK_STATUS_TOKEN is not set; not posting $CONTEXT ($STATE: $DESCRIPTION)"
+            # BT-5773: a missing status is invisible from jamesc/beamtalk, so it is a warning here.
+            echo "::warning title=no status token::BEAMTALK_STATUS_TOKEN is not set; not posting $CONTEXT ($STATE: $DESCRIPTION)"
             exit 0
           fi
           [ "$APP_TOKEN" = "true" ] || echo "::warning title=broad token::the gate's GitHub App is not configured (vars.BEAMTALK_GATE_APP_ID); using BEAMTALK_STATUS_TOKEN"
-          sha="$(gh api "repos/jamesc/beamtalk/commits/${REF}" --jq .sha)"
-          gh api -X POST "repos/jamesc/beamtalk/statuses/${sha}" \
-            -f state="$STATE" -f context="$CONTEXT" -f description="$DESCRIPTION" -f target_url="$TARGET_URL" >/dev/null
+          # Display only (BT-5773): a status that cannot be posted is a warning, and the steps after
+          # this one (the attempt and "tested" markers) still run.
+          if ! sha="$(gh api "repos/jamesc/beamtalk/commits/${REF}" --jq .sha)" || [ -z "$sha" ]; then
+            echo "::warning title=status not posted::cannot resolve jamesc/beamtalk@${REF}; not posting $CONTEXT ($STATE: $DESCRIPTION)"
+            exit 0
+          fi
+          if ! gh api -X POST "repos/jamesc/beamtalk/statuses/${sha}" \
+            -f state="$STATE" -f context="$CONTEXT" -f description="$DESCRIPTION" -f target_url="$TARGET_URL" >/dev/null; then
+            echo "::warning title=status not posted::posting $CONTEXT on jamesc/beamtalk@${sha} failed (a 403/404 means the token lacks Commit statuses: write on jamesc/beamtalk)"
+            exit 0
+          fi
           echo "posted $CONTEXT=$STATE on jamesc/beamtalk@${sha}"
 
       # Every attempt is recorded, so edge-hourly gives up on an edge that never reports

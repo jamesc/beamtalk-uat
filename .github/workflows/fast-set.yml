@@ -4,7 +4,7 @@
 # The fast set (ADR 0154 § 10, BT-5311): contracts + J1 + J2 + J4, i.e. every gated
 # test tagged `@fast`, on ONE target and OTP role, over N shards. Reusable: called by
 #   edge-fast.yml          every edge publish: linux-x86_64, min-major, 2 shards
-#   edge-hourly-macos.yml  hourly, only if edge moved: macos-arm64, max-major, 2 shards
+#   edge-hourly-macos.yml  every edge publish + hourly fallback, only if edge moved: macos-arm64, max-major, 2 shards
 # J9 and J3 (`@thirdparty`, third-party code, ADR 0154 § 7) never run here: only in j9.yml.
 # The caller owns concurrency (cancel superseded runs) and grants `actions: write`.
 #

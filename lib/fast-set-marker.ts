@@ -12,8 +12,9 @@
  *
  * Now the marker is an ARTIFACT that fast-set.yml's `result` job uploads, and it counts only when a
  * run of the SAME caller workflow (edge-hourly-macos.yml, whose runs hold no third-party job) on
- * main, of this repository, started by its schedule or by hand, uploaded it. An artifact from any
- * other workflow's run, a branch or a fork's pull request never counts.
+ * main, of this repository, started by its schedule, by hand or by an edge publish's
+ * `repository_dispatch` (BT-5793: a dispatch always runs main's copy of the workflow), uploaded it.
+ * An artifact from any other workflow's run, a branch or a fork's pull request never counts.
  */
 import { execFileSync } from 'node:child_process';
 
@@ -41,9 +42,16 @@ export interface MarkerApi {
 /** The most pages of same-named artifacts read: past that the lookup fails (and the build is tested). */
 export const MAX_MARKER_PAGES = 20;
 
-/** A run that may record the marker: this repository's own scheduled or manual run, on main. */
+/**
+ * The events whose runs may record the marker. `schedule` and `repository_dispatch` always run the
+ * default branch's copy of the workflow; `workflow_dispatch` can run any branch's, so the
+ * `head_branch === 'main'` check in {@link ownRun} is what keeps it to main's copy.
+ */
+export const MARKER_EVENTS: readonly string[] = ['schedule', 'workflow_dispatch', 'repository_dispatch'];
+
+/** A run that may record the marker: this repository's own scheduled, manual or dispatched run, on main. */
 const ownRun = (r: MarkerRun, repo: string) =>
-  r.head_branch === 'main' && r.head_repository?.full_name === repo && (r.event === 'schedule' || r.event === 'workflow_dispatch');
+  r.head_branch === 'main' && r.head_repository?.full_name === repo && MARKER_EVENTS.includes(r.event ?? '');
 
 /**
  * Whether a run of the current run's workflow, on main, uploaded the marker `name`. API errors are

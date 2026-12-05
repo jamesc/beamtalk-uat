@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Probe — class-side entry points for `rpc`: each calls a native Erlang function, of this
+/// package or of its dependency, that answers a constant or reads its own app's priv/ file.
+Object subclass: Probe
+
+  /// The project's own native module.
+  class answer => (Erlang native_release_native) answer
+
+  /// The project's priv/d.txt, read through code:priv_dir/1.
+  class privText => (Erlang native_release_native) priv_text
+
+  /// The dependency's native module.
+  class depAnswer => (Erlang native_release_dep_native) answer
+
+  /// The dependency's priv/dep.txt, read through code:priv_dir/1.
+  class depPrivText => (Erlang native_release_dep_native) priv_text

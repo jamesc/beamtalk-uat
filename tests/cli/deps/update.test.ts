@@ -5,9 +5,11 @@
 // registry) pins in beamtalk.lock; the manifest is never edited. Local bare repositories
 // only.
 
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, scaffold, test, type Uat } from '../../../lib/index.ts';
-import { ok, packageWithRemote, pushChange, text, IDENT } from '../git-support.ts';
+import { parse as parseToml } from 'smol-toml';
+import { expect, plain, scaffold, test, type Uat } from '../../../lib/index.ts';
+import { fileUrl, git, ok, packageWithRemote, pushChange, text, IDENT } from '../git-support.ts';
 
 /** `uat.bt` with BEAMTALK_REGISTRY always pointing at the test's own sandbox registry (see registryDir), never the real index. */
 const bt = (uat: Uat, args: string[], opts: { cwd?: string; timeoutMs?: number } = {}) =>
@@ -116,5 +118,114 @@ test('deps update accepts -v and -vv, and --help prints usage on stdout', { tag:
     expect(r.code).toBe(0);
     expect(r.stdout).toMatch(/Usage: beamtalk(\.exe)? deps update/);
     expect(r.stderr).toBe('');
+  });
+});
+
+// ── The dependency graph through git dependencies (BT-5721; BT-5133 item 9, BT-5186 item 5) ──
+// Each package is a scaffolded library pushed to a local bare repository, with its own git
+// dependencies (on other local bare repositories) written into its manifest before the push.
+
+/** The `file://` URL `name`'s bare repository will have, so a dependent can name it before it exists. */
+const remoteUrl = (uat: Uat, name: string) => fileUrl(join(uat.env.work, `${name}.git`));
+
+/** A `name = { git = <url>, tag = <tag> }` line for `[dependencies]`. */
+const gitDep = (uat: Uat, name: string, tag: string) => `${name} = { git = ${JSON.stringify(remoteUrl(uat, name))}, tag = ${JSON.stringify(tag)} }`;
+
+/** Put `lines` under `[dependencies]` of the package at `dir`. */
+async function withDeps(dir: string, lines: string[]): Promise<void> {
+  const path = join(dir, 'beamtalk.toml');
+  const t = await readFile(path, 'utf8');
+  if (!/^\[dependencies\][ \t]*\r?$/m.test(t)) throw new Error(`no [dependencies] table in ${path}`);
+  await writeFile(path, t.replace(/^\[dependencies\][ \t]*\r?$/m, ['[dependencies]', ...lines].join('\n')));
+}
+
+/**
+ * A library `name` whose manifest declares `deps`, committed and tagged with each of `tags` in
+ * turn (each tag a new commit), and pushed to its bare repository (`remoteUrl`).
+ */
+async function gitPackage(uat: Uat, name: string, deps: string[], tags = ['v1.0.0']): Promise<string> {
+  const dir = await scaffold(uat, name);
+  await withDeps(dir, deps);
+  await git(uat, uat.env.work, 'init', '--bare', '-q', join(uat.env.work, `${name}.git`));
+  await git(uat, dir, 'init', '-q');
+  await git(uat, dir, 'remote', 'add', 'origin', remoteUrl(uat, name));
+  for (const [i, tag] of tags.entries()) {
+    if (i > 0) await writeFile(join(dir, 'CHANGES.md'), `${tag}\n`);
+    await git(uat, dir, 'add', '-A');
+    await git(uat, dir, 'commit', '-q', '-m', tag);
+    await git(uat, dir, 'tag', tag);
+  }
+  await git(uat, dir, 'push', '-q', 'origin', 'main', ...tags);
+  return dir;
+}
+
+/** The `[[package]]` entries of a project's beamtalk.lock (plain TOML: these URLs are local fixtures). */
+async function lockedPackages(project: string): Promise<{ name?: string; reference?: string; sha?: string }[]> {
+  const lock = parseToml(await readFile(join(project, 'beamtalk.lock'), 'utf8')) as { package?: { name?: string; reference?: string; sha?: string }[] };
+  return lock.package ?? [];
+}
+
+test('a diamond of git dependencies (app to B and C, both to D at one tag) locks D once, through build and deps update', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  await gitPackage(uat, 'dd', []);
+  await gitPackage(uat, 'bb', [gitDep(uat, 'dd', 'v1.0.0')]);
+  await gitPackage(uat, 'cc', [gitDep(uat, 'dd', 'v1.0.0')]);
+  const app = await scaffold(uat, 'app');
+  await withDeps(app, [gitDep(uat, 'bb', 'v1.0.0'), gitDep(uat, 'cc', 'v1.0.0')]);
+  await uat.step('beamtalk build resolves the diamond', async () => {
+    const r = await bt(uat, ['build'], { cwd: app, timeoutMs: 150_000 });
+    ok(r);
+  }, { timeoutMs: 180_000 });
+  const first = await uat.step('beamtalk.lock has one entry per package: dd once', async () => {
+    const pkgs = await lockedPackages(app);
+    expect(pkgs.map((p) => p.name).sort()).toEqual(['bb', 'cc', 'dd']);
+    expect(pkgs.find((p) => p.name === 'dd')!.reference).toBe('tag:v1.0.0');
+    return pkgs;
+  });
+  await uat.step('dd was compiled once: one dd under _build/deps', async () => {
+    const built = (await readdir(join(app, '_build', 'deps'), { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+    expect(built.filter((n) => /^dd\b/.test(n)), built.join(', ')).toEqual(['dd']);
+  });
+  await uat.step('beamtalk deps update keeps one dd entry, at the same commit', async () => {
+    const r = await bt(uat, ['deps', 'update'], { cwd: app, timeoutMs: 150_000 });
+    ok(r);
+    expect(await lockedPackages(app)).toEqual(first);
+  }, { timeoutMs: 180_000 });
+});
+
+test('two git dependencies that need D at different tags: build and deps update fail naming both requesters, and write no lock', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  await gitPackage(uat, 'dd', [], ['v1.0.0', 'v2.0.0']);
+  await gitPackage(uat, 'bb', [gitDep(uat, 'dd', 'v1.0.0')]);
+  await gitPackage(uat, 'cc', [gitDep(uat, 'dd', 'v2.0.0')]);
+  const app = await scaffold(uat, 'app');
+  await withDeps(app, [gitDep(uat, 'bb', 'v1.0.0'), gitDep(uat, 'cc', 'v1.0.0')]);
+  for (const cmd of [['build'], ['deps', 'update']]) {
+    await uat.step(`beamtalk ${cmd.join(' ')}`, async () => {
+      const r = await bt(uat, cmd, { cwd: app, timeoutMs: 150_000 });
+      expect(r.code, r.stdout + r.stderr).toBe(1);
+      const err = plain(r.stderr);
+      expect(err).toMatch(/'dd'/);
+      expect(err).toMatch(/'bb' requires/);
+      expect(err).toMatch(/'cc' requires/);
+    }, { timeoutMs: 180_000 });
+  }
+  await uat.step('no beamtalk.lock was written', async () => {
+    await expect(readFile(join(app, 'beamtalk.lock'), 'utf8')).rejects.toThrow(/ENOENT/);
+  });
+});
+
+test('a cycle through two git dependencies is refused, and the error names the cycle', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  // xx and yy name each other's repository: their URLs are fixed before either is pushed.
+  await gitPackage(uat, 'xx', [gitDep(uat, 'yy', 'v1.0.0')]);
+  await gitPackage(uat, 'yy', [gitDep(uat, 'xx', 'v1.0.0')]);
+  const app = await scaffold(uat, 'app');
+  await withDeps(app, [gitDep(uat, 'xx', 'v1.0.0')]);
+  await uat.step('beamtalk build (app -> xx -> yy -> xx)', async () => {
+    const r = await bt(uat, ['build'], { cwd: app, timeoutMs: 150_000 });
+    expect(r.code, r.stdout + r.stderr).toBe(1);
+    expect(plain(r.stderr)).toMatch(/[Cc]ircular dependency[^\n]*xx -> yy -> xx/);
+    expect(r.stdout).toBe('');
+  }, { timeoutMs: 180_000 });
+  await uat.step('no beamtalk.lock was written', async () => {
+    await expect(readFile(join(app, 'beamtalk.lock'), 'utf8')).rejects.toThrow(/ENOENT/);
   });
 });

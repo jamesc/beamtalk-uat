@@ -1,8 +1,8 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 #
-# edge-hourly, macOS fast set (ADR 0154 § 10, owner decision 3; BT-5311): at most once
-# an hour, and only if edge moved, the fast set (contracts + J1 + J2 + J4 including
+# edge-hourly, macOS fast set (ADR 0154 § 10, owner decision 3; BT-5311): on every edge
+# publish (and hourly as a fallback), and only if edge moved, the fast set (contracts + J1 + J2 + J4 including
 # TLS: the `@fast` tests) on macos-arm64 at the OTP window's max-major, on 2 shards.
 #
 # "Edge moved" is per build: fast-set.yml remembers the sha256 of the macOS archive it
@@ -10,18 +10,28 @@
 # BT-5650) and skips the same bytes. Kept in its own file so it does
 # not collide with edge-hourly.yml (J9 canaries, BT-5310); the two are one schedule in
 # spirit and can be folded together later.
+#
+# Triggers (BT-5793): every edge publish (the `beamtalk-artifact` dispatch with channel edge),
+# and the hourly schedule as a fallback: GitHub dropped most scheduled runs. The run still
+# resolves the current edge by selector, and the marker skips a build already run.
 
 name: Edge hourly (macOS fast set)
 
+run-name: ${{ format('Edge hourly (macOS fast set) · {0}', github.event_name == 'repository_dispatch' && format('woken by {0} {1}', github.event.client_payload.channel, github.event.client_payload.version) || github.event_name) }}
+
 on:
+  # BT-5793: woken by every edge publish; nightly and release dispatches skip (the job's `if`).
+  repository_dispatch:
+    types: [beamtalk-artifact]
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
 
 # Never cancel a run in flight: it would not record its build, and the next hour would
 # start the same build again. A newer pending run waits, then skips a build already run.
+# A nightly or release dispatch gets a group of its own, so it never replaces a pending edge run.
 concurrency:
-  group: edge-hourly-macos
+  group: edge-hourly-macos-${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.channel || 'unknown') || 'edge' }}
   cancel-in-progress: false
 
 permissions:
@@ -29,6 +39,7 @@ permissions:
 
 jobs:
   fast:
+    if: github.event_name != 'repository_dispatch' || github.event.client_payload.channel == 'edge'
     permissions:
       contents: read
       actions: write # cancel a superseded run

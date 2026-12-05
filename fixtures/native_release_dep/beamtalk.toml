@@ -1,0 +1,11 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-5721: the path dependency of fixtures/native_release, with its own native Erlang module
+# and priv/ file. A release of native_release must stage both into THIS app (BT-5072).
+
+[package]
+name = "native_release_dep"
+version = "0.1.0"
+
+[dependencies]

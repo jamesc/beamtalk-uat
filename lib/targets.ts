@@ -115,8 +115,17 @@ const IsolatedLegs = z
 const TargetsFile = z.object({
   targets: z.partialRecord(
     TargetName,
-    z.object({ runner: z.string().min(1), required: z.array(Channel) }),
+    z.object({
+      runner: z.string().min(1),
+      required: z.array(Channel),
+      // The channels that must publish this target's LiveView IDE archive (BT-5723): there, a
+      // missing archive is red, not a skip. Narrowing it is weakening (the tripwire watches it).
+      ide_required: z.array(Channel).default([]),
+    }).strict(),
   ),
+  // The channels that must publish the VS Code extension (.vsix) (BT-5723): there, a missing
+  // .vsix is red, not a skip. Narrowing it is weakening (the tripwire watches it).
+  editors: z.object({ vsix_required: z.array(Channel).default([]) }).strict().default({ vsix_required: [] }),
   leg: z.array(
     z.object({
       target: TargetName,
@@ -320,4 +329,19 @@ export function gatesOn(entry: TestEntry, target: TargetName, otp: 'min' | 'max'
 /** The status of `entry` on `target`: the per-target override, else the test's own. */
 export function statusOn(entry: TestEntry, target: TargetName): Status {
   return entry.status_by_target[target] ?? entry.status;
+}
+
+/**
+ * Why a missing published artifact is a failure, not a skip (BT-5723), or null when skipping is
+ * allowed: `loc` is a locate result, `required` the channels targets.toml says must publish it.
+ * Skipping is allowed only when it was found, when there is no release to ask (a `local:`
+ * toolchain), or when the release's channel is not one that must publish it.
+ */
+export function requiredButMissing(
+  loc: { found: true } | { found: false; reason: string; channel?: Channel },
+  required: readonly Channel[],
+  what: string,
+): string | null {
+  if (loc.found || loc.channel === undefined || !required.includes(loc.channel)) return null;
+  return `the ${loc.channel} channel must publish ${what} (targets.toml), but: ${loc.reason}`;
 }

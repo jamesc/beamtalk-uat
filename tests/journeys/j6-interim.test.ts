@@ -5,15 +5,19 @@
 // harness can go (ADR 0154 § 14, BT-5305).
 //
 // BT-5322 absorbs these into J6 (live development), against a real workspace and with
-// Zod-validated results. Until then they keep the legacy contracts, with the same
-// substring assertions on the response, and they keep the HAND-ROLLED stdio framing
-// (lib/rpc.ts): no JSON-RPC library, so a framing bug in the server cannot be hidden.
+// Zod-validated results. Until then they keep the legacy substring assertions, and (BT-5723)
+// each LSP result is also parsed with its schema (schemas/lsp.ts) and checked for structure,
+// ranges and positions against the fixture: a substring alone passed a result of the wrong
+// shape or pointing at the wrong place. They keep the HAND-ROLLED stdio framing (lib/rpc.ts):
+// no JSON-RPC library, so a framing bug in the server cannot be hidden.
 //
 //  - beamtalk-lsp runs standalone in AST mode (no workspace, no BEAM), Content-Length framed.
 //  - beamtalk-mcp --start boots a live `beamtalk repl` workspace, newline-delimited.
 
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { rangeContains, rangeWithin, sameFile, symbolTreeProblems, tokenRange } from '../../lib/lsp-check.ts';
+import { CompletionItemKind, LspCompletion, LspDefinition, LspDocumentSymbols, LspHover, SymbolKind } from '../../schemas/lsp.ts';
 import { expect, ownWorkspaceIds, remainingWorkspaceProcs, scaffold, StdioRpc, test, writeSource, type RpcResponse, type Uat } from '../../lib/index.ts';
 
 const exe = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
@@ -36,9 +40,27 @@ function spawnLsp(uat: Uat, root: string): StdioRpc {
 }
 
 async function initializeLsp(lsp: StdioRpc, root: string): Promise<void> {
-  const init = await lsp.request('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
+  // The client declares the result forms the tests read (BT-5723): MarkupContent hovers,
+  // hierarchical document symbols, plain Locations. Without them the spec lets a server answer
+  // with MarkedString, SymbolInformation[] or LocationLink, which the schemas refuse.
+  const capabilities = {
+    textDocument: {
+      hover: { contentFormat: ['markdown', 'plaintext'] },
+      documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+      definition: { linkSupport: false },
+    },
+  };
+  const init = await lsp.request('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities });
   expect(init.json.error, init.raw).toBeUndefined();
   lsp.notify('initialized', {});
+}
+
+/** A response, its `result`, and the fixture it was asked about (its path and text). */
+interface LspAnswer {
+  raw: string;
+  result: unknown;
+  path: string;
+  text: string;
 }
 
 async function lspRequest(
@@ -46,7 +68,7 @@ async function lspRequest(
   method: string,
   file: string,
   position?: { line: number; character: number },
-): Promise<string> {
+): Promise<LspAnswer> {
   const root = join(uat.env.work, 'lsp');
   await scaffold(uat, 'lsp');
   const path = await writeSource(root, `src/${file}`, LSP_SOURCES[file]!);
@@ -60,7 +82,7 @@ async function lspRequest(
     });
     const res = await lsp.request(method, { textDocument: { uri }, ...(position ? { position } : {}) });
     expect(res.json.error, res.raw).toBeUndefined();
-    return res.raw;
+    return { raw: res.raw, result: res.json.result, path, text: LSP_SOURCES[file]! };
   } finally {
     await lsp.stop();
   }
@@ -68,29 +90,73 @@ async function lspRequest(
 
 test('lsp/hover: hovering a class name reports what it extends', { tag: '@max-otp' }, async ({ uat }) => {
   await uat.step('textDocument/hover', async () => {
-    const raw = await lspRequest(uat, 'textDocument/hover', 'LspHover.bt', { line: 4, character: 18 });
+    const position = { line: 4, character: 18 };
+    const { raw, result, text } = await lspRequest(uat, 'textDocument/hover', 'LspHover.bt', position);
     expect(raw).toContain('Extends:');
+    // BT-5723: a Hover whose content says what the hovered class extends, over the hovered token.
+    const hover = LspHover.parse(result);
+    expect(hover.contents.value, raw).toMatch(/Extends:\W*Object\b/);
+    expect(hover.contents.value, raw).toContain('LspHover');
+    expect(hover.range, `a hover over a class name gives its range\n${raw}`).toEqual(tokenRange(text, 4, 'LspHover'));
+    expect(rangeContains(hover.range!, position), raw).toBe(true);
   });
 });
 
 test('lsp/completion: completion offers self', { tag: '@max-otp' }, async ({ uat }) => {
   await uat.step('textDocument/completion', async () => {
-    const raw = await lspRequest(uat, 'textDocument/completion', 'LspCompletion.bt', { line: 10, character: 18 });
+    const { raw, result } = await lspRequest(uat, 'textDocument/completion', 'LspCompletion.bt', { line: 10, character: 18 });
     expect(raw).toContain('"self"');
+    // BT-5723: `self` is offered as a keyword, and the method's parameter `n`, in scope at the
+    // cursor (`increment: n => n + 1`), as a variable.
+    const parsed = LspCompletion.parse(result);
+    const items = Array.isArray(parsed) ? parsed : parsed.items;
+    const self = items.filter((i) => i.label === 'self');
+    expect(self, raw.slice(0, 2000)).toHaveLength(1);
+    expect(self[0]!.kind, 'self is a keyword').toBe(CompletionItemKind.Keyword);
+    const n = items.filter((i) => i.label === 'n');
+    expect(n, `the parameter in scope at the cursor\n${raw.slice(0, 2000)}`).toHaveLength(1);
+    expect(n[0]!.kind, 'n is a variable').toBe(CompletionItemKind.Variable);
   });
 });
 
 test('lsp/definition: go to definition lands in the defining file', { tag: '@max-otp' }, async ({ uat }) => {
   await uat.step('textDocument/definition', async () => {
-    const raw = await lspRequest(uat, 'textDocument/definition', 'LspDefinition.bt', { line: 4, character: 18 });
+    const { raw, result, path, text } = await lspRequest(uat, 'textDocument/definition', 'LspDefinition.bt', { line: 4, character: 18 });
     expect(raw).toContain('LspDefinition.bt');
+    // BT-5723: exactly one location, in this file, at the class name it was asked about.
+    const parsed = LspDefinition.parse(result);
+    const locations = Array.isArray(parsed) ? parsed : [parsed];
+    expect(locations, raw).toHaveLength(1);
+    expect(sameFile(locations[0]!.uri, path), `${locations[0]!.uri} is not ${path}`).toBe(true);
+    expect(locations[0]!.range, raw).toEqual(tokenRange(text, 4, 'LspDefinition'));
   });
 });
 
 test('lsp/document_symbol: the outline lists the class methods', { tag: '@max-otp' }, async ({ uat }) => {
   await uat.step('textDocument/documentSymbol', async () => {
-    const raw = await lspRequest(uat, 'textDocument/documentSymbol', 'LspDocumentSymbol.bt');
+    const { raw, result, text } = await lspRequest(uat, 'textDocument/documentSymbol', 'LspDocumentSymbol.bt');
     expect(raw).toContain('increment:');
+    // BT-5723: one class, its two methods as its children, each where the fixture defines it,
+    // and a tree that is sound by the spec (selection inside range, child inside parent).
+    const symbols = LspDocumentSymbols.parse(result);
+    expect(symbols, raw).toHaveLength(1);
+    const cls = symbols[0]!;
+    expect(cls.name, raw).toMatch(/^LspDocumentSymbol\b/);
+    expect(cls.kind, 'the class is a Class').toBe(SymbolKind.Class);
+    expect(cls.selectionRange, raw).toEqual(tokenRange(text, 4, 'LspDocumentSymbol'));
+    // The range covers the whole declaration; the spec lets it include the doc comment above
+    // (line 3), and nothing earlier.
+    expect(rangeWithin({ start: { line: 4, character: 0 }, end: cls.selectionRange.end }, cls.range), `the class range covers its declaration\n${raw}`).toBe(true);
+    expect(cls.range.start.line, 'the class range starts no earlier than its doc comment').toBeGreaterThanOrEqual(3);
+    expect([{ line: 3, character: 0 }, { line: 4, character: 0 }], `the class range starts at its doc comment or its declaration\n${raw}`).toContainEqual(cls.range.start);
+    const children = cls.children ?? [];
+    expect(children.map((c) => c.name).sort(), raw).toEqual(['increment:', 'start']);
+    const increment = children.find((c) => c.name === 'increment:')!;
+    expect(increment.kind, 'an instance method is a Method').toBe(SymbolKind.Method);
+    expect(increment.selectionRange, raw).toEqual(tokenRange(text, 10, 'increment:'));
+    const start = children.find((c) => c.name === 'start')!;
+    expect(start.selectionRange, raw).toEqual(tokenRange(text, 7, 'start'));
+    expect(symbolTreeProblems(symbols), raw).toEqual([]);
   });
 });
 

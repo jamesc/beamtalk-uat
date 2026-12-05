@@ -3,12 +3,19 @@
 #
 # edge-hourly (ADR 0154 § 10, § 12; BT-5310)
 # ===========================================
-# At most once an hour, and only if `edge` moved since the last complete run: resolve the
+# On every edge publish (and hourly as a fallback), and only if `edge` moved since the last
+# complete run: resolve the
 # latest edge once, run J9 (downstream canaries) on it in 4 isolated shards and J3 (registry
 # packages, BT-5317) in one more isolated job, and post a `uat/edge/<version>` commit status
 # on the merged commit in jamesc/beamtalk.
 # Blocks nothing; a red files a Bug within the hour. The macOS fast set runs in
 # edge-hourly-macos.yml.
+#
+# Triggers (BT-5793): every edge publish (the `beamtalk-artifact` dispatch with channel edge,
+# the one edge-fast.yml receives), and the hourly schedule as a fallback. GitHub dropped most
+# of the scheduled runs (6 in 5 days), so the schedule alone gave about one run a day. Either
+# way the run resolves the CURRENT edge by selector (the payload only wakes it), and the
+# "tested" marker and the attempt cap still stop an edge from being tested twice.
 #
 #   resolve  downloads edge once (sha256-verified), asks the toolchain for its version
 #            (0.6.0-edge+<sha>), and skips the run if a marker artifact says that
@@ -28,7 +35,12 @@
 
 name: Edge hourly (J9)
 
+run-name: ${{ format('Edge hourly (J9) · {0}', github.event_name == 'repository_dispatch' && format('woken by {0} {1}', github.event.client_payload.channel, github.event.client_payload.version) || github.event_name) }}
+
 on:
+  # BT-5793: woken by every edge publish; nightly and release dispatches skip (resolve's `if`).
+  repository_dispatch:
+    types: [beamtalk-artifact]
   schedule:
     - cron: '41 * * * *'
   workflow_dispatch:
@@ -38,10 +50,13 @@ on:
         type: boolean
         default: false
 
-# One at a time; an hourly tick that lands while a run is going waits (or is replaced
-# by the next tick), it never cancels the run in progress.
+# One at a time; a tick or an edge publish that lands while a run is going waits (or is
+# replaced by the next one), it never cancels the run in progress. A nightly or release
+# dispatch gets a group of its own, so it never replaces a pending edge run. A manual run
+# shares the edge group (still one at a time): a forced run that waits can be replaced by
+# the next edge publish, which then skips an edge already tested. Start it when none is running.
 concurrency:
-  group: edge-hourly
+  group: edge-hourly-${{ github.event_name == 'repository_dispatch' && (github.event.client_payload.channel || 'unknown') || 'edge' }}
   cancel-in-progress: false
 
 permissions: {}
@@ -49,6 +64,8 @@ permissions: {}
 jobs:
   resolve:
     name: Resolve edge (download once) and check it moved
+    # BT-5793: only an edge publish wakes this workflow; every other job needs this one.
+    if: github.event_name != 'repository_dispatch' || github.event.client_payload.channel == 'edge'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -82,7 +99,8 @@ jobs:
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
+          # A selector run whatever woke it (BT-5793): an edge dispatch is not parsed as a payload.
+          EVENT_NAME: ${{ github.event_name == 'repository_dispatch' && 'workflow_dispatch' || github.event_name }}
           SELECTOR: edge
           J9_CADENCE: edge-hourly
           OUT_DIR: resolved
@@ -106,7 +124,7 @@ jobs:
           MAX_PAGES: 200
         run: |
           if [ "$SKIPPED" = "true" ] || [ "$SUPERSEDED" = "true" ]; then
-            echo "::notice title=edge-hourly::edge is not published or moved while resolving; next hour"
+            echo "::notice title=edge-hourly::edge is not published or moved while resolving; the next publish or tick retries"
             echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           # BT-5380: a marker counts only if an Edge hourly run on main uploaded it. Any job holding
@@ -133,13 +151,21 @@ jobs:
           # BT-5650: the attempt markers are named per run, so they are found among ALL the repo's
           # artifacts: every page, not the first 100. A listing that cannot be read to its end
           # stops the run (fail closed): a short count would re-test a broken edge every hour.
+          # BT-5773: each page goes to a file and jq reads them all as files. The listing only grows,
+          # and passed as an argument (`--argjson`) it outgrew Linux's 128 KiB per-argument limit.
           all_artifacts() {
-            local page body acc='[]'
+            local page n pages
+            pages="$(mktemp -d)"
             for page in $(seq 1 "$MAX_PAGES"); do
-              body="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100&page=${page}")" || return 1
-              acc="$(jq -c --argjson acc "$acc" '$acc + [.artifacts[] | {name, expired, workflow_run: {id: .workflow_run.id}}]' <<<"$body")" || return 1
-              if [ "$(jq '.artifacts | length' <<<"$body")" -lt 100 ]; then echo "$acc"; return 0; fi
+              gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100&page=${page}" > "${pages}/${page}.json" || { rm -rf "$pages"; return 1; }
+              n="$(jq '.artifacts | length' "${pages}/${page}.json")" || { rm -rf "$pages"; return 1; }
+              if [ "$n" -lt 100 ]; then
+                # An upload while paging shifts the pages: one artifact can be listed twice.
+                jq -c -s '[.[].artifacts[]] | unique_by([.id, .name, .workflow_run.id]) | map({name, expired, workflow_run: {id: .workflow_run.id}})' "${pages}"/*.json || { rm -rf "$pages"; return 1; }
+                rm -rf "$pages"; return 0
+              fi
             done
+            rm -rf "$pages"
             echo "::error title=edge-hourly::more than ${MAX_PAGES} pages of artifacts; the attempts cannot be counted" >&2
             return 1
           }

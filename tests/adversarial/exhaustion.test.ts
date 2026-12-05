@@ -8,8 +8,14 @@
 // limit it hit, in words), quickly, and leave the workspace answering.
 //
 // Corrupt state: a corrupt `beamtalk.lock`, registry cache, `.beam`, workspace `metadata.json`,
-// and a read-only project. Each must give a STRUCTURED error with a HINT (what to do about it),
-// never a panic, or (where the toolchain can rebuild the thing itself) recover cleanly.
+// and a read-only project. Each test pins ONE documented behaviour per command (BT-5723): a
+// STRUCTURED error with a HINT (what to do about it), or, where the toolchain documents that it
+// rebuilds the thing itself, a clean recovery. Never a panic, and never a silent success on
+// corrupt input: a test that accepted "recovers OR refuses" passed whichever the toolchain did.
+// The documented behaviours (beamtalk CHANGELOG): `build` rebuilds a `.beam` whose hash no longer
+// matches (BT-5417); a corrupt `beamtalk.lock` or `metadata.json` gets an error with a hint naming
+// what to delete, and a `metadata.json` read failure is a warning naming the file (BT-5416,
+// BT-5017); every registry cache read recovers from a corrupt entry by re-cloning (BT-5730).
 //
 // The registry-cache case uses a local index served from a bare git repository: an isolated
 // member (`isolated = "adv"`, @thirdparty @adv), run only in j9.yml's no-secret jobs.
@@ -150,7 +156,7 @@ test('a corrupt beamtalk.lock: a structured error with a hint', { tag: '@fast' }
   }
 });
 
-test('a corrupt .beam in _build: the next build notices and rebuilds it, or refuses with a hint', { tag: '@fast' }, async ({ uat }) => {
+test('a corrupt .beam in _build: the next build notices and rebuilds it', { tag: '@fast' }, async ({ uat }) => {
   const project = await scaffold(uat, 'beamy');
   await uat.step('build', async () => {
     const r = await uat.bt(['build'], { cwd: project, timeoutMs: 120_000 });
@@ -162,16 +168,17 @@ test('a corrupt .beam in _build: the next build notices and rebuilds it, or refu
   await uat.step(`overwrite ${beam} with garbage`, async () => {
     await writeFile(join(project, '_build', 'dev', 'ebin', beam!), Buffer.alloc(512, 0xab));
   });
-  await uat.step('build again: it rebuilds the .beam (the output is a clean build\'s), or fails with a hint', async () => {
+  // One behaviour (BT-5417: build rebuilds a .beam whose hash no longer matches), not "rebuilds
+  // or refuses": a refusal is not what the toolchain documents, so it is red too.
+  await uat.step('build again: it rebuilds the .beam, exit 0, and the output is a clean build\'s', async () => {
     const r = await uat.bt(['build'], { cwd: project, timeoutMs: 120_000 });
-    if (r.code === 0) expect(await compiledOutput(project), `build exited 0 but kept the corrupt ${beam}\n${out(r)}`).toEqual(clean);
-    // The error must name the corrupt file itself (its module name, with or without `.beam`),
-    // not merely mention `.beam`.
-    else expectStructured(r, new RegExp(basename(beam!, '.beam').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), project);
+    expect(r.code, `build did not rebuild the corrupt ${beam}\n${out(r)}`).toBe(0);
+    expect(r.stdout + r.stderr, `a panic\n${out(r)}`).not.toMatch(PANIC);
+    expect(await compiledOutput(project), `build exited 0 but kept the corrupt ${beam}\n${out(r)}`).toEqual(clean);
   }, BUILD);
 });
 
-test('a corrupt workspace metadata.json: workspace commands recover or give a structured error with a hint', async ({ uat }) => {
+test('a corrupt workspace metadata.json: list warns with a hint, status refuses with a hint, run . recovers', async ({ uat }) => {
   await uat.privateEpmdForAll();
   const project = await scaffold(uat, 'meta_app', { app: true });
   await uat.step('start the workspace once (run .) and stop it, so it has metadata', async () => {
@@ -198,14 +205,32 @@ test('a corrupt workspace metadata.json: workspace commands recover or give a st
     const text = await readFile(meta, 'utf8');
     await writeFile(meta, text.slice(0, Math.floor(text.length / 3)));
   });
+  const metaPattern = new RegExp(basename(meta).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   try {
-    for (const cmd of [['workspace', 'list'], ['workspace', 'status'], ['run', '.']]) {
-      await uat.step(`beamtalk ${cmd.join(' ')}: recovers, or a structured error with a hint`, async () => {
-        const r = await uat.bt(cmd, { cwd: project, timeoutMs: 120_000 });
-        expect(r.stdout + r.stderr, `a panic\n${out(r)}`).not.toMatch(PANIC);
-        if (r.code !== 0) expectStructured(r, /metadata\.json|workspace/i, project);
-      }, BUILD);
-    }
+    // One documented behaviour per command (BT-5416, BT-5017), never a silent success.
+    await uat.step('beamtalk workspace list: lists, and warns on stderr naming metadata.json, with a hint', async () => {
+      const r = await uat.bt(['workspace', 'list'], { cwd: project, timeoutMs: 120_000 });
+      expect(r.code, out(r)).toBe(0);
+      expect(r.stdout + r.stderr, `a panic\n${out(r)}`).not.toMatch(PANIC);
+      expect(r.stderr, `workspace list skipped the corrupt workspace silently\n${out(r)}`).toMatch(metaPattern);
+      expect(r.stderr, `the warning says what to do about it (a hint)\n${out(r)}`).toMatch(HINT);
+    }, BUILD);
+    await uat.step('beamtalk workspace status: a structured error naming metadata.json, with a hint', async () => {
+      const r = await uat.bt(['workspace', 'status'], { cwd: project, timeoutMs: 120_000 });
+      expectStructured(r, metaPattern, project);
+    }, BUILD);
+    await uat.step('beamtalk run .: recovers, and metadata.json is whole again', async () => {
+      const r = await uat.bt(['run', '.'], { cwd: project, timeoutMs: 120_000 });
+      expect(r.stdout + r.stderr, `a panic\n${out(r)}`).not.toMatch(PANIC);
+      expect(r.code, `run . did not recover from the corrupt metadata.json\n${out(r)}`).toBe(0);
+      // Read it once the node is stopped: a running node is a second writer of the file.
+      const s = await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 });
+      expect(s.code, out(s)).toBe(0);
+      const text = await readFile(meta, 'utf8');
+      let healed: { project_path?: unknown } = {};
+      expect(() => (healed = JSON.parse(text) as typeof healed), `run . left metadata.json unreadable:\n${text}`).not.toThrow();
+      expect(String(healed.project_path).replace(/\\/g, '/'), 'the rewritten metadata.json names the project').toMatch(/\/meta_app$/);
+    }, BUILD);
   } finally {
     await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 });
   }
@@ -242,7 +267,7 @@ test('a read-only project: build gives a structured error with a hint, and chang
   expect(await listFiles(project), 'files a refused build left behind').toEqual(before);
 });
 
-test('a corrupt registry cache: deps update recovers it or gives a structured error with a hint', ISOLATED, async ({ uat }) => {
+test('a corrupt registry cache: deps update recovers it', ISOLATED, async ({ uat }) => {
   const pkg = await uat.step('a package as a local git remote', () => bareRemote(uat, 'goodpkg'));
   const index = await uat.step('a local index served from a bare git repository', () =>
     localRegistry(uat, [{ file: 'goodpkg.toml', toml: indexEntry('goodpkg', { git: pkg.url, tag: pkg.tag }) }], { git: true }),
@@ -271,20 +296,19 @@ test('a corrupt registry cache: deps update recovers it or gives a structured er
     }],
   ];
   for (const [what, corrupt] of corruptions) {
-    await uat.step(`${what}: deps update recovers it, or refuses with a hint`, async () => {
+    await uat.step(`${what}: deps update recovers it`, async () => {
       await rm(cache, { recursive: true, force: true });
       await cp(pristine, cache, { recursive: true });
       await rm(join(project, 'beamtalk.lock'), { force: true }); // make it resolve through the cache
       await corrupt();
       const r = await uat.bt(['deps', 'update'], { cwd: project, env, timeoutMs: 120_000 });
       expect(r.stdout + r.stderr, `a panic\n${out(r)}`).not.toMatch(PANIC);
-      if (r.code === 0) {
-        const lock = await readFile(join(project, 'beamtalk.lock'), 'utf8');
-        expect(lock, 'recovered: goodpkg is locked again').toMatch(/name = "goodpkg"/);
-        expect(await readFile(join(cache, entry!), 'utf8'), 'recovered: the cache holds the real entry').toContain('goodpkg');
-      } else {
-        expectStructured(r, /registry|cache|index/i, project);
-      }
+      // One behaviour (BT-5730: a corrupt registry cache entry is recovered by re-cloning), not
+      // "recovers or refuses": a refusal is red too.
+      expect(r.code, `deps update did not recover the corrupt cache\n${out(r)}`).toBe(0);
+      const lock = await readFile(join(project, 'beamtalk.lock'), 'utf8');
+      expect(lock, 'recovered: goodpkg is locked again').toMatch(/name = "goodpkg"/);
+      expect(await readFile(join(cache, entry!), 'utf8'), 'recovered: the cache holds the real entry').toContain('goodpkg');
     }, BUILD);
   }
   expect((await readdir(cache)).length, 'the registry cache').toBeGreaterThan(0);

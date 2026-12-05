@@ -11,22 +11,34 @@
 # (pinned in BT-5306). `required` lists the channels in which a missing asset for
 # the target is an error rather than "not built yet" (edge builds macos-arm64
 # only once BT-5307 lands, so it is optional there).
+# `ide_required` lists the channels that must publish the target's LiveView IDE archive
+# (beamtalk liveview-release.yml: release and nightly, linux and both macOS). There a missing
+# archive fails J7; elsewhere J7 skips, saying so (BT-5723). Narrowing either list is weakening.
 
 [targets.linux-x86_64]
 runner = "ubuntu-24.04"
 required = ["edge", "nightly", "release"]
+ide_required = ["nightly", "release"]
 
 [targets.macos-arm64]
 runner = "macos-15"
 required = ["nightly", "release"]
+ide_required = ["nightly", "release"]
 
 [targets.macos-x86_64]
 runner = "macos-15-intel"
 required = ["nightly", "release"]
+ide_required = ["nightly", "release"]
 
 [targets.windows-x86_64]
 runner = "windows-2022"
 required = ["nightly", "release"]
+
+# The channels that must publish the VS Code extension (beamtalk release.yml attaches the .vsix to
+# a release; edge and nightly publish none). There a missing .vsix fails the editors test;
+# elsewhere it skips, saying so (BT-5723). Narrowing it is weakening.
+[editors]
+vsix_required = ["release"]
 
 # One [[leg]] per (target, OTP role) the gate runs. `otp` is "min" or "max" and is
 # resolved against the dispatch payload's otp window, so a window bump in
@@ -344,6 +356,22 @@ status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
+
+# The fmt corpus (BT-5719): comments in awkward places, symbol and number spellings, a CRLF
+# file and a BOM file (fixtures/fmt_corpus); and a file fmt must skip (parse errors).
+[[test]]
+id = "cli/fmt-corpus.test.ts::fmt on a realistic corpus keeps every comment and literal spelling, its output checks, and a second run changes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: fmt rewrites #+ as #'+' (every other step green) (BT-5781).
+issues = ["BT-5781"]
+
+[[test]]
+id = "cli/fmt-corpus.test.ts::fmt skips a file with parse errors with a warning naming it, leaves it byte-identical, and formats the rest"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
 
 [[test]]
 id = "cli/help.test.ts::--help lists the command surface on stdout and exits 0"
@@ -1076,6 +1104,29 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-5721. Red on 0.8.0-edge+cacdfb7: the dependency's native beam is staged into the project's app ebin (BT-5784).
+[[test]]
+id = "cli/release.test.ts::release stages the project's and a path dependency's native modules and priv/ files into their own apps, in the release and its tarball (BT-5072)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5784"]
+
+# BT-5721. Red on 0.8.0-edge+cacdfb7: the tarball has no bin/ launcher (BT-5783).
+[[test]]
+id = "cli/release.test.ts::the release tarball, unpacked into a fresh directory, starts and answers its own and its dependency's native and priv calls over rpc (BT-5072)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5783"]
+
+# BT-5721.
+[[test]]
+id = "cli/release.test.ts::release refuses a priv/ symlink that points outside the project: exit 1 naming it, and no tarball"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 [[test]]
 id = "cli/version.test.ts::version X.Y.Z sets the version in beamtalk.toml and nothing else"
 status = "incubating"
@@ -1558,8 +1609,9 @@ otp = ["min", "max"]
 issues = ["BT-5413"]
 
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
-# The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel
-# that publishes none skips the test with that reason (it is never a vacuous pass). Tauri
+# The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel that
+# must publish one (`[editors] vsix_required`) and did not is red (BT-5723); a channel that
+# publishes none skips the test with that reason (it is never a vacuous pass). Tauri
 # desktop is out of scope; macos-x86_64 is not part of the editors matrix.
 
 [[test]]
@@ -1671,6 +1723,27 @@ otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/update.test.ts::deps update with nothing to update says so on stdout and exits 0"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721 (BT-5133 item 9).
+[[test]]
+id = "cli/deps/update.test.ts::a diamond of git dependencies (app to B and C, both to D at one tag) locks D once, through build and deps update"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721.
+[[test]]
+id = "cli/deps/update.test.ts::two git dependencies that need D at different tags: build and deps update fail naming both requesters, and write no lock"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721 (BT-5186 item 5).
+[[test]]
+id = "cli/deps/update.test.ts::a cycle through two git dependencies is refused, and the error names the cycle"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -1870,7 +1943,8 @@ otp = ["min", "max"]
 # ── J7 LiveView IDE (ADR 0154 § 6 J7, § 13; BT-5326) ───────────────────────────
 # The published IDE archive (bin/server <workspace-id>) and, on Linux for a release candidate,
 # the candidate image ghcr.io/jamesc/beamtalk-ide@<ide_image digest>, against a workspace of
-# the installed bundle, driven in a browser. A channel with no IDE archive (edge) or no image
+# the installed bundle, driven in a browser. A channel that must publish the target's IDE archive
+# (`ide_required`) and did not is red (BT-5723); one with no IDE archive (edge) or no image
 # (nightly, a selector run) skips with that reason. Every new test lands incubating (BT-5314).
 
 [[test]]
@@ -1912,6 +1986,57 @@ id = "journeys/j7-liveview.test.ts::J7: the candidate IDE image (Linux, --networ
 status = "incubating"
 # The candidate image runs on a Linux host only (--network host): the Linux variant of J7.
 targets = ["linux-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721. Red on 0.8.0-edge+cacdfb7: no warning without -v, and two per key with it (BT-5785).
+[[test]]
+id = "journeys/dependencies.test.ts::a path dependency whose manifest has unknown keys builds, with one warning per key naming the dependency's manifest"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5785"]
+
+# BT-5721 (BT-5133 item 4).
+[[test]]
+id = "journeys/dependencies.test.ts::a native dependency constraint with a 4-segment hex version is accepted; five segments are refused, naming the limit"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721.
+[[test]]
+id = "journeys/dependencies.test.ts::two dependencies defining the same class name: using it is an error naming both packages, never a silent pick"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721. Red on 0.8.0-edge+cacdfb7: the build is silent and the dependency's class wins at runtime (BT-5786).
+[[test]]
+id = "journeys/dependencies.test.ts::a dependency class with the same name as a project class is a named clash, never a silent override"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+issues = ["BT-5786"]
+
+# BT-5721.
+[[test]]
+id = "journeys/dependencies.test.ts::a cycle of path dependencies is refused, and the error names the cycle"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721.
+[[test]]
+id = "journeys/dependencies.test.ts::an error in a dependency's source is reported against the dependency's file, not the project's"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721. On Windows this covers the .cmd launcher with ( ) and a space in its path.
+[[test]]
+id = "journeys/paths.test.ts::new, build, test, release and the launcher all work in a directory named \"my dir (1)\""
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 # ── Adversarial (BT-5319, ADR 0154 § 7) ──────────────────────────────────────
@@ -2167,6 +2292,21 @@ targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["0.6.0-edge+4ca00b3's LSP does not read the registry; it runs beside the CLI and MCP refreshes"]
 
+# BT-5721 (BT-5133 item 1, BT-5186 item 3).
+[[test]]
+id = "adversarial/locks.test.ts::build, test and check started together on one project, twice: all succeed, and the output is a clean sequential build's"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5721 (BT-5133 item 2). Isolated: it fetches git dependencies (local remotes).
+[[test]]
+id = "adversarial/locks.test.ts::two deps update at once, and deps add during a build: the lock parses and equals a sequential run's"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # BT-5411's permanent regression test (rule 4): PATH precedence. Red on 0.6.0-edge+4ca00b3 when
 # another beamtalk is first on PATH (the test puts a decoy there).
 [[test]]
@@ -2226,7 +2366,7 @@ otp = ["min", "max"]
 issues = ["BT-5416"]
 
 [[test]]
-id = "adversarial/exhaustion.test.ts::a corrupt .beam in _build: the next build notices and rebuilds it, or refuses with a hint"
+id = "adversarial/exhaustion.test.ts::a corrupt .beam in _build: the next build notices and rebuilds it"
 status = "incubating"
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
@@ -2235,12 +2375,13 @@ otp = ["min", "max"]
 issues = ["BT-5417"]
 
 [[test]]
-id = "adversarial/exhaustion.test.ts::a corrupt workspace metadata.json: workspace commands recover or give a structured error with a hint"
+id = "adversarial/exhaustion.test.ts::a corrupt workspace metadata.json: list warns with a hint, status refuses with a hint, run . recovers"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: structured, but no hint (BT-5416).
-issues = ["BT-5672"]
+# Red on 0.7.0-edge+46470d6: `workspace list` says "No workspaces found." without a word about the
+# corrupt metadata.json (BT-5787); status and run . behave as pinned.
+issues = ["BT-5787"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::a read-only project: build gives a structured error with a hint, and changes nothing"
@@ -2252,13 +2393,83 @@ notes = ["POSIX: chmod -R a-w; Windows: icacls deny write to Everyone. Cannot be
 issues = ["BT-5447"]
 
 [[test]]
-id = "adversarial/exhaustion.test.ts::a corrupt registry cache: deps update recovers it or gives a structured error with a hint"
+id = "adversarial/exhaustion.test.ts::a corrupt registry cache: deps update recovers it"
 status = "incubating"
 isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: a garbage cached entry: no recovery and no hint (BT-5416).
 issues = ["BT-5416"]
+
+# Hostile source input (BT-5719): 20,000-deep nesting of each construct, an unterminated string,
+# a `/*`, through the CLI, the LSP and MCP.
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested ( ): build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779).
+issues = ["BT-5779"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested [ ] blocks: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779).
+issues = ["BT-5779"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested { } tuples: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested #( ) list literals: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested #[ ] literals: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::a 20,000-term ** chain: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::the LSP on each deeply nested file: hover is answered, the next request too, and the server stays up"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::MCP load_file and evaluate on deeply nested source: an explained tool error, and the workspace still answers 1 + 1"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: evaluate of over ~5 KB drops the REPL WebSocket, unexplained (BT-5780).
+issues = ["BT-5780"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::an unterminated string on line 3: build reports one error at line 3, not a cascade, and the LSP outline still lists the methods after it"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::a /* on line 3: build reports one error at line 3, not a cascade, and the LSP outline still lists the methods after it"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: the LSP outline loses every method after the /* (BT-5782).
+issues = ["BT-5782"]
 
 # ── Private security tests (BT-5320, ADR 0154 § 7) ──────────────────────────────
 # Distribution security and secret leakage run in the PRIVATE jamesc/beamtalk-uat-security, which
