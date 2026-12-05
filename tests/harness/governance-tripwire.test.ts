@@ -254,6 +254,14 @@ test('targets.toml: removing a leg, or changing its channels, cadences or grep, 
   expect(tt(TOML.replace('grep = "@max-otp"', 'grep = "@max-otp @fast"'))).toEqual(['targets-changed-grep']);
   expect(tt(TOML.replace('[[j9.leg]]\ntarget = "linux-x86_64"\notp = "min"\ncadences = ["nightly", "release", "weekly"]\nshards = 4\n', ''))).toEqual(['targets-removed-leg']);
   expect(tt(TOML.replace('required = ["nightly", "release"]', 'required = ["release"]'))).toEqual(['targets-narrowed-required']);
+  // What a channel must publish beyond the toolchain (BT-5723): narrowing either list fires, widening does not.
+  const withPublish = TOML.replace('runner = "macos-15"\nrequired = ["nightly", "release"]', 'runner = "macos-15"\nrequired = ["nightly", "release"]\nide_required = ["nightly", "release"]') + '\n[editors]\nvsix_required = ["release"]\n';
+  const tp = (head: string) => [...new Set(fixture({ 'targets.toml': withPublish }, { 'targets.toml': head }))];
+  expect(tp(withPublish.replace('ide_required = ["nightly", "release"]', 'ide_required = ["release"]'))).toEqual(['targets-narrowed-required']);
+  expect(tp(withPublish.replace('ide_required = ["nightly", "release"]\n', ''))).toEqual(['targets-narrowed-required']);
+  expect(tp(withPublish.replace('vsix_required = ["release"]', 'vsix_required = []'))).toEqual(['targets-narrowed-required']);
+  expect(tp(withPublish.replace('[editors]\nvsix_required = ["release"]\n', ''))).toEqual(['targets-narrowed-required']);
+  expect(tp(withPublish.replace('vsix_required = ["release"]', 'vsix_required = ["nightly", "release"]'))).toEqual([]);
   // A renamed blocking test: its old entry goes (that fires), and a renamed entry that keeps
   // `blocking` is a new test that does not land incubating (that fires too).
   expect(tt(TOML.replace('id = "cli/a.test.ts::a"', 'id = "cli/a.test.ts::a renamed"'))).toEqual(['targets-removed-test', 'targets-new-not-incubating']);

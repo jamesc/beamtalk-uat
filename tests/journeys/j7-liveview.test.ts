@@ -17,8 +17,11 @@
 //    `ghcr.io/jamesc/beamtalk-ide@<ide_image digest>` (ghcr is public: no secret) run with
 //    `--network host` against the installed workspace, loopback-only and without OIDC.
 //  - A channel that publishes no IDE archive (edge) or no image (nightly) has nothing to test:
-//    the test SKIPS with that reason, never passing vacuously. Windows has no IDE host build
-//    (ADR 0091; targets.toml excludes it).
+//    the test SKIPS with that reason, never passing vacuously. A channel that MUST publish this
+//    target's archive (targets.toml `ide_required`) and did not is RED (BT-5723), never a skip: it
+//    files a Bug now, and fails the gate once the test is blocking. Windows has no IDE host build (ADR 0091;
+//    targets.toml excludes it). The image is optional even on a release (a payload carries
+//    `ide_image` only when an rc image was pushed, ADR § 3), so its test keeps its skip.
 //
 // Since BT-5396 a workspace node honours `ERL_EPMD_PORT`, so each test runs every child on its
 // own epmd (`uat.privateEpmdForAll()`, BT-5627): the installed workspace, `bin/server` (a child
@@ -47,11 +50,17 @@ import {
 } from '../../lib/ide.ts';
 import { workspaceRegistrations } from '../../lib/project.ts';
 import { expect, ownWorkspaceIds, remainingWorkspaceProcs, scaffold, test, writeSource, type Uat } from '../../lib/index.ts';
-import { hostTarget } from '../../lib/targets.ts';
+import { hostTarget, loadTargets, requiredButMissing } from '../../lib/targets.ts';
 
 const TAGS = ['@max-otp', '@j7'];
 const SLOW = { timeoutMs: 180_000 };
 const NO_IDE_HOST = 'no IDE host build (ADR 0091)';
+
+/** Red, not a skip, when this channel must publish the host's IDE archive and did not (BT-5723). */
+function expectIdePublished(loc: Awaited<ReturnType<typeof locateIde>>): void {
+  const required = loadTargets().targets[hostTarget()]?.ide_required ?? [];
+  expect(requiredButMissing(loc, required, `the ${hostTarget()} LiveView IDE archive`), 'a release that failed to publish its IDE archive').toBeNull();
+}
 
 // The class J7 browses and edits. An instance method (`greeting`) and a class-side one (`motto`),
 // each printed by a class-side entry point the CLI can call in the running workspace.
@@ -182,6 +191,7 @@ test('J7: the published IDE archive attaches to a workspace of the same release;
   test.skip(process.platform === 'win32', NO_IDE_HOST);
   test.setTimeout(10 * 60_000);
   const loc = await locateIde(hostTarget(), undefined, undefined, uat.toolchain.selector);
+  expectIdePublished(loc);
   test.skip(!loc.found, loc.found ? '' : `no LiveView IDE archive to test: ${loc.reason}`);
   if (!loc.found) return;
   test.info().annotations.push({ type: 'ide', description: `${loc.name} sha256 ${loc.sha256} from ${loc.tag}` });
@@ -223,6 +233,7 @@ test('J7: a class-side method edited and compiled in the published IDE is live o
   test.skip(process.platform === 'win32', NO_IDE_HOST);
   test.setTimeout(10 * 60_000);
   const loc = await locateIde(hostTarget(), undefined, undefined, uat.toolchain.selector);
+  expectIdePublished(loc);
   test.skip(!loc.found, loc.found ? '' : `no LiveView IDE archive to test: ${loc.reason}`);
   if (!loc.found) return;
 
@@ -272,6 +283,7 @@ test('J7: bin/server <workspace-id> attaches straight after beamtalk run . repor
   test.skip(process.platform === 'win32', NO_IDE_HOST);
   test.setTimeout(10 * 60_000);
   const loc = await locateIde(hostTarget(), undefined, undefined, uat.toolchain.selector);
+  expectIdePublished(loc);
   test.skip(!loc.found, loc.found ? '' : `no LiveView IDE archive to test: ${loc.reason}`);
   if (!loc.found) return;
 

@@ -11,22 +11,34 @@
 # (pinned in BT-5306). `required` lists the channels in which a missing asset for
 # the target is an error rather than "not built yet" (edge builds macos-arm64
 # only once BT-5307 lands, so it is optional there).
+# `ide_required` lists the channels that must publish the target's LiveView IDE archive
+# (beamtalk liveview-release.yml: release and nightly, linux and both macOS). There a missing
+# archive fails J7; elsewhere J7 skips, saying so (BT-5723). Narrowing either list is weakening.
 
 [targets.linux-x86_64]
 runner = "ubuntu-24.04"
 required = ["edge", "nightly", "release"]
+ide_required = ["nightly", "release"]
 
 [targets.macos-arm64]
 runner = "macos-15"
 required = ["nightly", "release"]
+ide_required = ["nightly", "release"]
 
 [targets.macos-x86_64]
 runner = "macos-15-intel"
 required = ["nightly", "release"]
+ide_required = ["nightly", "release"]
 
 [targets.windows-x86_64]
 runner = "windows-2022"
 required = ["nightly", "release"]
+
+# The channels that must publish the VS Code extension (beamtalk release.yml attaches the .vsix to
+# a release; edge and nightly publish none). There a missing .vsix fails the editors test;
+# elsewhere it skips, saying so (BT-5723). Narrowing it is weakening.
+[editors]
+vsix_required = ["release"]
 
 # One [[leg]] per (target, OTP role) the gate runs. `otp` is "min" or "max" and is
 # resolved against the dispatch payload's otp window, so a window bump in
@@ -1597,8 +1609,9 @@ otp = ["min", "max"]
 issues = ["BT-5413"]
 
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
-# The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel
-# that publishes none skips the test with that reason (it is never a vacuous pass). Tauri
+# The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel that
+# must publish one (`[editors] vsix_required`) and did not is red (BT-5723); a channel that
+# publishes none skips the test with that reason (it is never a vacuous pass). Tauri
 # desktop is out of scope; macos-x86_64 is not part of the editors matrix.
 
 [[test]]
@@ -1930,7 +1943,8 @@ otp = ["min", "max"]
 # ── J7 LiveView IDE (ADR 0154 § 6 J7, § 13; BT-5326) ───────────────────────────
 # The published IDE archive (bin/server <workspace-id>) and, on Linux for a release candidate,
 # the candidate image ghcr.io/jamesc/beamtalk-ide@<ide_image digest>, against a workspace of
-# the installed bundle, driven in a browser. A channel with no IDE archive (edge) or no image
+# the installed bundle, driven in a browser. A channel that must publish the target's IDE archive
+# (`ide_required`) and did not is red (BT-5723); one with no IDE archive (edge) or no image
 # (nightly, a selector run) skips with that reason. Every new test lands incubating (BT-5314).
 
 [[test]]
