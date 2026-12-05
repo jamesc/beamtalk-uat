@@ -18,8 +18,8 @@
 //    `--network host` against the installed workspace, loopback-only and without OIDC.
 //  - A channel that publishes no IDE archive (edge) or no image (nightly) has nothing to test:
 //    the test SKIPS with that reason, never passing vacuously. A channel that MUST publish this
-//    target's archive (targets.toml `ide_required`) and did not is RED (BT-5723): a release that
-//    failed to publish it never shows green. Windows has no IDE host build (ADR 0091;
+//    target's archive (targets.toml `ide_required`) and did not is RED (BT-5723), never a skip: it
+//    files a Bug now, and fails the gate once the test is blocking. Windows has no IDE host build (ADR 0091;
 //    targets.toml excludes it). The image is optional even on a release (a payload carries
 //    `ide_image` only when an rc image was pushed, ADR § 3), so its test keeps its skip.
 //

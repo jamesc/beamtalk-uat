@@ -54,9 +54,9 @@ interface HostResult {
 test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken .bt file from the bundle\'s LSP', { tag: ['@vsix', '@max-otp'] }, async ({ uat }, testInfo) => {
   test.setTimeout(15 * 60_000);
 
-  const vsix = await locateVsix();
+  const vsix = await locateVsix(undefined, undefined, uat.toolchain.selector);
   // A channel that must publish a .vsix (targets.toml `[editors] vsix_required`) and did not is
-  // red, never a skip: a release that failed to publish it must not show green (BT-5723).
+  // red, never a skip (BT-5723): it files a Bug now, and fails the gate once this test is blocking.
   expect(requiredButMissing(vsix, loadTargets().editors.vsix_required, 'a .vsix'), 'a release that failed to publish its .vsix').toBeNull();
   // A release without a .vsix is "nothing to test", said out loud (BT-5323): never a silent pass.
   test.skip(!vsix.found, vsix.found ? '' : `no .vsix to test: ${vsix.reason}`);

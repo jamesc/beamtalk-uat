@@ -121,7 +121,7 @@ const TargetsFile = z.object({
       // The channels that must publish this target's LiveView IDE archive (BT-5723): there, a
       // missing archive is red, not a skip. Narrowing it is weakening (the tripwire watches it).
       ide_required: z.array(Channel).default([]),
-    }),
+    }).strict(),
   ),
   // The channels that must publish the VS Code extension (.vsix) (BT-5723): there, a missing
   // .vsix is red, not a skip. Narrowing it is weakening (the tripwire watches it).

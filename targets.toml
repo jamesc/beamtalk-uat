@@ -1570,8 +1570,9 @@ otp = ["min", "max"]
 issues = ["BT-5413"]
 
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
-# The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel
-# that publishes none skips the test with that reason (it is never a vacuous pass). Tauri
+# The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel that
+# must publish one (`[editors] vsix_required`) and did not is red (BT-5723); a channel that
+# publishes none skips the test with that reason (it is never a vacuous pass). Tauri
 # desktop is out of scope; macos-x86_64 is not part of the editors matrix.
 
 [[test]]
@@ -1882,7 +1883,8 @@ otp = ["min", "max"]
 # ── J7 LiveView IDE (ADR 0154 § 6 J7, § 13; BT-5326) ───────────────────────────
 # The published IDE archive (bin/server <workspace-id>) and, on Linux for a release candidate,
 # the candidate image ghcr.io/jamesc/beamtalk-ide@<ide_image digest>, against a workspace of
-# the installed bundle, driven in a browser. A channel with no IDE archive (edge) or no image
+# the installed bundle, driven in a browser. A channel that must publish the target's IDE archive
+# (`ide_required`) and did not is red (BT-5723); one with no IDE archive (edge) or no image
 # (nightly, a selector run) skips with that reason. Every new test lands incubating (BT-5314).
 
 [[test]]

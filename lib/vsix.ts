@@ -27,8 +27,12 @@ export type VsixLocation =
   /** `channel`: the channel of the release that has none, when there is a release to ask. */
   | { found: false; reason: string; channel?: Channel };
 
-/** The .vsix in the resolve artifact, hash re-checked; or why there is none. */
-export async function locateVsix(dir: string = artifactDir(), override = process.env.BEAMTALK_UAT_VSIX): Promise<VsixLocation> {
+/**
+ * The .vsix in the resolve artifact, hash re-checked; or why there is none. `toolchainSelector`
+ * (ToolchainInfo.selector): for a `local:` toolchain the artifact is another build's, so a missing
+ * .vsix names no channel (nothing that release had to publish is known).
+ */
+export async function locateVsix(dir: string = artifactDir(), override = process.env.BEAMTALK_UAT_VSIX, toolchainSelector?: string): Promise<VsixLocation> {
   if (override) {
     if (!existsSync(override)) throw new Error(`BEAMTALK_UAT_VSIX points at ${override}, which does not exist`);
     const { sha256 } = await sha256File(override);
@@ -41,7 +45,8 @@ export async function locateVsix(dir: string = artifactDir(), override = process
   const manifest = Manifest.parse(JSON.parse(await readFile(file, 'utf8')));
   const names = Object.keys(manifest.assets).filter(isVsix);
   if (names.length === 0) {
-    return { found: false, channel: manifest.channel, reason: `${manifest.channel} release ${manifest.tag} publishes no .vsix (assets: ${Object.keys(manifest.assets).join(', ') || 'none'})` };
+    const channel = toolchainSelector?.startsWith('local:') ? undefined : manifest.channel;
+    return { found: false, channel, reason: `${manifest.channel} release ${manifest.tag} publishes no .vsix (assets: ${Object.keys(manifest.assets).join(', ') || 'none'})` };
   }
   if (names.length > 1) throw new Error(`release ${manifest.tag} lists several .vsix assets (${names.join(', ')}); the editors test expects one`);
   const name = names[0]!;

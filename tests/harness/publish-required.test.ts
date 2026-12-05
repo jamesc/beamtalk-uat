@@ -47,6 +47,10 @@ test('a release that failed to publish its .vsix is red; edge, which publishes n
   const edge = await locateVsix(await resolved('edge', bundleSet('edge')), undefined);
   expect(edge.found).toBe(false);
   expect(requiredButMissing(edge, required, 'a .vsix')).toBeNull();
+  // A stale release artifact under a local: toolchain is another build's: no channel, so it skips.
+  const stale = await locateVsix(await resolved('v1.2.3', bundleSet('1.2.3')), undefined, 'local:/somewhere/beamtalk');
+  expect(stale.found).toBe(false);
+  expect(requiredButMissing(stale, required, 'a .vsix')).toBeNull();
   // No resolve artifact (a local: toolchain): nothing to ask, so the skip stands.
   const none = await locateVsix(join(await mkdtemp(join(tmpdir(), 'btuat-publish-')), 'nothing'), undefined);
   expect(requiredButMissing(none, required, 'a .vsix')).toBeNull();
