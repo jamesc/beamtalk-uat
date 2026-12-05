@@ -14,7 +14,7 @@ const MESSY = 'Object subclass: Messy\n  class greet =>   "hi"\n';
 const CANONICAL = 'Object subclass: Messy\n\n  class greet => "hi"\n';
 
 // ── a realistic corpus (BT-5719, BT-5183) ────────────────────────────────────
-// The tests above format two lines with no comments, symbols or unusual numbers. This corpus
+// The contracts in fmt.test.ts format two lines with no comments, symbols or unusual numbers. This corpus
 // has comments in the awkward places (trailing, between keyword parts, after a cascade `;`,
 // before a block's `]`, inside list and dictionary literals), symbols (`#foo:bar:`, `#+`,
 // `#'a b'`, `#'it''s'`, a non-ASCII one) and numbers (`16rFF`, `-16rFF`, `1e3`, `2.5e-3`, a
