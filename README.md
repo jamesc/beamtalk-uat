@@ -128,6 +128,32 @@ runs but is not listed fails its leg, and the harness self-test
 files a Bug but never fails the gate result; after 10 consecutive green nightlies on a
 target, `graduate.yml` opens a PR that makes it `blocking` there.
 
+## External dependencies
+
+A red may not be the candidate's fault when a test reaches a service the candidate does not control
+(BT-5723). Each such dependency has a class, so triage re-runs an outage once and tells the owner
+instead of filing a toolchain Bug (ADR 0154 § 11). The rule is narrow on purpose: a failure counts as
+`infra` only when the evidence says the network failed (no answer, a timeout, a 5xx, a 408 or a 429).
+An answer from the service, such as a 404 or "not found", keeps its class, and so does anything the
+candidate itself could have caused. The service names (`EXTERNAL_SERVICES` in `lib/classify.ts`) are
+in the first column; `tests/harness/external.test.ts` checks that each is listed here and used by a test.
+
+| Dependency | Tests | `infra` when | How |
+|---|---|---|---|
+| `github-previous-release`: GitHub assets of the release **before** the candidate | J8 | no answer, a 5xx, 408 or 429 (a 404 is an answer) | `fetchExternalAsset()`, bounded below the step's hang guard |
+| GitHub API: which release is the previous one | J8 | it cannot be read | `ReleaseLookupError` (`lib/upgrade.ts`) |
+| `registry-index`: the live registry index (github.com/jamesc/beamtalk-registry) | J9 | the harness's own clone or fetch times out or `looksLikeNetworkFailure()` | `externalFailure()`; a stale cache or a missing ref keeps its class |
+| `registry-network`: the network under `deps add` from the live registry | J3 | the output looks like a network failure **and** the harness cannot reach the registry either | `looksLikeNetworkFailure()` + `hostReachable()`: the candidate's own TLS or proxy failing while the host is up is the candidate's red |
+| `vscode-download`: the pinned VS Code, update.code.visualstudio.com | editors | any failure of the download (it runs nothing of the candidate) | `external()` around `downloadAndUnzipVSCode`, whose idle timeout ends a stall |
+| `ghcr`: ghcr.io, for the candidate IDE image | J7 | `docker pull` times out, or its output looks like a network failure | `externalFailure()`; any answer (not there, not public, wrong platform) is the candidate's |
+| GitHub assets of a **rolling** candidate (`edge`, `nightly`) | J1 | transient (BT-5586) | `fetchReleaseAsset` (`lib/install.ts`) |
+| GitHub assets of a **version-tag** candidate | J1 | never, on purpose | the candidate's own published assets: a missing or broken one is a finding |
+| OTP downloads: erlang.org, builds.hex.pm, erlef/otp_builds, brew, asdf | J1 | a setup step fails | `provisioning()` (BT-5450); a *documented* install step that runs and fails is `docs`, one cut off or that cannot spawn is `infra` (`documentedStepClass`) |
+| beamtalk.dev and the promoted release's assets | J1 unflagged | never, on purpose | the project's own install path after a promotion: a red is the priority-2 Bug users would hit |
+| A registry package's repository | J9 | not a test red | the J9 report records the ref as untested (`lib/canary.ts`, `lib/j9-report.ts`) |
+| The registry under perf's `deps add` (buccaneer) | perf | report-only until `bench/thresholds.toml` is calibrated (BT-5407) | `perf.yml` |
+| Release downloads in the `resolve` job | every leg | a rolling release that moved is `superseded`; a tagged one is an integrity failure | `lib/resolve.ts`; a leg with no report is `infra` (`lib/triage.ts`) |
+
 ## Governance
 
 The rules are in [`CLAUDE.md`](./CLAUDE.md) (and `AGENTS.md`, which says the same).

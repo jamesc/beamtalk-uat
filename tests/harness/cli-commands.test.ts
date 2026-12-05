@@ -12,6 +12,8 @@ import { helpCommands } from '../../lib/cli-help.ts';
 import { CLAP_HELP_COMMAND, CLI_COMMANDS, CliCommand } from '../../schemas/cli-commands.ts';
 
 const CLI_TESTS = join(import.meta.dirname, '..', 'cli');
+/** Layer-1 files that test a documented command under another name: file -> the command. */
+const EXTRA_LAYER1_FILES: Record<string, string> = { 'fmt-corpus': 'fmt' };
 
 const HELP = `Beamtalk compiler command-line interface
 
@@ -52,6 +54,11 @@ test('the documented command list is well-formed and excludes clap\'s own help',
   expect(new Set(CLI_COMMANDS).size).toBe(CLI_COMMANDS.length);
   expect(CLI_COMMANDS).not.toContain(CLAP_HELP_COMMAND);
   expect(CliCommand.safeParse('frobnicate').success).toBe(false);
+  // Each extra Layer-1 file names a documented command, and is not itself one.
+  for (const [file, cmd] of Object.entries(EXTRA_LAYER1_FILES)) {
+    expect(CLI_COMMANDS as readonly string[], file).toContain(cmd);
+    expect(CLI_COMMANDS as readonly string[], file).not.toContain(file);
+  }
   for (const c of CLI_COMMANDS) expect(c).toMatch(/^[a-z][a-z0-9-]*$/);
 });
 
@@ -62,6 +69,8 @@ test('every documented command has its Layer-1 tests under tests/cli/, and every
   const layer1 = readdirSync(CLI_TESTS, { withFileTypes: true })
     .filter((e) => e.isDirectory() || e.name.endsWith('.test.ts'))
     .map((e) => e.name.replace(/\.test\.ts$/, ''))
-    .filter((n) => n !== 'help'); // help.test.ts covers the global flags, not a command
+    .filter((n) => n !== 'help') // help.test.ts covers the global flags, not a command
+    // A second file for one command, named here with the command it tests (BT-5719: the fmt corpus).
+    .map((n) => EXTRA_LAYER1_FILES[n] ?? n);
   expect(layer1.filter((n) => !(CLI_COMMANDS as readonly string[]).includes(n)), 'Layer-1 tests/cli/ entries that are not documented commands').toEqual([]);
 });

@@ -23,6 +23,7 @@ import { dirname, join } from 'node:path';
 
 import { promisify } from 'node:util';
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from '@vscode/test-electron';
+import { external } from '../../lib/classify.ts';
 import { expect, scaffold, test, writeSource } from '../../lib/index.ts';
 import { loadTargets, requiredButMissing } from '../../lib/targets.ts';
 import { REPO_ROOT, uatDir } from '../../lib/toolchain.ts';
@@ -91,7 +92,8 @@ test('the candidate .vsix, installed in VS Code, gets a diagnostic for a broken 
   const broken = await writeSource(project, 'src/broken.bt', BROKEN);
 
   const code = await uat.step('download VS Code ' + VSCODE_VERSION, async () => {
-    return downloadAndUnzipVSCode({ version: VSCODE_VERSION, cachePath: join(uatDir(), 'vscode-cache') });
+    // VS Code's CDN is not the candidate: a failed download is infra (BT-5723).
+    return external(test.info(), 'vscode-download', () => downloadAndUnzipVSCode({ version: VSCODE_VERSION, cachePath: join(uatDir(), 'vscode-cache') }));
   }, { timeoutMs: 10 * 60_000 });
 
   // Linux has no display on a runner: a virtual one for this test only, stopped before teardown.
