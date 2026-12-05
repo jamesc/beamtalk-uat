@@ -46,6 +46,7 @@ import {
   type RunningIde,
 } from '../../lib/ide.ts';
 import { workspaceRegistrations } from '../../lib/project.ts';
+import { externalFailure } from '../../lib/classify.ts';
 import { expect, ownWorkspaceIds, remainingWorkspaceProcs, scaffold, test, writeSource, type Uat } from '../../lib/index.ts';
 import { hostTarget } from '../../lib/targets.ts';
 
@@ -306,6 +307,9 @@ test('J7: the candidate IDE image (Linux, --network host) attaches to the instal
 
   await uat.step(`docker pull ${img.image} (public ghcr, no credentials)`, async () => {
     const r = await docker(uat, ['pull', img.image], 10 * 60_000);
+    // ghcr unreachable is infra (BT-5723); an image the registry answers it does not have is the
+    // candidate's missing image, and keeps its class.
+    if (r.code !== 0 && !/manifest unknown|not found|denied/i.test(r.stdout + r.stderr)) externalFailure(test.info(), 'ghcr');
     expect(r.code, r.stdout + r.stderr).toBe(0);
     const d = await docker(uat, ['image', 'inspect', '-f', '{{json .RepoDigests}}', img.image]);
     expect(d.stdout, 'the pulled image is the payload\'s digest').toContain(img.image.split('@')[1]!);

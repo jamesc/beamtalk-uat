@@ -20,6 +20,7 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
+import { external } from '../../lib/classify.ts';
 import { expect, listFiles, plain, test, type Uat } from '../../lib/index.ts';
 import { binariesNamed, latestRelease, loadCandidate, promoted, UNFLAGGED_INSTALLER, verifiedArchive } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
@@ -36,7 +37,8 @@ function pathWith(uat: Uat, dir: string): Record<string, string> {
 }
 
 async function download(url: string, dest: string): Promise<void> {
-  const res = await fetch(url, { redirect: 'follow' });
+  // No answer at all (DNS, a reset, a timeout) is infra (BT-5723); any HTTP answer is checked below.
+  const res = await external(test.info(), 'installer-host', () => fetch(url, { redirect: 'follow' }));
   expect(res.status, `GET ${url}`).toBe(200);
   await writeFile(dest, Buffer.from(await res.arrayBuffer()));
 }

@@ -37,6 +37,7 @@
 import { existsSync } from 'node:fs';
 import { cp, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { externalFailure, looksLikeNetworkFailure } from '../../lib/classify.ts';
 import { expect, ownWorkspaceIds, plain, remainingWorkspaceProcs, scaffold, snapshot, test, workspaceRegistrations, type RunResult, type Uat } from '../../lib/index.ts';
 import { refusesConnections, waitForHttp, type HttpResponse } from '../../lib/http.ts';
 import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
@@ -76,6 +77,9 @@ async function project(uat: Uat): Promise<string> {
   const dir = await uat.step('new --app', async () => scaffold(uat, NAME, { app: true }));
   await uat.step('deps add buccaneer (the real registry)', async () => {
     const r = await uat.bt(['deps', 'add', 'buccaneer'], { cwd: dir, timeoutMs: NET.timeoutMs - 10_000 });
+    // The network under the live registry failing is infra (BT-5723); the toolchain refusing, or
+    // the registry answering that something is not there, keeps its class.
+    if (r.code !== 0 && looksLikeNetworkFailure(r.stdout + r.stderr)) externalFailure(test.info(), 'registry-network');
     expect(r.code, out(r)).toBe(0);
     expect(r.stdout + r.stderr).toMatch(/buccaneer/);
     const toml = await readFile(join(dir, 'beamtalk.toml'), 'utf8');

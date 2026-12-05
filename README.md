@@ -128,6 +128,30 @@ runs but is not listed fails its leg, and the harness self-test
 files a Bug but never fails the gate result; after 10 consecutive green nightlies on a
 target, `graduate.yml` opens a PR that makes it `blocking` there.
 
+## External dependencies
+
+A red may not be the candidate's fault when a test reaches a service the candidate does not control
+(BT-5723). Each such dependency has a class, so triage re-runs an outage once and tells the owner
+instead of filing a toolchain Bug (ADR 0154 § 11). The services named in backticks are
+`EXTERNAL_SERVICES` in `lib/classify.ts`, and `tests/harness/external.test.ts` checks that each one
+is listed here and used by a test. A test marks the failure with `external(...)`/`externalFailure(...)`.
+
+| Dependency | Tests | On failure | How |
+|---|---|---|---|
+| `github-previous-release`: GitHub assets of the release **before** the candidate | J8 | `infra` | `external()` around the archive and `.sha256` downloads |
+| GitHub API: which release is the previous one | J8 | `infra` | `ReleaseLookupError` (`lib/upgrade.ts`) |
+| GitHub assets of a **rolling** candidate (`edge`, `nightly`) | J1 | `infra` when transient | `fetchReleaseAsset` (`lib/install.ts`, BT-5586) |
+| GitHub assets of a **version-tag** candidate | J1 | `toolchain` (on purpose) | the candidate's own published assets: a missing or broken one is a finding |
+| OTP downloads: erlang.org, builds.hex.pm, erlef/otp_builds, brew, asdf | J1 | `infra` | `provisioning()` (BT-5450) for setup; a *documented* install step that runs and fails is `docs`, one cut off or that cannot spawn is `infra` (`documentedStepClass`) |
+| `registry-index`: the live registry index (github.com/jamesc/beamtalk-registry) | J9 | `infra` | `externalFailure()` when the clone or fetch of the index fails |
+| A registry package's repository | J9 | not a test red | the J9 report records the ref as untested (`lib/canary.ts`, `lib/j9-report.ts`) |
+| `registry-network`: the network under `deps add` from the live registry | J3 | `infra` when the output says the network failed | `looksLikeNetworkFailure()` (a resolve, connect, TLS or 5xx failure; never a 4xx, which is an answer) |
+| `vscode-download`: the pinned VS Code, update.code.visualstudio.com | editors | `infra` | `external()` around `downloadAndUnzipVSCode` |
+| `ghcr`: ghcr.io, for the candidate IDE image | J7 | `infra` unless the registry answers that the image is not there (that is the candidate's missing image) | `externalFailure()` after `docker pull` |
+| `installer-host`: the plain install path after a promotion (beamtalk.dev, and GitHub for the Windows zip) | J1 unflagged | `infra` when there is no answer at all; any HTTP answer is checked | `external()` around the `fetch` |
+| The registry under perf's `deps add` (buccaneer) | perf | report-only until `bench/thresholds.toml` is calibrated (BT-5407) | `perf.yml` |
+| Release downloads in the `resolve` job | every leg | an integrity failure on a tagged release, `superseded` on a moved rolling one | `lib/resolve.ts`; a leg with no report is `infra` (`lib/triage.ts`) |
+
 ## Governance
 
 The rules are in [`CLAUDE.md`](./CLAUDE.md) (and `AGENTS.md`, which says the same).

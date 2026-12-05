@@ -118,3 +118,48 @@ export async function provisioning<T>(info: { annotations: Annotation[] }, fn: (
 export function reclassAfterSuperseded(info: { annotations: Annotation[] }, cls: FailureClass = DEFAULT_CLASS): void {
   if (classify(info.annotations) === 'superseded') annotateFailureClass(info, cls);
 }
+
+/**
+ * The services outside the candidate that a gated test reaches (BT-5723, ADR 0154 § 11): a
+ * failure to reach one is not the candidate's fault, so it is classed `infra` (one re-run, then
+ * the owner is told; nothing is filed in BT). README § "External dependencies" lists each, with
+ * the tests that use it; `tests/harness/external.test.ts` keeps the two in step.
+ */
+export const EXTERNAL_SERVICES = {
+  'github-previous-release': 'GitHub: the assets of the release BEFORE the candidate (J8)',
+  'registry-index': 'the live package registry index, github.com/jamesc/beamtalk-registry (J9)',
+  'registry-network': 'the network under a `deps add` from the live registry (J3)',
+  'vscode-download': 'the pinned VS Code download, update.code.visualstudio.com (editors)',
+  ghcr: 'ghcr.io, for the candidate IDE image (J7)',
+  'installer-host': 'the plain install path after a promotion: beamtalk.dev, and GitHub for the Windows zip (J1 unflagged)',
+} as const;
+export type ExternalService = keyof typeof EXTERNAL_SERVICES;
+
+/** Class the test `infra` because `service` failed, and say which (an `external` annotation). */
+export function externalFailure(info: { annotations: Annotation[] }, service: ExternalService): void {
+  annotateFailureClass(info, 'infra');
+  info.annotations.push({ type: 'external', description: service });
+}
+
+/**
+ * Run `fn`, which only reaches `service` (it exercises nothing of the candidate), and class the
+ * test `infra` if it fails. The error is rethrown unchanged: the red still happens.
+ */
+export async function external<T>(info: { annotations: Annotation[] }, service: ExternalService, fn: () => T | Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    externalFailure(info, service);
+    throw e;
+  }
+}
+
+/**
+ * Does a command's output say the NETWORK failed (a name that did not resolve, a connection
+ * refused, reset or timed out, a TLS failure), rather than the service answering? An HTTP 4xx
+ * is an answer (a package or asset that is not there), so it never counts.
+ */
+export function looksLikeNetworkFailure(text: string): boolean {
+  if (/returned error: 4\d\d|\b40[0-9] (?:Not Found|Forbidden|Unauthorized|Bad Request)\b/i.test(text)) return false;
+  return /could not resolve host|temporary failure in name resolution|name or service not known|failed to connect to|connection (?:timed out|refused|reset)|operation timed out|network is unreachable|tls handshake|ssl_error|gnutls_handshake|early eof|the remote end hung up unexpectedly|returned error: 5\d\d/i.test(text);
+}
