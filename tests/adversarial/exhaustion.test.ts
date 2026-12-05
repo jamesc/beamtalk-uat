@@ -205,7 +205,7 @@ test('a corrupt workspace metadata.json: list warns with a hint, status refuses 
     const text = await readFile(meta, 'utf8');
     await writeFile(meta, text.slice(0, Math.floor(text.length / 3)));
   });
-  const metaPattern = new RegExp(basename(meta).replace('.', '\\.'));
+  const metaPattern = new RegExp(basename(meta).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   try {
     // One documented behaviour per command (BT-5416, BT-5017), never a silent success.
     await uat.step('beamtalk workspace list: lists, and warns on stderr naming metadata.json, with a hint', async () => {
@@ -226,7 +226,9 @@ test('a corrupt workspace metadata.json: list warns with a hint, status refuses 
       // Read it once the node is stopped: a running node is a second writer of the file.
       const s = await uat.bt(['workspace', 'stop'], { cwd: project, timeoutMs: 60_000 });
       expect(s.code, out(s)).toBe(0);
-      const healed = JSON.parse(await readFile(meta, 'utf8')) as { project_path?: unknown };
+      const text = await readFile(meta, 'utf8');
+      let healed: { project_path?: unknown } = {};
+      expect(() => (healed = JSON.parse(text) as typeof healed), `run . left metadata.json unreadable:\n${text}`).not.toThrow();
       expect(String(healed.project_path).replace(/\\/g, '/'), 'the rewritten metadata.json names the project').toMatch(/\/meta_app$/);
     }, BUILD);
   } finally {
