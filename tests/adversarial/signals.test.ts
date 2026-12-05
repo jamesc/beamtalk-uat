@@ -17,7 +17,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BUILD, CLASSES, cleanBuildOf, compiledOutput, compilingFor, generateClasses, out } from '../../lib/adversarial.ts';
+import { beamRewritten, BUILD, CLASSES, cleanBuildOf, compiledOutput, generateClasses, out } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, test, type Uat } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp-session.ts';
@@ -43,9 +43,12 @@ test('SIGTERM during build: it exits promptly, leaves no process or lock behind,
   }, BUILD);
   await generateClasses(project, CLASSES, 2); // every file changed: the next build recompiles all
 
+  // On an event (BT-5723): the build has started writing its output, so the interrupt lands
+  // mid-way through it; not a fixed delay after `Compiling`.
+  const written = beamRewritten(project);
   const build = await uat.spawn(uat.toolchain.bin, ['build'], { cwd: project, label: 'build (to be interrupted)' });
-  const outcome = await uat.step('SIGTERM the build 300 ms into compiling', async () => {
-    const o = await interruptWhen(build, 'SIGTERM', compilingFor(300));
+  const outcome = await uat.step('SIGTERM the build once it is writing its output', async () => {
+    const o = await interruptWhen(build, 'SIGTERM', written);
     landed(o, 'build');
     return o;
   }, BUILD);

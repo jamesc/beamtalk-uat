@@ -32,6 +32,8 @@ const PAUSE_MS = 10;
 /** The rate the load must reach (ADR 0154 § 7: "4 senders drive 10k msg/s"). */
 const RATE = 10_000;
 const TOTAL = SENDERS * BATCHES * SIZE;
+/** Replies tallied before the edit lands: the load is under way (a twentieth of it, ~0.4 s at the rate). */
+const UNDER_WAY = TOTAL / 20;
 
 /**
  * Stop every session, each even when another's stop throws (a workspace node that outlived
@@ -69,13 +71,20 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
     await uat.step(`start ${SENDERS} senders (${TOTAL} messages, ~10k msg/s)`, async () => {
       expect(await ev(`LoadDriver start: c senders: ${SENDERS} batches: ${BATCHES} size: ${SIZE} pauseMs: ${PAUSE_MS} tally: t`)).toContain(String(SENDERS));
     });
-    await uat.step('1.5 s into the load: bump answers #v2 on disk, then Workspace sync', async () => {
-      await sleep(1_500);
+    await uat.step('once replies are arriving: bump answers #v2 on disk, then Workspace sync', async () => {
+      // On an event (BT-5723), not a fixed 1.5 s sleep: the edit lands once the load is visibly
+      // under way (UNDER_WAY replies tallied), waiting at most the 1.5 s the sleep took.
+      const deadline = Date.now() + 1_500;
+      let report = numbers(await ev('t report'));
+      while (report[0]! + report[1]! < UNDER_WAY && Date.now() < deadline) {
+        await sleep(25);
+        report = numbers(await ev('t report'));
+      }
       // The load must still be running when the edit lands, or this tests nothing (a harness miss).
-      const [, , , done] = numbers(await ev('t report'));
+      const [, , , done] = report;
       if ((done ?? 0) >= SENDERS) {
         annotateFailureClass(test.info(), 'harness');
-        throw new Error('every sender finished within 1.5 s: the load never overlapped the sync');
+        throw new Error('every sender finished before the edit: the load never overlapped the sync');
       }
       // The method body's answer (a line of its own), not the doc comment that names it.
       const text = await readFile(source, 'utf8');

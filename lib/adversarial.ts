@@ -20,7 +20,7 @@
  * registry: it must be an isolated member (`isolated = "adv"` in targets.toml, tagged
  * `@thirdparty` `@adv`), run only in j9.yml's no-secret jobs (tests/harness/j3.test.ts).
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { cp, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -170,15 +170,34 @@ export async function cleanBuildOf(uat: Uat, project: string): Promise<Record<st
 }
 
 /**
- * A condition for lib/signals.ts `interruptWhen`: `ms` milliseconds after the process first
- * reports it is compiling (`Compiling <n> ...`), so the interrupt lands mid-compile.
+ * A condition for lib/signals.ts `interruptWhen` (BT-5723): the build has written a generated
+ * class's `.beam` (`gen<n>.beam`) since this was called, so it is mid-way through writing its
+ * output. An event, not a fixed delay after `Compiling`: it holds on a slow runner and a fast one
+ * alike. Each file is compared with its own mtime when this was called (a new file, or a changed
+ * mtime), never with the wall clock, so a coarse file-system clock cannot fire it early or late.
  */
-export function compilingFor(ms: number): (s: { ms: number; output: string }) => boolean {
-  let seen: number | undefined;
-  return ({ ms: now, output }) => {
-    if (seen === undefined && /Compiling \d+/.test(output)) seen = now;
-    return seen !== undefined && now - seen >= ms;
+export function beamRewritten(project: string): (s?: unknown) => boolean {
+  const ebin = join(project, '_build', 'dev', 'ebin');
+  const mtimes = (): Map<string, number> => {
+    const out = new Map<string, number>();
+    let names: string[];
+    try {
+      names = readdirSync(ebin);
+    } catch {
+      return out; // no ebin yet
+    }
+    for (const f of names) {
+      if (!/(^|@)gen\d+\.beam$/.test(f)) continue;
+      try {
+        out.set(f, statSync(join(ebin, f)).mtimeMs);
+      } catch {
+        // replaced between the listing and the stat: the next poll sees it
+      }
+    }
+    return out;
   };
+  const before = mtimes();
+  return () => [...mtimes()].some(([f, t]) => before.get(f) !== t);
 }
 
 /**
