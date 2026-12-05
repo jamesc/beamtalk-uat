@@ -345,6 +345,22 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
 
+# The fmt corpus (BT-5719): comments in awkward places, symbol and number spellings, a CRLF
+# file and a BOM file (fixtures/fmt_corpus); and a file fmt must skip (parse errors).
+[[test]]
+id = "cli/fmt-corpus.test.ts::fmt on a realistic corpus keeps every comment and literal spelling, its output checks, and a second run changes nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: fmt rewrites #+ as #'+' (every other step green) (BT-5781).
+issues = ["BT-5781"]
+
+[[test]]
+id = "cli/fmt-corpus.test.ts::fmt skips a file with parse errors with a warning naming it, leaves it byte-identical, and formats the rest"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 [[test]]
 id = "cli/help.test.ts::--help lists the command surface on stdout and exits 0"
 status = "blocking"
@@ -2259,6 +2275,76 @@ targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: a garbage cached entry: no recovery and no hint (BT-5416).
 issues = ["BT-5416"]
+
+# Hostile source input (BT-5719): 20,000-deep nesting of each construct, an unterminated string,
+# a `/*`, through the CLI, the LSP and MCP.
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested ( ): build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779).
+issues = ["BT-5779"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested [ ] blocks: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779).
+issues = ["BT-5779"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested { } tuples: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested #( ) list literals: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::20,000 nested #[ ] literals: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::a 20,000-term ** chain: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::the LSP on each deeply nested file: hover is answered, the next request too, and the server stays up"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::MCP load_file and evaluate on deeply nested source: an explained tool error, and the workspace still answers 1 + 1"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: evaluate of over ~5 KB drops the REPL WebSocket, unexplained (BT-5780).
+issues = ["BT-5780"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::an unterminated string on line 3: build reports one error at line 3, not a cascade, and the LSP outline still lists the methods after it"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/hostile-source.test.ts::a /* on line 3: build reports one error at line 3, not a cascade, and the LSP outline still lists the methods after it"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red on 0.7.0-edge+46470d6: the LSP outline loses every method after the /* (BT-5782).
+issues = ["BT-5782"]
 
 # ── Private security tests (BT-5320, ADR 0154 § 7) ──────────────────────────────
 # Distribution security and secret leakage run in the PRIVATE jamesc/beamtalk-uat-security, which
