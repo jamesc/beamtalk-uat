@@ -10,18 +10,24 @@
 //     the output is one complete release;
 //   - the CLI, the LSP and MCP on one registry cache at once: every one of them finishes, and
 //     the cache is still a usable index.
+//   - `build`, `test` and `check` started together on one project, twice (BT-5721): every one
+//     succeeds, and the output is a clean sequential build's;
+//   - two `deps update` at once, and `deps add` during a `build` (BT-5721): the lock parses and
+//     equals the one a sequential run writes (isolated: it fetches from local git remotes).
 //
 // The registry case uses a local index served from a local bare git repository (so the
 // toolchain clones and refreshes it into its cache, as it does the real one): an isolated
 // member (`isolated = "adv"`, @thirdparty @adv), run only in j9.yml's no-secret jobs.
 
-import { readdir, readFile, rm } from 'node:fs/promises';
+import { cp, readdir, readFile, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse as parseToml } from 'smol-toml';
 import { bareRemote, BUILD, CLASSES, cleanBuildOf, compiledOutput, compilingFor, generateClasses, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
-import { expect, listFiles, scaffold, StdioRpc, test, type Proc, type Uat } from '../../lib/index.ts';
+import { expect, listFiles, scaffold, StdioRpc, test, writeSource, type Proc, type Uat } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp-session.ts';
 import { exitWithin, interruptWhen, runningWorkspaces, survivors } from '../../lib/signals.ts';
 import { setPackageVersion, stageFixture } from '../../lib/release.ts';
@@ -230,4 +236,162 @@ test('the CLI, the LSP and MCP on one registry cache at once: each finishes, and
     // (`uat.privateEpmdForAll()`, BT-5396 shipped), which the teardown sweep checks.
     expect(await runningWorkspaces(uat.env.home)).toEqual([]);
   });
+});
+
+// ── test racing build (BT-5721; BT-5133 item 1, BT-5186 item 3) ──────────────────────────────
+
+/**
+ * sha256 of a `.beam` without the chunks that record where it was compiled from (`CInf`, `Dbgi`,
+ * `Docs`: they hold the source's absolute path, so two copies of one project never agree on
+ * them; the same chunks `beam_lib:cmp/2` and `strip` set aside). Everything that runs is kept.
+ */
+function beamCodeDigest(beam: Buffer): string {
+  if (beam.toString('latin1', 0, 4) !== 'FOR1' || beam.toString('latin1', 8, 12) !== 'BEAM') throw new Error('not a BEAM file');
+  const h = createHash('sha256');
+  for (let off = 12; off + 8 <= beam.length; ) {
+    const id = beam.toString('latin1', off, off + 4);
+    const size = beam.readUInt32BE(off + 4);
+    if (!['CInf', 'Dbgi', 'Docs'].includes(id)) h.update(beam.subarray(off, off + 8 + size));
+    off += 8 + Math.ceil(size / 4) * 4;
+  }
+  return h.digest('hex');
+}
+
+/**
+ * The compiled output of a project: `_build/dev/ebin` (as compiledOutput, byte for byte) and its
+ * native ebin (each beam by {@link beamCodeDigest}: a native module records its source path).
+ */
+async function buildOutput(project: string): Promise<Record<string, string>> {
+  const nativeEbin = join(project, '_build', 'dev', 'native', 'ebin');
+  const native = existsSync(nativeEbin) ? (await listFiles(nativeEbin)).filter((f) => !f.startsWith('.')) : [];
+  const out: Record<string, string> = Object.fromEntries(Object.entries(await compiledOutput(project)).map(([f, h]) => [`ebin/${f}`, h]));
+  for (const f of native) {
+    const bytes = await readFile(join(nativeEbin, f));
+    out[`native/ebin/${f}`] = f.endsWith('.beam') ? beamCodeDigest(bytes) : createHash('sha256').update(bytes).digest('hex');
+  }
+  return out;
+}
+
+/** A BUnit test that calls the project's native module (whose beam a concurrent build may prune). */
+const RACE_TEST = `// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+TestCase subclass: RaceNativeTest
+
+  testNative => self assert: ((Erlang race_native) answer) equals: 42
+`;
+
+test('build, test and check started together on one project, twice: all succeed, and the output is a clean sequential build\'s', async ({ uat }) => {
+  const project = await uat.step('a project with many classes, a native module and a test that calls both, built once', async () => {
+    const dir = await scaffold(uat, 'race');
+    await generateClasses(dir, CLASSES, 1);
+    await writeSource(dir, 'native/race_native.erl', '%% Copyright 2026 James Casey\n%% SPDX-License-Identifier: Apache-2.0\n-module(race_native).\n-export([answer/0]).\nanswer() -> 42.\n');
+    await writeSource(dir, 'test/race_native_test.bt', RACE_TEST);
+    const r = await uat.bt(['build'], { cwd: dir, timeoutMs: 150_000 });
+    expect(r.code, out(r)).toBe(0);
+    return dir;
+  }, BUILD);
+  for (const round of [1, 2]) {
+    await uat.step(`round ${round}: edit every class, then build, test and check at once; each exits 0`, async () => {
+      await generateClasses(project, CLASSES, round + 1);
+      const procs = [
+        await uat.spawn(uat.toolchain.bin, ['build'], { cwd: project, label: `build (round ${round})` }),
+        await uat.spawn(uat.toolchain.bin, ['test'], { cwd: project, label: `test (round ${round})` }),
+        await uat.spawn(uat.toolchain.bin, ['check'], { cwd: project, label: `check (round ${round})` }),
+      ];
+      // Each exited process is marked stopped once it has; one still running is left to the
+      // teardown sweep, which reports it as a leak.
+      for (const p of procs) {
+        const exit = await exitWithin(p, 170_000);
+        if (exit) p.stopped = true;
+        expect(exit, `${p.label}\n--- stdout\n${p.stdout}\n--- stderr\n${p.stderr}`).toEqual({ code: 0, signal: null });
+      }
+    }, { timeoutMs: 200_000 });
+  }
+  await uat.step('the output equals a clean sequential build, test and check of the same sources', async () => {
+    const clean = join(uat.env.work, 'clean');
+    for (const f of ['src', 'test', 'native', 'beamtalk.toml']) await cp(join(project, f), join(clean, f), { recursive: true });
+    for (const cmd of [['build'], ['test'], ['check']]) {
+      const r = await uat.bt(cmd, { cwd: clean, timeoutMs: 150_000 });
+      expect(r.code, `${cmd[0]} (sequential)\n${out(r)}`).toBe(0);
+    }
+    const want = await buildOutput(clean);
+    expect(Object.keys(want).some((f) => f === 'native/ebin/race_native.beam'), Object.keys(want).join(', ')).toBe(true);
+    expect(await buildOutput(project)).toEqual(want);
+  }, { timeoutMs: 240_000 });
+});
+
+// ── two deps commands at once (BT-5721; BT-5133 item 2) ─────────────────────────────────────
+
+/** A project's beamtalk.lock as data, order-independent (plain TOML: the URLs are local fixtures). */
+async function lockOf(project: string): Promise<{ name?: string; url?: string; reference?: string; sha?: string }[]> {
+  const lock = parseToml(await readFile(join(project, 'beamtalk.lock'), 'utf8')) as { package?: { name?: string; url?: string; reference?: string; sha?: string }[] };
+  return [...(lock.package ?? [])].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
+
+test('two deps update at once, and deps add during a build: the lock parses and equals a sequential run\'s', ISOLATED, async ({ uat }) => {
+  const one = await uat.step('two packages as local git remotes', () => bareRemote(uat, 'lockdep_one'));
+  const two = await bareRemote(uat, 'lockdep_two');
+  const index = await localRegistry(uat, []);
+  const env = registryEnv(uat, index);
+  const deps = `lockdep_one = { git = ${JSON.stringify(one.url)}, tag = ${JSON.stringify(one.tag)} }\nlockdep_two = { git = ${JSON.stringify(two.url)}, tag = ${JSON.stringify(two.tag)} }`;
+  const withDeps = async (name: string) => {
+    const dir = await scaffold(uat, name);
+    const path = join(dir, 'beamtalk.toml');
+    const text = await readFile(path, 'utf8');
+    await writeSource(dir, 'beamtalk.toml', text.replace(/^\[dependencies\][ \t]*$/m, `[dependencies]\n${deps}`));
+    return dir;
+  };
+  const sequential = await uat.step('sequential: deps update, then deps update again', async () => {
+    const dir = await withDeps('seq_update');
+    for (let i = 0; i < 2; i++) {
+      const r = await uat.bt(['deps', 'update'], { cwd: dir, env, timeoutMs: 120_000 });
+      expect(r.code, out(r)).toBe(0);
+    }
+    return lockOf(dir);
+  }, { timeoutMs: 280_000 });
+  expect(sequential.map((p) => p.name)).toEqual(['lockdep_one', 'lockdep_two']);
+  await uat.step('two deps update at once on one project: both exit 0, and the lock equals the sequential one', async () => {
+    const dir = await withDeps('par_update');
+    const [a, b] = await Promise.all([
+      uat.bt(['deps', 'update'], { cwd: dir, env, timeoutMs: 120_000 }),
+      uat.bt(['deps', 'update'], { cwd: dir, env, timeoutMs: 120_000 }),
+    ]);
+    expect(a.code, out(a)).toBe(0);
+    expect(b.code, out(b)).toBe(0);
+    expect(await lockOf(dir)).toEqual(sequential);
+  }, { timeoutMs: 280_000 });
+  const addArgs = ['deps', 'add', 'lockdep_one', '--git', one.url, '--tag', one.tag];
+  const addedSequentially = await uat.step('sequential: build, then deps add', async () => {
+    const dir = await scaffold(uat, 'seq_add');
+    await generateClasses(dir, CLASSES, 1);
+    for (const cmd of [['build'], addArgs]) {
+      const r = await uat.bt(cmd, { cwd: dir, env, timeoutMs: 150_000 });
+      expect(r.code, `${cmd.join(' ')}\n${out(r)}`).toBe(0);
+    }
+    return { lock: await lockOf(dir), manifest: await readFile(join(dir, 'beamtalk.toml'), 'utf8') };
+  }, BUILD);
+  await uat.step('deps add while a build is compiling: both exit 0; the manifest and the lock equal the sequential run\'s', async () => {
+    const dir = await scaffold(uat, 'par_add');
+    await generateClasses(dir, CLASSES, 1);
+    const building = await uat.spawn(uat.toolchain.bin, ['build'], { cwd: dir, env, label: 'build (during deps add)' });
+    try {
+      await building.waitForOutput(/Compiling \d+/, 60_000);
+      if (building.exited) {
+        annotateFailureClass(test.info(), 'harness');
+        throw new Error('the build finished before deps add started: the fixture is too small for this runner to overlap them');
+      }
+      const add = await uat.bt(addArgs, { cwd: dir, env, timeoutMs: 150_000 });
+      expect(add.code, out(add)).toBe(0);
+      expect(await exitWithin(building, 150_000), `${building.label}\n${building.stderr}`).toEqual({ code: 0, signal: null });
+    } finally {
+      if (building.exited) building.stopped = true;
+    }
+    // The manifests differ only in the package name `beamtalk new` wrote.
+    const manifest = (await readFile(join(dir, 'beamtalk.toml'), 'utf8')).replaceAll('par_add', 'seq_add');
+    expect(manifest).toBe(addedSequentially.manifest);
+    expect(await lockOf(dir)).toEqual(addedSequentially.lock);
+    const r = await uat.bt(['build'], { cwd: dir, env, timeoutMs: 150_000 });
+    expect(r.code, `a build after both\n${out(r)}`).toBe(0);
+  }, { timeoutMs: 300_000 });
 });
