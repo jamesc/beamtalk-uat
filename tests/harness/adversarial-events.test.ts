@@ -5,7 +5,7 @@
 // `beamRewritten` fires once a build has written a generated class's .beam, and not before.
 // Hermetic.
 
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -55,15 +55,23 @@ test('a first build: no ebin yet is "not yet", and the first generated .beam fir
   }
 });
 
-test('an mtime that moves BACK (a restored file) still counts as written: never the wall clock', () => {
+test('a rewrite by rename within one mtime tick still counts (a new inode), and so does an mtime that moves back', () => {
   const { dir, ebin } = project();
   try {
     mkdirSync(ebin, { recursive: true });
     writeFileSync(join(ebin, 'bt@big@gen0.beam'), 'old');
+    const stamp = new Date(Date.now() - 60_000);
+    utimesSync(join(ebin, 'bt@big@gen0.beam'), stamp, stamp);
     const written = beamRewritten(dir);
+    // The toolchain's atomic write: a new file renamed over the old one, same size, same mtime.
+    writeFileSync(join(ebin, 'tmp.beam.new'), 'new');
+    utimesSync(join(ebin, 'tmp.beam.new'), stamp, stamp);
+    renameSync(join(ebin, 'tmp.beam.new'), join(ebin, 'bt@big@gen0.beam'));
+    expect(written(), 'same mtime and size, new inode').toBe(true);
+    const again = beamRewritten(dir);
     const earlier = new Date(Date.now() - 3_600_000);
     utimesSync(join(ebin, 'bt@big@gen0.beam'), earlier, earlier);
-    expect(written()).toBe(true);
+    expect(again(), 'an mtime moved back').toBe(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

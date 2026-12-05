@@ -173,13 +173,16 @@ export async function cleanBuildOf(uat: Uat, project: string): Promise<Record<st
  * A condition for lib/signals.ts `interruptWhen` (BT-5723): the build has written a generated
  * class's `.beam` (`gen<n>.beam`) since this was called, so it is mid-way through writing its
  * output. An event, not a fixed delay after `Compiling`: it holds on a slow runner and a fast one
- * alike. Each file is compared with its own mtime when this was called (a new file, or a changed
- * mtime), never with the wall clock, so a coarse file-system clock cannot fire it early or late.
+ * alike. On 0.7.0-edge (linux, 150 classes) the `.core` files are written before `Compiling` is
+ * printed, then the `.beam` files land steadily over ~0.7 s; this fires at the first of them.
+ * Each file is compared with its own identity when this was called (mtime, size and inode: the
+ * toolchain writes by rename, so a rewrite is a new inode even within one coarse mtime tick),
+ * never with the wall clock.
  */
 export function beamRewritten(project: string): (s?: unknown) => boolean {
   const ebin = join(project, '_build', 'dev', 'ebin');
-  const mtimes = (): Map<string, number> => {
-    const out = new Map<string, number>();
+  const ids = (): Map<string, string> => {
+    const out = new Map<string, string>();
     let names: string[];
     try {
       names = readdirSync(ebin);
@@ -189,15 +192,16 @@ export function beamRewritten(project: string): (s?: unknown) => boolean {
     for (const f of names) {
       if (!/(^|@)gen\d+\.beam$/.test(f)) continue;
       try {
-        out.set(f, statSync(join(ebin, f)).mtimeMs);
+        const st = statSync(join(ebin, f));
+        out.set(f, `${st.mtimeMs}:${st.size}:${st.ino}`);
       } catch {
         // replaced between the listing and the stat: the next poll sees it
       }
     }
     return out;
   };
-  const before = mtimes();
-  return () => [...mtimes()].some(([f, t]) => before.get(f) !== t);
+  const before = ids();
+  return () => [...ids()].some(([f, id]) => before.get(f) !== id);
 }
 
 /**

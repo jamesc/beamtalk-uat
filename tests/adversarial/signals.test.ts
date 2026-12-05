@@ -48,7 +48,7 @@ test('SIGTERM during build: it exits promptly, leaves no process or lock behind,
   const written = beamRewritten(project);
   const build = await uat.spawn(uat.toolchain.bin, ['build'], { cwd: project, label: 'build (to be interrupted)' });
   const outcome = await uat.step('SIGTERM the build once it is writing its output', async () => {
-    const o = await interruptWhen(build, 'SIGTERM', written);
+    const o = await interruptWhen(build, 'SIGTERM', written, { pollMs: 5 });
     landed(o, 'build');
     return o;
   }, BUILD);

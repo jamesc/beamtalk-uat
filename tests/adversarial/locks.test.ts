@@ -52,7 +52,7 @@ test('a SIGKILLed build lock holder: the next build proceeds within 5 s', { tag:
   // mid-way through compiling; not a fixed delay after `Compiling`.
   const written = beamRewritten(project);
   const holder = await uat.spawn(uat.toolchain.bin, ['build'], { cwd: project, label: 'build (the lock holder)' });
-  const outcome = await uat.step('SIGKILL the build while it holds the lock (writing its output)', () => interruptWhen(holder, 'SIGKILL', written), BUILD);
+  const outcome = await uat.step('SIGKILL the build while it holds the lock (writing its output)', () => interruptWhen(holder, 'SIGKILL', written, { pollMs: 5 }), BUILD);
   holder.stopped = true;
   if (!outcome.interrupted) {
     annotateFailureClass(test.info(), 'harness');
