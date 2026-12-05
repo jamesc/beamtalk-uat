@@ -27,40 +27,56 @@ interface Upload {
 const indent = (l: string) => l.length - l.trimStart().length;
 
 /**
- * Every `actions/upload-artifact` step of a workflow, read step by step (from its `- ` to the next
- * line at that indent or less), so an `if:` or a comment between `uses:` and `with:` hides nothing.
+ * Every step of a workflow that uses `action` (`upload-artifact`, `download-artifact`), with the
+ * keys of its `with:` block. Read step by step, from its `- ` to the next line at that indent or
+ * less, so an `if:` or a comment between `uses:` and `with:` hides nothing.
+ *
+ * The assumption, checked rather than trusted: `with:` is a block mapping (never a flow mapping
+ * `with: {...}`) and each key in it is a one-line scalar one indent step in. A step that breaks it
+ * fails here, never drops out of the scan; the count check below catches a step that is missed.
  */
-function uploads(file: string): Upload[] {
+function steps(file: string, action: string): { line: number; keys: Map<string, string> }[] {
   const lines = readFileSync(join(WORKFLOWS, file), 'utf8').split('\n');
-  const out: Upload[] = [];
+  const out: { line: number; keys: Map<string, string> }[] = [];
   lines.forEach((l, i) => {
-    if (!/^\s*(- )?uses: actions\/upload-artifact@/.test(l)) return;
+    if (!new RegExp(`^\\s*(- )?uses: actions/${action}@`).test(l)) return;
     let start = i;
     while (start >= 0 && !/^\s*- /.test(lines[start]!)) start--;
-    expect(start, `${file}:${i + 1}: the step of this upload`).toBeGreaterThanOrEqual(0);
+    expect(start, `${file}:${i + 1}: the step of this ${action}`).toBeGreaterThanOrEqual(0);
     const dash = indent(lines[start]!);
     let end = start + 1;
     while (end < lines.length && (lines[end]!.trim() === '' || indent(lines[end]!) > dash)) end++;
     const step = lines.slice(start, end);
     const w = step.findIndex((s) => /^\s*with:\s*$/.test(s));
-    expect(w, `${file}:${i + 1}: the upload has a with: block`).toBeGreaterThan(-1);
+    expect(w, `${file}:${i + 1}: the ${action} has a block with: (not a flow mapping)`).toBeGreaterThan(-1);
+    const inner = indent(step[w]!) + 2;
     const keys = new Map<string, string>();
     for (const s of step.slice(w + 1)) {
-      if (indent(s) !== indent(step[w]!) + 2) continue;
+      if (s.trim() === '' || s.trim().startsWith('#')) continue;
+      if (indent(s) <= indent(step[w]!)) break;
+      if (indent(s) !== inner) continue; // the lines of a multi-line value (a `path: |` list)
       const m = /^\s*([\w-]+):\s*(.*)$/.exec(s);
-      if (m) keys.set(m[1]!, m[2]!.trim());
+      expect(m, `${file}:${i + 1}: a with: key is \`key: value\` (${s.trim()})`).not.toBeNull();
+      const v = m![2]!.trim();
+      expect(/^[&*!{[>]/.test(v), `${file}:${i + 1}: ${m![1]} is a plain one-line value, not an anchor, alias, tag or flow/folded value`).toBe(false);
+      keys.set(m![1]!, v);
     }
-    out.push({ file, line: i + 1, name: keys.get('name') ?? '', overwrite: keys.get('overwrite') === 'true' });
+    out.push({ line: i + 1, keys });
   });
   return out;
 }
 
+function uploads(file: string): Upload[] {
+  return steps(file, 'upload-artifact').map(({ line, keys }) => ({ file, line, name: keys.get('name') ?? '', overwrite: keys.get('overwrite') === 'true' }));
+}
+
 const all = files.flatMap(uploads);
 
-test('the scan reads every upload-artifact step in every workflow', () => {
+test('the scan reads every upload-artifact and download-artifact step in every workflow', () => {
   for (const f of files) {
     const text = readFileSync(join(WORKFLOWS, f), 'utf8');
     expect(uploads(f).length, f).toBe([...text.matchAll(/uses: actions\/upload-artifact@/g)].length);
+    expect(steps(f, 'download-artifact').length, f).toBe([...text.matchAll(/uses: actions\/download-artifact@/g)].length);
   }
   expect(all.length).toBeGreaterThan(20);
   for (const u of all) expect(u.name, `${u.file}:${u.line} names its artifact`).not.toBe('');
@@ -101,11 +117,9 @@ test('BT-5799: each upload it fixed keeps the chosen fix', () => {
 test('no merged download by pattern matches an attempt-scoped upload of the same workflow', () => {
   let merged = 0;
   for (const f of files) {
-    const text = readFileSync(join(WORKFLOWS, f), 'utf8');
-    for (const m of text.matchAll(/uses: actions\/download-artifact@[^\n]*\n(?:\s+#[^\n]*\n)*(\s+)with:\n((?:\1 {2}[^\n]*\n)+)/g)) {
-      const block = m[2]!;
-      const pattern = /\n\s+pattern: ([^\n]*)/.exec(`\n${block}`)?.[1]?.trim();
-      if (!pattern || !/\n\s+merge-multiple: true\n/.test(`\n${block}`)) continue;
+    for (const { keys } of steps(f, 'download-artifact')) {
+      const pattern = keys.get('pattern');
+      if (!pattern || keys.get('merge-multiple') !== 'true') continue;
       merged++;
       const prefix = pattern.replace(/\*.*$/, '');
       const hits = uploads(f).filter((u) => u.name.startsWith(prefix) && u.name.includes('github.run_attempt'));
