@@ -801,6 +801,13 @@ jobs:
           PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
           RECORD_DIR: security-record
         run: npx tsx scripts/security-results.ts
+      # BT-5799: `overwrite`, because a re-run of this job uploads the same name again and a second
+      # upload of one name in a run is refused (409). Safe: the record is rebuilt from the parsed
+      # dispatch payload alone, before targets.toml is read, and a re-run sees the same payload, so
+      # it can only write the same bytes (tests/harness/upload-rerun.test.ts). Its readers look it up
+      # by this name, one per run: handshake.yml and graduate.yml (lib/security-tie.ts) and the
+      # status page (lib/status-page.ts). A record missed between the delete and the upload reads as
+      # absent: `inconclusive` (never `success`), and the re-run's own handshake sends again.
       - name: Record the results for the candidate's sha
         if: always() && hashFiles('security-record/security-results.json') != ''
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
@@ -809,3 +816,4 @@ jobs:
           path: security-record/security-results.json
           retention-days: 90
           if-no-files-found: error
+          overwrite: true

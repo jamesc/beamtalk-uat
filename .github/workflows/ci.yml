@@ -60,7 +60,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: harness-report-${{ matrix.os }}
+          name: harness-report-${{ matrix.os }}-${{ github.run_attempt }}
           path: |
             playwright-report
             test-results
@@ -136,7 +136,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: smoke-report
+          name: smoke-report-${{ github.run_attempt }}
           path: |
             playwright-report
             test-results
@@ -210,7 +210,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: gate-edge-report
+          name: gate-edge-report-${{ github.run_attempt }}
           path: |
             playwright-report
             test-results
