@@ -1,0 +1,40 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A realistic formatter corpus (BT-5719, BT-5183): comments in awkward places, and symbol and
+/// number literals whose spelling `beamtalk fmt` must keep byte for byte.
+Object subclass: Corpus
+
+  /// Numbers: radix, negative radix, exponents, a bignum, a character.
+  class literals =>
+    #(16rFF, -16rFF, 1e3, 2.5e-3, 123456789012345678901234567890, $a) // trailing: number literals
+
+  /// Symbols: keyword, quoted with a space, with a doubled quote, non-ASCII, binary.
+  class symbols =>
+    #(#foo:bar:, #'a b', #'it''s', #'café', #+) // trailing: symbol literals
+
+  /// A keyword message with a comment between its keyword parts.
+  class between: a and: b =>
+    a between: 0 // between the keyword parts
+      and: b
+
+  /// A cascade with a comment after a `;`.
+  class cascade =>
+    Transcript show: "a"; // after a cascade semicolon
+      show: "b";
+      cr
+
+  /// A block with a comment before its `]`.
+  class block =>
+    [:x |
+      x + 1
+      // before the closing bracket
+    ]
+
+  /// Comments inside list and dictionary literals.
+  class collections =>
+    a := #(1, // inside a list literal
+      2, 3).
+    d := #{#one => 1, // inside a dictionary literal
+      #two => 2}.
+    {a, d}
