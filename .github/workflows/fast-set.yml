@@ -230,24 +230,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      # Remember this build ran (pass or fail), so once_per_build callers don't re-run
-      # the same bytes every hour. A cancelled or errored run is not remembered.
-      - name: Mark this build as run
-        if: inputs.once_per_build && (needs.gate.result == 'success' || needs.gate.result == 'failure')
-        env:
-          TAG: ${{ needs.resolve.outputs.tag }}
-          TOOLCHAIN_SHA256: ${{ needs.resolve.outputs.toolchain_sha256 }}
-        run: echo "$TAG $TOOLCHAIN_SHA256" > fast-set-ran.txt
-      # BT-5650: an artifact of this run (lib/fast-set-marker.ts), not a cache entry.
-      - name: Record the marker
-        if: inputs.once_per_build && (needs.gate.result == 'success' || needs.gate.result == 'failure')
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
-        with:
-          name: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ needs.resolve.outputs.toolchain_sha256 }}
-          path: fast-set-ran.txt
-          retention-days: 30
-          if-no-files-found: error
-
       # BT-5716: the fast set's verdict, from the legs' raw reports, in this job (not a leg that
       # ran the candidate), against this checkout's targets.toml: every blocking @fast test that
       # gates on the leg must have run on some shard, and a leg that ran no tests is red.
@@ -276,6 +258,32 @@ jobs:
           MATRIX: ${{ needs.resolve.outputs.matrix }}
           RESOLVE: ${{ needs.resolve.result }}
         run: npx tsx scripts/gate-verdict.ts
+
+      # Remember this build ran, so once_per_build callers don't re-run the same bytes every hour.
+      # BT-5797: only once the verdict is decided and is success or failure. An inconclusive run (an
+      # infra red, a leg with no report), a cancelled or an errored one is not remembered: that build
+      # is tested again. After the verdict, so a marker that cannot be recorded never skips it.
+      - name: Mark this build as run
+        if: inputs.once_per_build && contains(fromJSON('["success","failure"]'), steps.verdict.outputs.result)
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          TOOLCHAIN_SHA256: ${{ needs.resolve.outputs.toolchain_sha256 }}
+        run: echo "$TAG $TOOLCHAIN_SHA256" > fast-set-ran.txt
+      # BT-5650: an artifact of this run (lib/fast-set-marker.ts), not a cache entry.
+      # BT-5797: `overwrite`, because a re-run of this job uploads the same name again (an inconclusive
+      # attempt re-run, say; a blocking red on any attempt still fails the run), and a second upload of
+      # one name in a run is refused (409). Only the name and the uploading run count, never the contents.
+      # A marker that cannot be recorded costs only a re-test of this build: never the run's result.
+      - name: Record the marker
+        if: inputs.once_per_build && contains(fromJSON('["success","failure"]'), steps.verdict.outputs.result)
+        continue-on-error: true
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: fast-set-ran-${{ inputs.target }}-${{ inputs.otp_role }}-${{ needs.resolve.outputs.toolchain_sha256 }}
+          path: fast-set-ran.txt
+          retention-days: 30
+          if-no-files-found: error
+          overwrite: true
 
       - name: Summarise
         env:
