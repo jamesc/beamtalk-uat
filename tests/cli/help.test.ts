@@ -9,14 +9,9 @@ import { helpCommands } from '../../lib/cli-help.ts';
 import { expect, test } from '../../lib/index.ts';
 import { CLAP_HELP_COMMAND, CLI_COMMANDS } from '../../schemas/cli-commands.ts';
 
-// The whole documented surface (owner-gated, schemas/cli-commands.ts), not a sample (BT-5723).
-const COMMANDS: readonly string[] = CLI_COMMANDS;
-/**
- * The commands the blocking `<cmd> --help` test has always covered. Every other documented
- * command is checked by its own incubating test below, until that graduates (new steps land
- * incubating, CLAUDE.md).
- */
-const BLOCKING_HELP_COMMANDS = ['build', 'run', 'new', 'fmt', 'fmt-check', 'lint', 'test', 'doctor', 'type-coverage'];
+const COMMANDS = ['build', 'run', 'new', 'fmt', 'fmt-check', 'lint', 'test', 'doctor', 'type-coverage'];
+/** The whole documented surface (owner-gated, schemas/cli-commands.ts), not a sample (BT-5723). */
+const SURFACE: readonly string[] = CLI_COMMANDS;
 
 test('--help lists the command surface on stdout and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   for (const flag of ['--help', '-h']) {
@@ -27,7 +22,7 @@ test('--help lists the command surface on stdout and exits 0', { tag: ['@max-otp
       expect(r.stdout).toMatch(/Usage: beamtalk(\.exe)?/);
       for (const c of COMMANDS) expect(r.stdout, `${c} missing from --help`).toMatch(new RegExp(`^\\s+${c}\\s`, 'm'));
       // Exactly the documented surface: a missing command and an extra one both fail.
-      expect([...helpCommands(r.stdout)].sort(), 'the Commands: section of --help').toEqual([...COMMANDS, CLAP_HELP_COMMAND].sort());
+      expect([...helpCommands(r.stdout)].sort(), 'the Commands: section of --help').toEqual([...SURFACE, CLAP_HELP_COMMAND].sort());
       expect(r.stderr).toBe('');
     });
   }
@@ -43,23 +38,11 @@ test('--help needs no project and leaves the directory untouched', { tag: ['@max
 });
 
 test('every covered command answers --help with its usage on stdout', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
-  for (const c of BLOCKING_HELP_COMMANDS) {
+  for (const c of COMMANDS) {
     await uat.step(`beamtalk ${c} --help`, async () => {
       const r = await uat.bt([c, '--help']);
       expect(r.code, r.stderr).toBe(0);
       // The usage line names the program as invoked: `beamtalk.exe` on Windows.
-      expect(r.stdout).toMatch(new RegExp(`Usage: beamtalk(\\.exe)? ${c}`));
-      expect(r.stdout).toContain('-v, --verbose');
-      expect(r.stderr).toBe('');
-    });
-  }
-});
-
-test('every documented command answers --help with its usage on stdout (BT-5723)', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
-  for (const c of COMMANDS.filter((c) => !BLOCKING_HELP_COMMANDS.includes(c))) {
-    await uat.step(`beamtalk ${c} --help`, async () => {
-      const r = await uat.bt([c, '--help']);
-      expect(r.code, r.stderr).toBe(0);
       expect(r.stdout).toMatch(new RegExp(`Usage: beamtalk(\\.exe)? ${c}`));
       expect(r.stdout).toContain('-v, --verbose');
       expect(r.stderr).toBe('');

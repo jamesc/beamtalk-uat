@@ -198,7 +198,7 @@ test.describe('strengthened tests fail on a stub toolchain that misbehaves (BT-5
 
   /** The fault, the test it must turn red, and the reason the red must give. */
   const FAULTS: [fault: string, title: string, why: RegExp][] = [
-    ['help-missing', HELP, /deps missing from --help/],
+    ['help-missing', HELP, /the Commands: section of --help[\s\S]*deps/],
     ['help-extra', HELP, /the Commands: section of --help[\s\S]*frobnicate/],
     ['transcript-mute', TRANSCRIPT, /no output matching \/uat-transcript-before-/],
     ['follow-stale', FOLLOW, /no output matching \/uat-logs-follow-/],

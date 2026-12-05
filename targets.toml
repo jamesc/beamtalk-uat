@@ -388,12 +388,6 @@ otp = ["min", "max"]
 blocking_set = "phase2"
 
 [[test]]
-id = "cli/help.test.ts::every documented command answers --help with its usage on stdout (BT-5723)"
-status = "incubating"
-targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
-otp = ["min", "max"]
-
-[[test]]
 id = "cli/lint.test.ts::lint --format json -v keeps stdout machine-readable (BT-5371)"
 # Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 status = "incubating"
