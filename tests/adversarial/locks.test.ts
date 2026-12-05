@@ -25,7 +25,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse as parseToml } from 'smol-toml';
-import { bareRemote, BUILD, CLASSES, cleanBuildOf, compiledOutput, compilingFor, generateClasses, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
+import { bareRemote, beamRewritten, BUILD, CLASSES, cleanBuildOf, compiledOutput, generateClasses, indexEntry, localRegistry, out, registryEnv } from '../../lib/adversarial.ts';
 import { annotateFailureClass } from '../../lib/classify.ts';
 import { expect, listFiles, scaffold, StdioRpc, test, writeSource, type Proc, type Uat } from '../../lib/index.ts';
 import { McpSession } from '../../lib/mcp-session.ts';
@@ -54,8 +54,11 @@ async function msUntil(proc: Proc, re: RegExp, timeoutMs: number): Promise<numbe
 
 test('a SIGKILLed build lock holder: the next build proceeds within 5 s', { tag: '@fast' }, async ({ uat }) => {
   const project = await uat.step('a project with many classes, built once, then edited', () => bigProject(uat), BUILD);
+  // On an event (BT-5723): the build has started writing its output, so it holds the lock and is
+  // mid-way through compiling; not a fixed delay after `Compiling`.
+  const written = beamRewritten(project);
   const holder = await uat.spawn(uat.toolchain.bin, ['build'], { cwd: project, label: 'build (the lock holder)' });
-  const outcome = await uat.step('SIGKILL the build while it holds the lock (compiling)', () => interruptWhen(holder, 'SIGKILL', compilingFor(300)), BUILD);
+  const outcome = await uat.step('SIGKILL the build while it holds the lock (writing its output)', () => interruptWhen(holder, 'SIGKILL', written, { pollMs: 5 }), BUILD);
   holder.stopped = true;
   if (!outcome.interrupted) {
     annotateFailureClass(test.info(), 'harness');
