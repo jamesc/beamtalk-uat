@@ -71,10 +71,10 @@ jobs:
       RUN_ID: ${{ github.event.workflow_run.id }}
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -154,7 +154,7 @@ jobs:
         id: status-token
         continue-on-error: true # display only, like the post
         if: vars.BEAMTALK_GATE_APP_ID != '' && steps.plan.outputs.status == 'true'
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.BEAMTALK_GATE_APP_ID }}
           private-key: ${{ secrets.BEAMTALK_GATE_APP_KEY }}
@@ -199,7 +199,7 @@ jobs:
         # BEAMTALK_STATUS_TOKEN (with a warning) when no App token was minted.
         continue-on-error: true
         if: vars.BEAMTALK_GATE_APP_ID != '' && steps.plan.outputs.dispatch == 'true'
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.BEAMTALK_GATE_APP_ID }}
           private-key: ${{ secrets.BEAMTALK_GATE_APP_KEY }}

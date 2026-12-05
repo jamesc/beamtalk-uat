@@ -86,10 +86,10 @@ jobs:
       marker: ${{ steps.identity.outputs.marker }}
       j6_otp: ${{ steps.j6.outputs.otp }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -191,7 +191,7 @@ jobs:
 
       - name: Upload the run's artifact
         if: steps.moved.outputs.run == 'true'
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: beamtalk-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           path: resolved
@@ -253,23 +253,23 @@ jobs:
       BEAMTALK_UAT_COMPLETE: 'false'
       CI: 'true'
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
 
       - name: Download the run's artifact
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.resolve.outputs.artifact }}
           path: resolved
 
       - name: Install Erlang/OTP ${{ needs.resolve.outputs.j6_otp }}
-        uses: erlef/setup-beam@fc68ffb90438ef2936bbb3251622353b3dcb2f93 # v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
         with:
           otp-version: ${{ needs.resolve.outputs.j6_otp }}
           version-type: loose
@@ -292,7 +292,7 @@ jobs:
 
       - name: Upload report and failure bundles
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # A gate leg's artifact name, so triage.yml files this run's reds the same way.
           name: report-linux-x86_64-otp${{ needs.resolve.outputs.j6_otp }}-1-${{ github.run_attempt }}
