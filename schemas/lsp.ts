@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The LSP results the interim LSP tests read (j6-interim, BT-5723), as the LSP 3.17 spec
- * defines them. Before this the tests looked for a substring in the serialised response, so a
+ * The LSP results the interim LSP tests read (j6-interim, BT-5723): the subset of the LSP 3.17
+ * result forms the test's client negotiates in `initialize` (MarkupContent hovers, hierarchical
+ * document symbols, Locations without links). A `null` result is refused: the fixture always
+ * has an answer. Before this the tests looked for a substring in the serialised response, so a
  * result of the wrong shape, or pointing at the wrong place, passed. The tests parse each
  * result here, then check ranges and positions against the fixture.
  * OWNER-GATED: add to it, never loosen it (CLAUDE.md rule 2).
@@ -47,7 +49,7 @@ export const LspCompletion = z.union([
 export const LspLocation = z.object({ uri: z.string().min(1), range: LspRange }).strict();
 export type LspLocation = z.infer<typeof LspLocation>;
 
-/** `textDocument/definition` as `Location | Location[]` (the server does not advertise LocationLink). */
+/** `textDocument/definition` as `Location | Location[]` (the client declares no `linkSupport`, so no LocationLink). */
 export const LspDefinition = z.union([LspLocation, z.array(LspLocation)]);
 
 /** LSP `SymbolKind` values the tests name. */
@@ -76,5 +78,5 @@ export const LspDocumentSymbol: z.ZodType<LspDocumentSymbol> = z.lazy(() =>
     .loose(),
 );
 
-/** `textDocument/documentSymbol`, hierarchical (the flat `SymbolInformation[]` form has no children). */
+/** `textDocument/documentSymbol`, hierarchical (the client declares `hierarchicalDocumentSymbolSupport`). */
 export const LspDocumentSymbols = z.array(LspDocumentSymbol);

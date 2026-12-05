@@ -44,7 +44,13 @@ export function sameFile(uri: string, path: string): boolean {
       return p;
     }
   };
-  const a = real(fileURLToPath(uri));
+  let file: string;
+  try {
+    file = fileURLToPath(uri);
+  } catch {
+    return false; // a file: URI with a host, or an encoded separator: not a local path at all
+  }
+  const a = real(file);
   const b = real(path);
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }

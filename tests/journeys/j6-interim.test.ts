@@ -16,7 +16,7 @@
 
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { rangeContains, sameFile, symbolTreeProblems, tokenRange } from '../../lib/lsp-check.ts';
+import { rangeContains, rangeWithin, sameFile, symbolTreeProblems, tokenRange } from '../../lib/lsp-check.ts';
 import { CompletionItemKind, LspCompletion, LspDefinition, LspDocumentSymbols, LspHover, SymbolKind } from '../../schemas/lsp.ts';
 import { expect, ownWorkspaceIds, remainingWorkspaceProcs, scaffold, StdioRpc, test, writeSource, type RpcResponse, type Uat } from '../../lib/index.ts';
 
@@ -40,7 +40,17 @@ function spawnLsp(uat: Uat, root: string): StdioRpc {
 }
 
 async function initializeLsp(lsp: StdioRpc, root: string): Promise<void> {
-  const init = await lsp.request('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
+  // The client declares the result forms the tests read (BT-5723): MarkupContent hovers,
+  // hierarchical document symbols, plain Locations. Without them the spec lets a server answer
+  // with MarkedString, SymbolInformation[] or LocationLink, which the schemas refuse.
+  const capabilities = {
+    textDocument: {
+      hover: { contentFormat: ['markdown', 'plaintext'] },
+      documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+      definition: { linkSupport: false },
+    },
+  };
+  const init = await lsp.request('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities });
   expect(init.json.error, init.raw).toBeUndefined();
   lsp.notify('initialized', {});
 }
@@ -134,7 +144,10 @@ test('lsp/document_symbol: the outline lists the class methods', { tag: '@max-ot
     expect(cls.name, raw).toMatch(/^LspDocumentSymbol\b/);
     expect(cls.kind, 'the class is a Class').toBe(SymbolKind.Class);
     expect(cls.selectionRange, raw).toEqual(tokenRange(text, 4, 'LspDocumentSymbol'));
-    expect(cls.range.start, 'the class starts at its declaration').toEqual({ line: 4, character: 0 });
+    // The range covers the whole declaration; the spec lets it include the doc comment above
+    // (line 3), and nothing earlier.
+    expect(rangeWithin({ start: { line: 4, character: 0 }, end: cls.selectionRange.end }, cls.range), `the class range covers its declaration\n${raw}`).toBe(true);
+    expect(cls.range.start.line, 'the class range starts no earlier than its doc comment').toBeGreaterThanOrEqual(3);
     const children = cls.children ?? [];
     expect(children.map((c) => c.name).sort(), raw).toEqual(['increment:', 'start']);
     const increment = children.find((c) => c.name === 'increment:')!;

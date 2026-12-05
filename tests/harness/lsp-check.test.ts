@@ -5,7 +5,7 @@
 // (schemas/lsp.ts) and the position helpers (lib/lsp-check.ts) reject the wrong answers that
 // the old substring assertions accepted. Hermetic.
 
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -51,17 +51,25 @@ test('completion: an item list or a CompletionList; anything else is refused', (
 });
 
 test('definition: a location in another file named like the fixture is not the fixture', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'btuat-lsp-'));
-  const here = join(dir, 'LspDefinition.bt');
-  writeFileSync(here, FIXTURE);
-  const elsewhere = join(mkdtempSync(join(tmpdir(), 'btuat-lsp-')), 'LspDefinition.bt');
-  writeFileSync(elsewhere, FIXTURE);
-  expect(sameFile(pathToFileURL(here).href, here)).toBe(true);
-  // The old check (`raw` contains 'LspDefinition.bt') passed this one.
-  expect(sameFile(pathToFileURL(elsewhere).href, here)).toBe(false);
-  expect(sameFile('untitled:LspDefinition.bt', here)).toBe(false);
-  expect(LspDefinition.safeParse({ uri: pathToFileURL(here).href }).success).toBe(false);
-  expect(LspDefinition.safeParse([{ uri: pathToFileURL(here).href, range: r(4, 17, 4, 30) }]).success).toBe(true);
+  const a = mkdtempSync(join(tmpdir(), 'btuat-lsp-'));
+  const b = mkdtempSync(join(tmpdir(), 'btuat-lsp-'));
+  try {
+    const here = join(a, 'LspDefinition.bt');
+    writeFileSync(here, FIXTURE);
+    const elsewhere = join(b, 'LspDefinition.bt');
+    writeFileSync(elsewhere, FIXTURE);
+    expect(sameFile(pathToFileURL(here).href, here)).toBe(true);
+    // The old check (`raw` contains 'LspDefinition.bt') passed this one.
+    expect(sameFile(pathToFileURL(elsewhere).href, here)).toBe(false);
+    expect(sameFile('untitled:LspDefinition.bt', here)).toBe(false);
+    // A URI that is not a local path is "not this file", never an exception.
+    expect(sameFile('file://otherhost/tmp/LspDefinition.bt', here)).toBe(false);
+    expect(LspDefinition.safeParse({ uri: pathToFileURL(here).href }).success).toBe(false);
+    expect(LspDefinition.safeParse([{ uri: pathToFileURL(here).href, range: r(4, 17, 4, 30) }]).success).toBe(true);
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+    rmSync(b, { recursive: true, force: true });
+  }
 });
 
 test('documentSymbol: a tree that breaks the spec is reported, a sound one is not', () => {
