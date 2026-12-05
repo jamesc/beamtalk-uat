@@ -411,6 +411,9 @@ test.describe('the fast-set marker (item 3)', () => {
       4: { workflow_id: 10, ...own },
       5: { workflow_id: 10, ...own, event: 'pull_request', head_repository: { full_name: 'someone/fork' } }, // a fork's PR from its `main`
       6: { workflow_id: 10, ...own, event: 'pull_request' },
+      7: { workflow_id: 10, ...own, event: 'repository_dispatch' }, // woken by an edge publish (BT-5793)
+      8: { workflow_id: 10, ...own, event: 'workflow_run' },
+      9: { workflow_id: 10, ...own, event: 'push' },
     };
     const api = (from: number[], expired = false, before = 0): MarkerApi => ({
       // `before` same-named artifacts from other runs first: the real one is past the first page.
@@ -423,6 +426,9 @@ test.describe('the fast-set marker (item 3)', () => {
     expect(await markerSeen(api([5]), name, 1, REPO)).toBe(false);
     expect(await markerSeen(api([6]), name, 1, REPO)).toBe(false);
     expect(await markerSeen(api([2, 4]), name, 1, REPO)).toBe(true);
+    expect(await markerSeen(api([7]), name, 1, REPO)).toBe(true);
+    expect(await markerSeen(api([8]), name, 1, REPO)).toBe(false);
+    expect(await markerSeen(api([9]), name, 1, REPO)).toBe(false);
     expect(await markerSeen(api([4], false, 150), name, 1, REPO)).toBe(true);
     await expect(markerSeen(api([4], false, 100 * 25), name, 1, REPO)).rejects.toThrow(/pages/);
     expect(() => markerName('macos-arm64', 'max', 'not-a-sha')).toThrow();
