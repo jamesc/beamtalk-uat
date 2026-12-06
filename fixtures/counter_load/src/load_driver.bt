@@ -22,10 +22,11 @@ Object subclass: LoadDriver
     k
 
   /// One sender: count which version of `bump` answered each message. Paced against absolute
-  /// deadlines (BT-5484, BT-5701): batch `j` is due at `start + (j - 1) * pauseMs`, so a late
+  /// deadlines (BT-5484, BT-5701): batch `j`'s pause ends at `start + j * pauseMs`, so a late
   /// timer wake-up is caught up on the next batch instead of adding to every later one (a fixed
   /// `Timer sleep:` per batch drifts by the OS timer granularity: 15 ms for 10 ms on Windows
-  /// and macOS).
+  /// and macOS). After a stall (a `Workspace sync`) a sender skips its pauses until it is back on
+  /// schedule, as the owner decision asks.
   class send: batches of: size pause: pauseMs to: counter tally: tally =>
     a := 0
     b := 0
