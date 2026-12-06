@@ -25,7 +25,7 @@ import { runningWorkspaces } from '../../lib/signals.ts';
 
 const SENDERS = 4;
 // Each sender sends BATCHES batches of SIZE messages with a PAUSE_MS pause after each:
-// 4 x 40 per 10 ms is 16k msg/s nominal; with the round trips, a little over 10k msg/s, for ~7 s.
+// 4 x 40 per 10 ms is 16k msg/s nominal; with the round trips, a little over 10k msg/s, for ~5 s (each sender is paced to absolute deadlines, BT-5484).
 const BATCHES = 500;
 const SIZE = 40;
 const PAUSE_MS = 10;
