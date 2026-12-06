@@ -106,6 +106,20 @@ test('a Linear error while checking for the note counts the red (fails toward an
   expect(await countCarried(outcomes, actions, linear, 7)).toBe(1);
 });
 
+test('a carried security red (never analysed) and a GitHub-filed Bug are not counted', async () => {
+  const linear = new FakeLinear();
+  const sec: Red & { flaky: boolean } = { ...other('S'), cls: 'security' };
+  await attempt(linear, [sec, A], 7, 1);
+  const second = await attempt(linear, [sec, A], 7, 2);
+  expect(second.carried).toBe(1); // A only
+  // a GitHub-filed Bug (harness, downstream): its id is not a Linear id, so it is never asked
+  const gh = { kind: 'commented', via: 'fingerprint', red: A, issue: { id: '12', identifier: 'jamesc/beamtalk-uat#12', description: 'uat-run-7-1-x' } } as const;
+  const asked: string[] = [];
+  const spy = { ...linear, hasComment: async (id: string) => (asked.push(id), false) } as unknown as LinearClient;
+  expect(await countCarried([gh], [{ kind: 'file', red: A }] as never, spy, 7)).toBe(0);
+  expect(asked).toEqual([]);
+});
+
 test('triage.yml: `triage` exposes carried and `analyse` runs when created OR carried is non-zero', () => {
   const code = readFileSync(join(ROOT, '.github', 'workflows', 'triage.yml'), 'utf8').replace(/^\s*#.*$/gm, '');
   expect(code).toContain('carried: ${{ steps.triage.outputs.carried }}');
