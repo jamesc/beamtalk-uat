@@ -21,11 +21,16 @@ Object subclass: LoadDriver
       ]
     k
 
-  /// One sender: count which version of `bump` answered each message.
+  /// One sender: count which version of `bump` answered each message. Paced against absolute
+  /// deadlines (BT-5484, BT-5701): batch `j` is due at `start + (j - 1) * pauseMs`, so a late
+  /// timer wake-up is caught up on the next batch instead of adding to every later one (a fixed
+  /// `Timer sleep:` per batch drifts by the OS timer granularity: 15 ms for 10 ms on Windows
+  /// and macOS).
   class send: batches of: size pause: pauseMs to: counter tally: tally =>
     a := 0
     b := 0
     o := 0
+    start := Time monotonic: #millisecond
     1
       to: batches
       do: [:j |
@@ -37,7 +42,8 @@ Object subclass: LoadDriver
               a := a + 1
             ] ifFalse: [tag =:= #v2 ifTrue: [b := b + 1] ifFalse: [o := o + 1]]
           ]
-        Timer sleep: pauseMs
+        wait := start + (j * pauseMs) - (Time monotonic: #millisecond)
+        wait > 0 ifTrue: [Timer sleep: wait]
       ]
     tally
       addV1: a
