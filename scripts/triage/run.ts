@@ -227,7 +227,14 @@ async function main(): Promise<void> {
   writeOutput('links', String(links.length));
   writeOutput('created', String(outcomes.filter((o) => o.kind === 'created').length));
   // BT-5810: Bugs an earlier attempt of this run created, still without an analysis note.
-  writeOutput('carried', String(dry ? 0 : await countCarried(outcomes, actions, linearClient(key!), runId)));
+  let carried = 0;
+  try {
+    if (!dry) carried = await countCarried(outcomes, actions, linearClient(key!), runId);
+  } catch (e) {
+    console.log(`::warning title=triage::could not count carried reds (${(e as Error).message}); analysing`);
+    carried = 1; // fails toward analysing; postAnalyses posts once per run anyway
+  }
+  writeOutput('carried', String(carried));
   if (failed.length) process.exitCode = 1; // after every output is written
 }
 
