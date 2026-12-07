@@ -17,37 +17,119 @@
 //  - a file that makes the analyser fail leaves the server serving the other files (BT-5131).
 //
 // Every expectation is a position computed from the fixture text (lib/lsp-check.ts), never a
-// substring of the raw JSON. The server runs with no workspace (AST mode, no BEAM), through
-// vscode-jsonrpc (lib/lsp.ts), as the editor's client does.
+// substring of the raw JSON. The server runs with no workspace (AST mode, no BEAM), over the
+// hand-rolled framing of lib/rpc.ts like j6-interim: the real client library stays in J6.
 
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { applyTextEdits, sameFile, workspaceEditFiles, type LspTextEdit } from '../../lib/lsp-check.ts';
-import { LspClient, Severity, type Diagnostic } from '../../lib/lsp.ts';
-import { expect, scaffold, test, writeSource, type Uat } from '../../lib/index.ts';
+import { expect, scaffold, StdioRpc, test, writeSource, type Uat } from '../../lib/index.ts';
+import { sleep } from '../../lib/proc.ts';
 import type { LspLocation, LspRange } from '../../schemas/lsp.ts';
 
 const TAGS = ['@max-otp'];
 const SLOW = { timeoutMs: 120_000 };
 
-const isProblem = (d: Diagnostic): boolean => d.severity === undefined || d.severity <= Severity.Warning;
+interface Diagnostic {
+  range: LspRange;
+  severity?: number;
+  message: string;
+}
+/** LSP DiagnosticSeverity: Error 1, Warning 2. */
+const isProblem = (d: Diagnostic): boolean => d.severity === undefined || d.severity <= 2;
+
+const exe = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
+
+/**
+ * `beamtalk-lsp` over the HAND-ROLLED stdio framing (lib/rpc.ts), as j6-interim does: no JSON-RPC
+ * library, so a framing bug in the server cannot be hidden (CLAUDE.md: the real client library is
+ * J6's, nowhere else). Just enough of an editor for these tests: open, change, request, and the
+ * diagnostics the server published.
+ */
+class Lsp {
+  private readonly versions = new Map<string, number>();
+  constructor(private readonly rpc: StdioRpc) {}
+
+  static async start(uat: Uat, root: string): Promise<Lsp> {
+    const rpc = new StdioRpc(join(dirname(uat.toolchain.bin), exe('beamtalk-lsp')), [], 'content-length', { cwd: root, env: uat.env.childEnv(), transcript: uat.transcript });
+    const lsp = new Lsp(rpc);
+    try {
+      // The client declares the forms the tests read: plain Locations, no LocationLink.
+      const init = await rpc.request('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: { textDocument: { definition: { linkSupport: false }, publishDiagnostics: {} } } }, 60_000);
+      expect(init.json.error, init.raw).toBeUndefined();
+      rpc.notify('initialized', {});
+    } catch (e) {
+      await rpc.stop();
+      throw e;
+    }
+    return lsp;
+  }
+
+  get exited(): boolean {
+    return this.rpc.exited;
+  }
+
+  /** How many publishDiagnostics have arrived: the `since` of {@link waitForDiagnostics}. */
+  get published(): { length: number } {
+    return { length: this.rpc.notifications('textDocument/publishDiagnostics').length };
+  }
+
+  notify(method: string, params: unknown): void {
+    this.rpc.notify(method, params);
+  }
+
+  async request<T>(method: string, params: unknown, timeoutMs = 30_000): Promise<T> {
+    const res = await this.rpc.request(method, params, timeoutMs);
+    expect(res.json.error, `${method}: ${res.raw.slice(0, 500)}`).toBeUndefined();
+    return res.json.result as T;
+  }
+
+  async open(path: string): Promise<{ uri: string; text: string }> {
+    const uri = pathToFileURL(path).href;
+    const text = (await readFile(path, 'utf8')).replace(/\r\n/g, '\n');
+    this.versions.set(uri, 1);
+    this.rpc.notify('textDocument/didOpen', { textDocument: { uri, languageId: 'beamtalk', version: 1, text } });
+    return { uri, text };
+  }
+
+  change(uri: string, text: string): void {
+    const version = (this.versions.get(uri) ?? 1) + 1;
+    this.versions.set(uri, version);
+    this.rpc.notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] });
+  }
+
+  /** Diagnostics of `uri` published after the `since`-th publication that satisfy `ok`. */
+  async waitForDiagnostics(uri: string, since: { length: number } | number, ok: (d: Diagnostic[]) => boolean, timeoutMs = 30_000): Promise<Diagnostic[]> {
+    const from = typeof since === 'number' ? since : since.length;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const mine = this.rpc
+        .notifications('textDocument/publishDiagnostics')
+        .slice(from)
+        .map((n) => n.params as { uri: string; diagnostics: Diagnostic[] })
+        .filter((p) => p.uri === uri);
+      const hit = mine.find((p) => ok(p.diagnostics));
+      if (hit) return hit.diagnostics;
+      if (this.rpc.exited) throw new Error(`beamtalk-lsp exited while waiting for diagnostics\n${this.rpc.stderr.slice(-500)}`);
+      if (Date.now() > deadline) throw new Error(`no matching diagnostics for ${uri} within ${timeoutMs}ms; last published: ${JSON.stringify(mine.at(-1)?.diagnostics ?? null)}`);
+      await sleep(50);
+    }
+  }
+
+  async stop(): Promise<void> {
+    await this.rpc.stop();
+  }
+}
 
 /** A project of `files` (path under `src/` -> text), the server started on it and initialized. */
-async function project(uat: Uat, name: string, files: Record<string, string>): Promise<{ dir: string; lsp: LspClient }> {
+async function project(uat: Uat, name: string, files: Record<string, string>): Promise<{ dir: string; lsp: Lsp }> {
   const dir = await scaffold(uat, name);
   // The scaffold's own class is not part of what these tests are about.
   await rm(join(dir, 'src', `${name}.bt`), { force: true });
   await rm(join(dir, 'test'), { recursive: true, force: true });
   for (const [rel, text] of Object.entries(files)) await writeSource(dir, `src/${rel}`, text);
-  const lsp = await LspClient.spawn(uat, dir);
-  try {
-    await lsp.initialize(dir);
-  } catch (e) {
-    await lsp.stop();
-    throw e;
-  }
-  return { dir, lsp };
+  return { dir, lsp: await Lsp.start(uat, dir) };
 }
 
 const at = (dir: string, rel: string): string => join(dir, 'src', rel);
@@ -87,7 +169,7 @@ async function applyWorkspaceEdit(dir: string, edit: unknown): Promise<string[]>
   for (const [uri, edits] of files) {
     const path = fileURLToPath(uri);
     const rel = relative(dir, path);
-    expect(rel.startsWith('..') || rel === '', `the edit reaches outside the project: ${uri}`).toBe(false);
+    expect(rel.startsWith('..') || isAbsolute(rel) || rel === '', `the edit reaches outside the project: ${uri}`).toBe(false);
     const text = await readFile(path, 'utf8');
     await writeFile(path, applyTextEdits(text, edits as LspTextEdit[]));
     touched.push(rel.split(sep).join('/'));
@@ -148,14 +230,14 @@ test('LSP: a file changed on disk (didChangeWatchedFiles) updates the diagnostic
     await uat.step('rename the class on disk: the open file gets a problem on the line that uses it', async () => {
       const mark = lsp.published.length;
       await writeFile(at(dir, 'animal.bt'), ANIMAL.replaceAll('Animal', 'Beast'));
-      lsp.conn.sendNotification('workspace/didChangeWatchedFiles', { changes: [{ uri: animalUri, type: 2 }] });
+      lsp.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: animalUri, type: 2 }] });
       const diags = await lsp.waitForDiagnostics(uri, mark, (d) => d.some(isProblem), 30_000);
       expect(diags.filter(isProblem).map((d) => d.range.start.line), 'on the line that names it').toContain(2);
     });
     await uat.step('restore it on disk: the problem clears', async () => {
       const mark = lsp.published.length;
       await writeFile(at(dir, 'animal.bt'), ANIMAL);
-      lsp.conn.sendNotification('workspace/didChangeWatchedFiles', { changes: [{ uri: animalUri, type: 2 }] });
+      lsp.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: animalUri, type: 2 }] });
       await lsp.waitForDiagnostics(uri, mark, (d) => !d.some(isProblem), 30_000);
     });
   } finally {
@@ -178,7 +260,7 @@ test('LSP: a file deleted on disk (didChangeWatchedFiles) takes its classes out 
     await uat.step('delete dog.bt on disk: its class is gone from the symbols and from the user\'s resolution', async () => {
       const mark = lsp.published.length;
       await rm(at(dir, 'dog.bt'));
-      lsp.conn.sendNotification('workspace/didChangeWatchedFiles', { changes: [{ uri: dogUri, type: 3 }] });
+      lsp.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: dogUri, type: 3 }] });
       const diags = await lsp.waitForDiagnostics(uri, mark, (d) => d.some(isProblem), 30_000);
       const dogUse = pos(text, 'Dog spawn').line;
       expect(diags.filter(isProblem).map((d) => d.range.start.line), 'the problem is on the line that used Dog').toContain(dogUse);
@@ -399,7 +481,7 @@ test('LSP: a file that makes the analyser fail leaves the server serving the oth
       const diags = await lsp.waitForDiagnostics(dog.uri, mark, (d) => d.some(isProblem), 60_000);
       expect(diags.find(isProblem)!.range.start.line).toBe(2);
     });
-    expect(lsp.proc.exited, 'the server is still running').toBe(false);
+    expect(lsp.exited, 'the server is still running').toBe(false);
   } finally {
     await lsp.stop();
   }
