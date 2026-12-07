@@ -120,6 +120,11 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
       expect(await ev('c bump'), 'the actor serves the new method now').toContain('v2');
       expect(await ev('1 + 1')).toMatch(/\b2\b/);
     });
+    await uat.step('no actor is left suspended by the reload: both answer a message', async () => {
+      expect(await ev('c isAlive'), 'the reloaded actor').toContain('true');
+      expect(await ev('t isAlive'), 'the tally actor').toContain('true');
+      expect(numbers(await ev('t report')).length, 'the tally still answers').toBe(4);
+    });
     await uat.step(`the load reached ${RATE} msg/s`, async () => {
       const rate = TOTAL / elapsed;
       if (rate < RATE) annotateFailureClass(test.info(), 'performance');
