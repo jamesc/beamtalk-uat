@@ -80,6 +80,7 @@ const HOME_STATE = ['.cache', '.config', '.local', 'AppData', '.beamtalk'];
 const MACOS_OTP_SPEC_CACHE = 'Library/Caches/beamtalk/otp-specs/';
 async function homeSnapshot(home: string): Promise<Record<string, string>> {
   const snap = await snapshot(home, HOME_STATE);
+  if (process.platform !== 'darwin') return snap;
   return Object.fromEntries(Object.entries(snap).filter(([f]) => !f.startsWith(MACOS_OTP_SPEC_CACHE)));
 }
 
@@ -92,7 +93,7 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
   const project = await uat.step('a project', () => scaffold(uat, 'proj'));
   const out = await uat.step('a sentinel directory outside the project', () => sentinel(uat));
   await mkdir(join(project, 'src'), { recursive: true });
-  await symlink(out.dir, join(project, 'src', 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+  await symlink(out.dir, join(project, 'src', 'link'), WIN ? 'junction' : 'dir');
   if (!WIN) {
     await symlink(join(out.dir, 'missing.bt'), join(project, 'dangling.bt'), 'file');
     await symlink(join(out.dir, 'missing_dir'), join(project, 'dangling_dir'), 'dir');
