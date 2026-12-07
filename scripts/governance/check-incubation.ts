@@ -14,6 +14,7 @@ import { appendFileSync } from 'node:fs';
 import { incubationProblems, landedDates, type IssueFact } from '../../lib/incubation.ts';
 import { loadTargets, TARGETS_TOML } from '../../lib/targets.ts';
 import { linearClient } from '../triage/linear.ts';
+import { CLOSED } from './linked-issues.ts';
 import { latestNightly } from './nightlies.ts';
 
 const key = process.env.LINEAR_API_KEY;
@@ -29,7 +30,7 @@ const issues = new Map<string, IssueFact>();
 for (const n of names) {
   const s = await linear.getIssue!(n);
   if (!s) continue;
-  const closed = ['completed', 'canceled', 'duplicate'].includes(s.stateType);
+  const closed = CLOSED.has(s.stateType);
   issues.set(n, closed ? { open: false, closedOn: s.issue.completedAt?.slice(0, 10) } : { open: true });
 }
 const nightly = latestNightly((m) => console.log(`::warning title=incubation::${m}`));

@@ -66,7 +66,8 @@ export function heldBack(
 ): string | null {
   const open = entry.issues.filter((i) => issueStates.get(i) !== 'closed');
   if (open.length) return `linked issue ${open.join(', ')} is open or its state is unknown`;
-  const onTarget = history.filter((r) => r.legs.some((l) => l.target === target));
+  // A run with no result at all (it crashed before any leg reported) is red for every target.
+  const onTarget = history.filter((r) => r.legs.length === 0 || r.legs.some((l) => l.target === target));
   const recent = onTarget.slice(0, streak);
   if (recent.length < streak) return `${recent.length} of ${streak} runs on ${target}`;
   const notGreen = recent.find((r) => targetOutcome(r, entry.id, target) !== 'passed');

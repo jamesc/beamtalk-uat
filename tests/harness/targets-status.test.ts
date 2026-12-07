@@ -311,3 +311,9 @@ test('a flaky result (red on one attempt, green on a re-run) in the window is no
   h[2] = { ...h[2]!, legs: merged };
   expect(findGraduations(TOML, h)).toEqual([{ id: 'smoke/a.test.ts::alpha', target: 'macos-arm64' }]);
 });
+
+test('a run that crashed before any leg reported breaks every target\'s streak (BT-5718 review)', () => {
+  const h = nightly(GRADUATION_STREAK + 1);
+  h[5] = { runId: h[5]!.runId, channel: 'nightly', legs: [] };
+  expect(findGraduations(TOML, h)).toEqual([]);
+});

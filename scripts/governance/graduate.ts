@@ -29,6 +29,7 @@ import { ghGateRunsApi, securityHistory } from '../../lib/security-tie.ts';
 import { ghRecordsApi, readRecords } from '../../lib/provenance.ts';
 import { loadTargets, TARGETS_TOML } from '../../lib/targets.ts';
 import { linearClient } from '../triage/linear.ts';
+import { CLOSED } from './linked-issues.ts';
 
 const gh = (args: string[]) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const records = ghRecordsApi(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat');
@@ -120,7 +121,7 @@ async function issueStates(ids: string[]): Promise<IssueStates> {
   const linear = linearClient(key);
   for (const id of ids) {
     const s = await linear.getIssue!(id);
-    if (s) states.set(id, ['completed', 'canceled', 'duplicate'].includes(s.stateType) ? 'closed' : 'open');
+    if (s) states.set(id, CLOSED.has(s.stateType) ? 'closed' : 'open');
   }
   return states;
 }
