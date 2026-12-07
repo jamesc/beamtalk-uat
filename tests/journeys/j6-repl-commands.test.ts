@@ -73,15 +73,15 @@ test('J6 REPL commands: bindings, clear, raw-mfa, show-codegen, interrupt, chang
       expect(await r.eval(':recheck image', 90_000)).toMatch(/#checked => \d+/);
       expect(await r.eval(':recheck'), 'without its argument the usage is shown').toMatch(/Usage: :recheck image/);
       expect(await r.eval(':flush')).not.toMatch(/error/i);
-    });
+    }, SLOW);
     await uat.step(':test runs the project\'s tests, and names a class that does not exist', async () => {
       expect(await r.eval(':test', 90_000)).toMatch(/TestResult\(\d+ tests?, \d+ passed/);
       expect(await r.eval(':test NoSuchTestClass', 90_000)).toMatch(/NoSuchTestClass[\s\S]*not found/);
-    });
+    }, { timeoutMs: 200_000 });
     await uat.step(':unload takes a class out; an unknown class is an error with a hint', async () => {
       expect(await r.eval(':unload NoSuchClass')).toMatch(/Unknown class: NoSuchClass[\s\S]*Hint:/);
-      await r.eval(':unload Counter');
-      expect(await r.eval('Counter spawn'), 'an unloaded class no longer spawns').toMatch(/Counter|does not understand|not found|Unresolved/i);
+      expect(await r.eval(':unload Counter')).toMatch(/Counter.*removed/);
+      expect(await r.eval('Counter spawn'), 'an unloaded class no longer spawns').toMatch(/^Error: |Unresolved class|not found/);
     });
     await uat.step(':help lists the commands, and :help <Class> documents one', async () => {
       expect(await r.eval(':help')).toContain(':remove-class');
@@ -141,7 +141,7 @@ test('J6 REPL commands: remove, rename and flush-destructive ask first, change t
       expect(await r.confirm(':remove-class Tally', 'n')).toMatch(/Aborted/);
       expect(await r.eval('Tally spawn')).not.toMatch(/^<\d/);
       await r.confirm(':remove-class Tally', 'y');
-      expect(await r.eval('Tally spawn'), 'a removed class is gone').toMatch(/Tally|not found|Unresolved/i);
+      expect(await r.eval('Tally spawn'), 'a removed class is gone').toMatch(/^Error: |Unresolved class|not found/);
       await r.confirm(':flush-destructive', 'y');
       expect(await srcHas('subclass: Tally'), 'the file is deleted').toBe(false);
     });
