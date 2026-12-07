@@ -111,7 +111,9 @@ const CASES: Failing[] = [
     env: async (uat) => {
       const empty = join(uat.env.work, 'empty-path');
       await mkdir(empty, { recursive: true });
-      return { PATH: empty };
+      // Windows spells it `Path`: drop every other casing, so the one key left is the empty one.
+      const others = Object.fromEntries(Object.keys(uat.env.childEnv()).filter((k) => k.toUpperCase() === 'PATH' && k !== 'PATH').map((k) => [k, undefined]));
+      return { ...others, PATH: empty } as Record<string, string>;
     },
     code: 1,
     names: /Erlang/i,
