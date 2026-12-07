@@ -96,7 +96,8 @@ async function leakTest(uat: Uat, kind: 'MCP' | 'REPL'): Promise<void> {
           } else {
             const r = await uat.bt(['repl'], { cwd: dir, input: `${i} + 1\n:exit\n`, timeoutMs: 60_000 });
             expect(r.code, r.stdout + r.stderr).toBe(0);
-            expect(r.stdout).toContain(String(i + 1));
+            // The result on a line of its own, not digits anywhere in the banner.
+            expect(plain(r.stdout).replace(/\r/g, ''), `the evaluation of ${i} + 1`).toMatch(new RegExp(`^${i + 1}$`, 'm'));
           }
         }
       }, { timeoutMs: 290_000 });
@@ -149,7 +150,7 @@ test('J6 sessions: the workspace node killed under a connected MCP client and a 
         const started = Date.now();
         const out = await r.eval('3 + 3', 90_000).catch((e: Error) => (/exited/.test(e.message) ? 'exited' : Promise.reject(e)));
         expect(Date.now() - started, 'the REPL hung').toBeLessThan(90_000);
-        expect(out, 'the REPL says the workspace is gone, answers, or exits').toMatch(/exited|6|workspace|connect|lost|gone|disconnect/i);
+        expect(out, 'the REPL says the workspace is gone, answers, or exits').toMatch(/exited|\b6\b|workspace|connect|lost|gone|disconnect/i);
       }, SLOW);
     } finally {
       await repl?.stop();
