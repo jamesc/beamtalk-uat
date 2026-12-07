@@ -35,6 +35,8 @@ for (const n of names) {
 }
 const nightly = latestNightly((m) => console.log(`::warning title=incubation::${m}`));
 const problems = incubationProblems({ targets, now: new Date(), landed, issues, nightly: 'error' in nightly ? undefined : nightly.outcomes });
+// Fail closed: with no readable nightly the "a red test links an open issue" half did not run.
+if ('error' in nightly) problems.push(`the latest nightly could not be read (${nightly.error}), so "a red incubating test links an open issue" was not checked; failing closed`);
 const text = problems.length ? ['### Incubation ceiling', '', ...problems.map((p) => `- ${p}`)].join('\n') : '### Incubation ceiling\n\nEvery incubating test is within the ceiling and every red one links an open issue.';
 console.log(text);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);

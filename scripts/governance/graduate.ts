@@ -27,7 +27,7 @@ import type { GateResult } from '../../lib/gate-result.ts';
 import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, heldBack, isGraduationArtifact, mergeLegs, parseGateResultFile, type IssueStates, type NightlyRun, type RunChannel } from '../../lib/graduation.ts';
 import { ghGateRunsApi, securityHistory } from '../../lib/security-tie.ts';
 import { ghRecordsApi, readRecords } from '../../lib/provenance.ts';
-import { loadTargets, TARGETS_TOML } from '../../lib/targets.ts';
+import { loadTargets, statusOn, TARGETS_TOML } from '../../lib/targets.ts';
 import { linearClient } from '../triage/linear.ts';
 import { CLOSED } from './linked-issues.ts';
 
@@ -139,7 +139,7 @@ const held = new Map<string, number>();
 for (const e of targets.test) {
   if (e.status === 'advisory') continue;
   for (const t of e.targets) {
-    if (grads.some((g) => g.id === e.id && g.target === t)) continue;
+    if (statusOn(e, t) === 'blocking' || grads.some((g) => g.id === e.id && g.target === t)) continue;
     const why = heldBack(e, t, history, states);
     if (!why) continue;
     const kind = why.startsWith('linked issue') ? 'an open (or unknown) linked issue' : /^\d+ of \d+ runs/.test(why) ? `fewer than ${GRADUATION_STREAK} runs on the target` : why.startsWith('no release') ? 'no release-candidate run in its last 10' : 'a run in its last 10 where the test was not green';
