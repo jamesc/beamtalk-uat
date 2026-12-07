@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { writeOutput } from '../../lib/gh-output.ts';
 import { loadTargets, parseTargets } from '../../lib/targets.ts';
 import {
+  countCarried,
   executeTriage,
   extractReds,
   linksFor,
@@ -225,6 +226,15 @@ async function main(): Promise<void> {
   writeOutput('rerun', String(rerun));
   writeOutput('links', String(links.length));
   writeOutput('created', String(outcomes.filter((o) => o.kind === 'created').length));
+  // BT-5810: Bugs an earlier attempt of this run created, still without an analysis note.
+  let carried = 0;
+  try {
+    if (!dry) carried = await countCarried(outcomes, actions, linearClient(key!), runId);
+  } catch (e) {
+    console.log(`::warning title=triage::could not count carried reds (${(e as Error).message}); analysing`);
+    carried = 1; // fails toward analysing; postAnalyses posts once per run anyway
+  }
+  writeOutput('carried', String(carried));
   if (failed.length) process.exitCode = 1; // after every output is written
 }
 

@@ -101,6 +101,7 @@ jobs:
     outputs:
       links: ${{ steps.triage.outputs.links }}
       created: ${{ steps.triage.outputs.created }}
+      carried: ${{ steps.triage.outputs.carried }}
       has_claude: ${{ steps.has-claude.outputs.has }}
       dry_run: ${{ inputs.dry_run == true && 'true' || 'false' }}
     steps:
@@ -212,7 +213,7 @@ jobs:
   analyse:
     name: Analyse the new Bugs (isolated agent)
     needs: triage
-    if: needs.triage.outputs.has_claude == 'true' && needs.triage.outputs.created != '0' && needs.triage.outputs.created != '' && needs.triage.outputs.dry_run != 'true'
+    if: needs.triage.outputs.has_claude == 'true' && ((needs.triage.outputs.created != '0' && needs.triage.outputs.created != '') || (needs.triage.outputs.carried != '0' && needs.triage.outputs.carried != '')) && needs.triage.outputs.dry_run != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions: {}

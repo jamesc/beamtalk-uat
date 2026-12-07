@@ -884,6 +884,34 @@ export function skipsAnalysis(o: Outcome): boolean {
 }
 
 /**
+ * BT-5810: reds whose Bug an EARLIER attempt of this same run created and that have no analysis
+ * note yet. A re-run's `created` is 0 for them (the Bug exists), so `analyse` would be skipped and
+ * the Bug never analysed. Counted: an exact repeat (`via: 'fingerprint'`) of a `file`/`notify` red
+ * whose Bug's description carries `uat-run-<runId>-` and that has no `uat-analysis-<runId>-<fp>`
+ * comment. A security red (never analysed) and a GitHub-filed Bug are not counted. A tracker error counts it (fails toward analysing). A Bug of another run is not
+ * counted: a known red repeating on every run must not cost an agent run.
+ */
+export async function countCarried(outcomes: Outcome[], actions: Action[], linear: LinearClient, runId: number): Promise<number> {
+  const analysable = new Set(actions.flatMap((a) => (a.kind === 'file' || a.kind === 'notify') && a.red.cls !== 'security' ? [a.red.fingerprint] : []));
+  const seen = new Set<string>();
+  let n = 0;
+  for (const o of outcomes) {
+    if ((o.kind !== 'commented' && o.kind !== 'noop') || o.via !== 'fingerprint') continue;
+    const fp = o.red.fingerprint;
+    // Linear Bugs only: a GitHub-filed Bug (harness, downstream) cannot be checked with this client.
+    if (!analysable.has(fp) || !/^BT-\d+$/.test(o.issue.identifier) || seen.has(o.issue.identifier) || !o.issue.description?.includes(`uat-run-${runId}-`)) continue;
+    seen.add(o.issue.identifier);
+    try {
+      if (await linear.hasComment(o.issue.id, `uat-analysis-${runId}-${fp}`)) continue;
+    } catch {
+      // unknown: count it
+    }
+    n++;
+  }
+  return n;
+}
+
+/**
  * A tracker for a dry run with no Linear key: it knows no open Bug and cannot check a state,
  * so a linked issue is assumed open (`unknown`). It refuses every write.
  */
