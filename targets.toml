@@ -1621,6 +1621,68 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-5722 (area LSP): multi-file editor features. Every test lands incubating.
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: a file changed on disk (didChangeWatchedFiles) updates the diagnostics of a dependent open file"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: a file deleted on disk (didChangeWatchedFiles) takes its classes out of the resolution of other files"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: rename of a class used in three files edits every reference, the project still builds, nothing outside it is edited"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: rename of a selector edits its definition, the override in a subclass and every send, the project still builds"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+# red until BT-5879: the rename skips the override and the sends
+issues = ["BT-5879"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: rename of a protocol named in uses: clauses edits the definition and every clause, the project still builds"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+# red until BT-5881: build does not find a protocol in another file
+issues = ["BT-5881"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: references returns each use of a class once, at its exact range"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: rangeFormatting over one method leaves every line outside the range byte-identical"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+# red until BT-5880: a range edit reformats lines outside the range
+issues = ["BT-5880"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: formatting a file with a syntax error answers no edits, and a clean file formats like fmt"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: a file that makes the analyser fail leaves the server serving the other files"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # ── Layer 1 contracts: deps/*, generate/*, registry site, publish, test (BT-5316, 3/3) ──
 # Every new test lands incubating (BT-5314); graduate.yml promotes it after 10 green nightlies.
 

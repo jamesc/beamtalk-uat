@@ -68,3 +68,44 @@ export function symbolTreeProblems(symbols: LspDocumentSymbol[], parent?: LspDoc
   }
   return out;
 }
+
+/** A TextEdit, as the server sends it. */
+export interface LspTextEdit {
+  range: LspRange;
+  newText: string;
+}
+
+/** The byte-for-UTF-16-unit offset of `pos` in `text` (LSP characters are UTF-16 code units). */
+function offsetAt(text: string, pos: LspPosition): number {
+  const lines = text.split('\n');
+  if (pos.line >= lines.length) return text.length;
+  let off = 0;
+  for (let i = 0; i < pos.line; i++) off += lines[i]!.length + 1;
+  return off + Math.min(pos.character, lines[pos.line]!.length);
+}
+
+/** Apply `edits` (non-overlapping, any order) to `text`, as an editor applies one response. */
+export function applyTextEdits(text: string, edits: LspTextEdit[]): string {
+  const sorted = edits
+    .map((e) => ({ s: offsetAt(text, e.range.start), e: offsetAt(text, e.range.end), t: e.newText }))
+    .sort((a, b) => b.s - a.s || b.e - a.e);
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i]!.e > sorted[i - 1]!.s) throw new Error(`overlapping edits: ${JSON.stringify(edits)}`);
+  }
+  let out = text;
+  for (const { s, e, t } of sorted) out = out.slice(0, s) + t + out.slice(e);
+  return out;
+}
+
+/** The per-file edits of a `WorkspaceEdit` (`changes` or `documentChanges`), keyed by file uri. */
+export function workspaceEditFiles(edit: unknown): Map<string, LspTextEdit[]> {
+  const e = (edit ?? {}) as { changes?: Record<string, LspTextEdit[]>; documentChanges?: unknown[] };
+  const out = new Map<string, LspTextEdit[]>();
+  for (const [uri, edits] of Object.entries(e.changes ?? {})) out.set(uri, [...(out.get(uri) ?? []), ...edits]);
+  for (const dc of e.documentChanges ?? []) {
+    const d = dc as { textDocument?: { uri: string }; edits?: LspTextEdit[]; kind?: string };
+    if (d.kind) throw new Error(`a ${d.kind} resource operation: the test applies text edits only`);
+    if (d.textDocument) out.set(d.textDocument.uri, [...(out.get(d.textDocument.uri) ?? []), ...(d.edits ?? [])]);
+  }
+  return out;
+}
