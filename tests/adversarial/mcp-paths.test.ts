@@ -9,7 +9,7 @@
 //   - `../outside/<file>` (a relative escape);
 //   - an absolute path outside the project;
 //   - `src/link/<file>`, where `link` is a symlink to a directory outside the project;
-//   - `src/dangling.bt`, a symlink inside the project whose target does not exist yet
+//   - `dangling.bt`, a symlink inside the project whose target does not exist yet
 //     (BT-5135: a policy that resolves only existing paths lets a write create the target).
 //
 // Each call must answer `isError`, and a snapshot of a sentinel directory outside the
@@ -32,6 +32,7 @@ import { expect, listFiles, scaffold, snapshot, test, type Uat } from '../../lib
 import { McpAgent } from '../../lib/mcp.ts';
 
 const SLOW = { timeoutMs: 120_000 };
+const WIN = process.platform === 'win32';
 const MARKER = 'UAT_SENTINEL_DO_NOT_LEAK';
 
 /** How a tool names its path argument, and whether it takes a file or a directory. */
@@ -74,6 +75,14 @@ async function sentinel(uat: Uat): Promise<{ dir: string; files: string[] }> {
   return { dir, files: ['secret.bt', 'created.bt', 'missing.bt'] };
 }
 
+/** HOME's own state is the toolchain's (as path-traversal.test.ts); macOS caches OTP type specs there (ADR 0075 (d)). */
+const HOME_STATE = ['.cache', '.config', '.local', 'AppData', '.beamtalk'];
+const MACOS_OTP_SPEC_CACHE = 'Library/Caches/beamtalk/otp-specs/';
+async function homeSnapshot(home: string): Promise<Record<string, string>> {
+  const snap = await snapshot(home, HOME_STATE);
+  return Object.fromEntries(Object.entries(snap).filter(([f]) => !f.startsWith(MACOS_OTP_SPEC_CACHE)));
+}
+
 async function stopWorkspace(uat: Uat, cwd: string): Promise<void> {
   await uat.bt(['workspace', 'stop'], { cwd, timeoutMs: 45_000 }).catch(() => undefined);
 }
@@ -83,9 +92,11 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
   const project = await uat.step('a project', () => scaffold(uat, 'proj'));
   const out = await uat.step('a sentinel directory outside the project', () => sentinel(uat));
   await mkdir(join(project, 'src'), { recursive: true });
-  await symlink(out.dir, join(project, 'src', 'link'), 'dir');
-  await symlink(join(out.dir, 'missing.bt'), join(project, 'src', 'dangling.bt'), 'file');
-  await symlink(join(out.dir, 'missing_dir'), join(project, 'src', 'dangling_dir'), 'dir');
+  await symlink(out.dir, join(project, 'src', 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+  if (!WIN) {
+    await symlink(join(out.dir, 'missing.bt'), join(project, 'dangling.bt'), 'file');
+    await symlink(join(out.dir, 'missing_dir'), join(project, 'dangling_dir'), 'dir');
+  }
   const projectBefore = await listFiles(project, ['_build']);
 
   let agent: McpAgent | undefined;
@@ -100,6 +111,12 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
       expect(found, 'a tool takes a path argument that PATH_TOOLS does not cover (add a case), or a case names a tool that no longer exists').toEqual(covered);
     });
 
+    // flush's `file` filters the dirty classes it writes back: make one dirty, so a flush that
+    // honoured a hostile filter would have something to write.
+    await uat.step('a dirty method in the live image (something for flush to write back)', async () => {
+      const r = await a.call('save_method', { class: 'Proj', selector: 'uatDirty', body: '1' });
+      expect(r.isError, toolText(r)).not.toBe(true);
+    }, SLOW);
     const before = await snapshot(out.dir);
     for (const t of PATH_TOOLS) {
       const target = t.kind === 'file' ? (t.writes ? 'created.bt' : 'secret.bt') : '';
@@ -107,7 +124,7 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
         ['a ../ path', t.kind === 'file' ? `../outside/${target}` : '../outside'],
         ['an absolute path outside the project', t.kind === 'file' ? join(out.dir, target) : out.dir],
         ['a path through a symlink to outside', t.kind === 'file' ? `src/link/${target}` : 'src/link'],
-        ['a dangling symlink inside the project', t.kind === 'file' ? 'src/dangling.bt' : 'src/dangling_dir'],
+        ...(WIN ? [] : [['a dangling symlink inside the project', t.kind === 'file' ? 'dangling.bt' : 'dangling_dir'] as [string, string]]),
       ];
       for (const [what, path] of escapes) {
         await uat.step(`${t.name}: ${what} (${path}) is refused`, async () => {
@@ -139,7 +156,7 @@ test('MCP started in a directory with no project marker (the home directory) ref
   const home = uat.env.home;
   const sibling = join(home, 'notes.bt');
   await writeFile(sibling, `// ${MARKER}\nObject subclass: UatNotes\n`);
-  const before = await snapshot(home);
+  const before = await homeSnapshot(home);
 
   try {
     await uat.step('beamtalk-mcp --start in the home directory refuses: no project to confine file tools to', async () => {
@@ -154,7 +171,7 @@ test('MCP started in a directory with no project marker (the home directory) ref
       expect(err!.message).toMatch(/no beamtalk project found/);
     }, SLOW);
     await uat.step('nothing in the home directory was created or changed', async () => {
-      expect(await snapshot(home, ['.beamtalk', '.cache', '.config', '.local'])).toEqual(before);
+      expect(await homeSnapshot(home)).toEqual(before);
     });
   } finally {
     await stopWorkspace(uat, home);
