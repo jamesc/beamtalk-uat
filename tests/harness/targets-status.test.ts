@@ -148,7 +148,7 @@ function nightly(n: number, mut: (i: number) => { alphaLinux?: 'passed' | 'faile
     const leg = (target: 'linux-x86_64' | 'macos-arm64', otp: 'min' | 'max', o: 'passed' | 'failed') => ({
       target, otp, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], advisory_failures: [], unlisted: [], blocking_not_run: [], errors: [], global_timeout: false, not_started: [], results: { [id]: o },
     });
-    return { runId: 1000 - i, legs: [leg('linux-x86_64', 'min', m.alphaLinux ?? 'passed'), leg('macos-arm64', 'max', m.alphaMac ?? 'passed')] };
+    return { runId: 1000 - i, channel: i === 4 ? ('release' as const) : ('nightly' as const), legs: [leg('linux-x86_64', 'min', m.alphaLinux ?? 'passed'), leg('macos-arm64', 'max', m.alphaMac ?? 'passed')] };
   });
 }
 
@@ -274,4 +274,40 @@ otp = ["min"]
   const all = { ...opts, exclude: Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`) };
   expect(evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), j3, leg, all).verdict).toBe('pass');
   expect(evaluateLeg(report({ alpha: 'expected', beta: 'expected' }), j3, leg, opts).blocking_not_run).toEqual(['journeys/j3-packages.test.ts::J3: offline']);
+});
+
+// ── The bar (BT-5718) ──────────────────────────────────────────────────────
+
+const states = (o: Record<string, 'open' | 'closed'>) => new Map(Object.entries(o));
+const LINKED = TOML.replace('[[test]]\nid = "smoke/a.test.ts::alpha"\nstatus = "incubating"', '[[test]]\nid = "smoke/a.test.ts::alpha"\nstatus = "incubating"\nissues = ["BT-1"]');
+
+test('the bar: 10 green runs on the target, at least one a release candidate', () => {
+  const rolling = nightly(GRADUATION_STREAK).map((r) => ({ ...r, channel: 'edge' as const }));
+  expect(findGraduations(TOML, rolling)).toEqual([]); // no release candidate among the ten
+  expect(findGraduations(TOML, nightly(GRADUATION_STREAK)).length).toBe(2);
+  // the release candidate must be inside the window of ten, not older
+  const old = nightly(GRADUATION_STREAK + 1).map((r, i) => ({ ...r, channel: i === GRADUATION_STREAK ? ('release' as const) : ('edge' as const) }));
+  expect(findGraduations(TOML, old)).toEqual([]);
+});
+
+test('the bar is per target: a target with its own shorter history is counted on its own runs', () => {
+  // linux has 10 runs; macos only reported in the last 4
+  const history = nightly(GRADUATION_STREAK).map((r, i) => (i < 4 ? r : { ...r, legs: r.legs.filter((l) => l.target === 'linux-x86_64') }));
+  expect(findGraduations(TOML, history)).toEqual([{ id: 'smoke/a.test.ts::alpha', target: 'linux-x86_64' }]);
+});
+
+test('an open or unknown linked issue holds a test; a closed one does not', () => {
+  const h = nightly(GRADUATION_STREAK);
+  expect(findGraduations(LINKED, h, states({ 'BT-1': 'open' }))).toEqual([]);
+  expect(findGraduations(LINKED, h)).toEqual([]); // state unknown: fails closed
+  expect(findGraduations(LINKED, h, states({ 'BT-1': 'closed' })).length).toBe(2);
+});
+
+test('a flaky result (red on one attempt, green on a re-run) in the window is not green', () => {
+  const h = nightly(GRADUATION_STREAK);
+  const [a, b] = h[2]!.legs;
+  // the run's attempts merge with a failure winning (mergeLegs)
+  const merged = mergeLegs([a!, { ...a!, results: { 'smoke/a.test.ts::alpha': 'failed' as const } }, b!]);
+  h[2] = { ...h[2]!, legs: merged };
+  expect(findGraduations(TOML, h)).toEqual([{ id: 'smoke/a.test.ts::alpha', target: 'macos-arm64' }]);
 });

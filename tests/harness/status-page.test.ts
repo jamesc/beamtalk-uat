@@ -307,14 +307,14 @@ test('greenStreaks agrees with graduation: a full streak is exactly what findGra
     leg('linux-x86_64', 'min', { results: { 'smoke/b.test.ts::beta': 'passed', 'smoke/c.test.ts::gamma': 'passed', ...over } }),
     leg('windows-x86_64', 'max', { results: { 'smoke/b.test.ts::beta': 'passed' } }),
   ];
-  const history: NightlyRun[] = Array.from({ length: GRADUATION_STREAK }, (_, i) => ({ runId: 100 - i, legs: green(i === 3 ? { 'smoke/c.test.ts::gamma': 'failed' } : {}) }));
+  const history: NightlyRun[] = Array.from({ length: GRADUATION_STREAK }, (_, i) => ({ runId: 100 - i, channel: i === 4 ? ('release' as const) : ('nightly' as const), legs: green(i === 3 ? { 'smoke/c.test.ts::gamma': 'failed' } : {}) }));
   const s = greenStreaks(targets, history);
   expect(s).toEqual([
     { id: 'smoke/b.test.ts::beta', target: 'linux-x86_64', streak: 10 },
     { id: 'smoke/b.test.ts::beta', target: 'windows-x86_64', streak: 10 },
     { id: 'smoke/c.test.ts::gamma', target: 'linux-x86_64', streak: 3 },
   ]);
-  const grads = findGraduations(TOML, history);
+  const grads = findGraduations(TOML, history, new Map([['BT-101', 'closed' as const]])); // beta links BT-101: the bar needs it closed (BT-5718)
   expect(grads.map((g) => `${g.id}@${g.target}`).sort()).toEqual(s.filter((x) => x.streak === GRADUATION_STREAK).map((x) => `${x.id}@${x.target}`));
   // a red night with no results breaks every streak
   expect(greenStreaks(targets, [{ runId: 1, legs: [] }, ...history])).toEqual([]);
