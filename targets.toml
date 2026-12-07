@@ -2571,3 +2571,19 @@ issues = ["BT-5432"]
 id = "SEC-L08"
 category = "leakage"
 status = "incubating"
+
+# ── MCP path confinement (BT-5720, ADR 0154 § 7) ──────────────────────────────
+# Linux and macOS only: a symlink (and a dangling one) needs a privilege a Windows user
+# session may not hold, and a junction cannot dangle, so there is no equivalent variant.
+
+[[test]]
+id = "adversarial/mcp-paths.test.ts::MCP file tools refuse a path outside the project (.., absolute, through a symlink, a dangling symlink), and touch nothing there"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "adversarial/mcp-paths.test.ts::MCP started in a directory with no project marker (the home directory) refuses to serve file tools"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
+otp = ["min", "max"]
