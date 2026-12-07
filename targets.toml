@@ -2532,6 +2532,26 @@ category = "distribution"
 status = "incubating"
 
 [[security.test]]
+id = "SEC-D11"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-D12"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-D13"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-D14"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
 id = "SEC-L01"
 category = "leakage"
 status = "incubating"
@@ -2569,5 +2589,15 @@ issues = ["BT-5432"]
 
 [[security.test]]
 id = "SEC-L08"
+category = "leakage"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-L09"
+category = "leakage"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-L10"
 category = "leakage"
 status = "incubating"
