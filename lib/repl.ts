@@ -294,6 +294,28 @@ export class ReplSession {
   }
 
   /**
+   * Send a line that asks for confirmation (`[y/N]`), answer it with `answer`, wait for the next
+   * prompt, and return everything the two printed (BT-5722: `:remove-class`, `:rename-*`, ...).
+   */
+  async confirm(line: string, answer: 'y' | 'n', timeoutMs = 60_000): Promise<string> {
+    const from = this.output.length;
+    await this.uat.transcript.write(`[repl] ${line}  (answer ${answer})\n`);
+    this.proc.write(`${line}\r`);
+    const deadline = Date.now() + timeoutMs;
+    while (!/\[y\/N\]/.test(plain(this.output.slice(from)))) {
+      if (this.proc.exited) throw new Error(`the REPL exited before asking to confirm ${JSON.stringify(line)}\n${this.tail()}`);
+      if (Date.now() > deadline) throw new Error(`${JSON.stringify(line)} did not ask for confirmation within ${timeoutMs}ms\n${this.tail()}`);
+      await sleep(25);
+    }
+    const asked = this.output.length;
+    this.proc.write(`${answer}\r`);
+    const at = await this.waitForPrompt(asked, timeoutMs, `the answer to ${JSON.stringify(line)}`);
+    const result = resultText(this.output, from, at);
+    await this.uat.transcript.write(`[repl result] ${result}\n`);
+    return result;
+  }
+
+  /**
    * End the session the way a user does (`:exit`) and return the REPL's exit code. Throws
    * if it is still running after `timeoutMs`; the caller's `stop()` then kills it.
    */
