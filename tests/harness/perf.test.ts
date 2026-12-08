@@ -866,6 +866,24 @@ test('BT-5891: a part that left no report makes the leg unobserved, never a gree
   expect(none[0]!.report).toBeUndefined();
 });
 
+test('BT-5892: a part\'s report spec for a benchmark that is not its own is dropped, with an error', () => {
+  const targets = loadTargets();
+  const foreign = testIdFor('lsp.hover', targets)!.split('::')[1]!;
+  const spec = { title: foreign, file: PERF_FILE, tests: [{ status: 'expected', results: [{ status: 'passed' }] }] };
+  const inputs = partInputs();
+  const newBuild = inputs.find((i) => i.leg.part === 'new-build')!;
+  const rep = JSON.parse(newBuild.report!);
+  rep.suites[0].specs.push(spec);
+  newBuild.report = JSON.stringify(rep);
+  const merged = mergePerfParts(inputs);
+  const titles = (JSON.parse(merged[0]!.report!).suites as Array<{ specs: Array<{ title: string }> }>).flatMap((s) => s.specs.map((x) => x.title));
+  // the foreign spec is gone from new-build's contribution; lsp.hover's own spec (from `rest`) stays once
+  expect(titles.filter((t) => t === foreign)).toHaveLength(1);
+  const r = buildPerfReport(merged, targets, NONE);
+  expect(r.complete).toBe(false);
+  expect(r.legs[0]!.errors.join('\n')).toContain(`spec "${foreign}" is not one of this job's benchmarks; not read`);
+});
+
 test('BT-5891: a part\'s record for a benchmark that is not its own is dropped, with an error', () => {
   const full = records();
   const merged = mergePerfParts(partInputs({ extra: { 'new-build': { 'lsp.hover.json': full['lsp.hover.json']! } } }));

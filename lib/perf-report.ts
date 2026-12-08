@@ -69,6 +69,30 @@ export interface PerfLegInput {
 }
 
 /**
+ * BT-5892: remove, from a part's report suites, every spec whose benchmark (the title starts with
+ * `<benchmark>: `) is not one of the part's `allowed` benchmarks: the report-side twin of the
+ * record check. The dropped titles are appended to `dropped`.
+ */
+function dropForeignSpecs<S extends { specs?: Array<{ title: string }>; suites?: S[] }>(suites: S[], allowed: string[], dropped: string[]): S[] {
+  return suites.map((s) => ({
+    ...s,
+    ...(s.specs
+      ? {
+          specs: s.specs.filter((spec) => {
+            const own = (BENCHMARKS as readonly string[]).find((b) => spec.title.startsWith(`${b}: `));
+            // A title matching no benchmark at all is kept on purpose (unlike an unknown record file):
+            // evaluateLeg finds no targets.toml id for it, so it fails the leg as unlisted.
+            if (own === undefined || allowed.includes(own)) return true;
+            dropped.push(spec.title);
+            return false;
+          }),
+        }
+      : {}),
+    ...(s.suites ? { suites: dropForeignSpecs(s.suites, allowed, dropped) } : {}),
+  }));
+}
+
+/**
  * BT-5891: the report of a leg whose benchmarks ran in several jobs (`rest` and one per solo
  * benchmark), as one input. Everything downstream (the gate result, the triage directory, the
  * graduation files) stays one per (target, OTP). Pure data: the parts' reports are parsed, never
@@ -76,7 +100,7 @@ export interface PerfLegInput {
  *
  * A part that left no report, or an unusable one, is a global error of the merged report, so the
  * leg is unobserved (`inconclusive`, never a blocking "did not run"), exactly as when a single job
- * crashed. A record that is not one of its part's benchmarks is dropped, with an error.
+ * crashed. A record or report spec that is not one of its part's benchmarks is dropped, with an error.
  */
 export function mergePerfParts(inputs: PerfLegInput[]): PerfLegInput[] {
   const groups = new Map<string, PerfLegInput[]>();
@@ -98,7 +122,9 @@ export function mergePerfParts(inputs: PerfLegInput[]): PerfLegInput[] {
       else {
         try {
           const r = parsePlaywrightReport(p.report);
-          suites.push(...(r.suites ?? []));
+          const foreign: string[] = [];
+          suites.push(...dropForeignSpecs(r.suites ?? [], allowed, foreign));
+          for (const title of foreign) errors.push({ message: `${p.leg.name}: spec "${title}" is not one of this job's benchmarks; not read` });
           errors.push(...(r.errors ?? []));
           any = true;
         } catch (e) {
