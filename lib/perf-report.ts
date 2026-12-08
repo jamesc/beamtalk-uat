@@ -18,7 +18,7 @@ import { BENCHMARKS, fmt, MEASURED_RUNS, resolveMultiplier, verifyRecord } from 
 import { FAILURE_CLASS_ANNOTATION } from './classify.ts';
 import { evaluateLeg, renderLeg, type GateResult, type PlaywrightReport } from './gate-result.ts';
 import type { MatrixLeg } from './resolve.ts';
-import { gatesOn, ISOLATED_SUITES, statusOn, type TargetsFile } from './targets.ts';
+import { gatesOn, ISOLATED_SUITES, PERF_SOLO_BENCHMARKS, statusOn, type PerfPart, type TargetsFile } from './targets.ts';
 import type { BenchRecord, ThresholdsFile } from '../schemas/index.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,8 +28,19 @@ export const PERF_FILE = ISOLATED_SUITES.perf.file;
 /** The runner class perf.yml declares (BEAMTALK_UAT_RUNNER_CLASS) and the report judges with. */
 export const CI_RUNNER_CLASS = 'github-hosted';
 
-/** The artifact a perf leg uploads; perf.yml builds the same name. */
-export const perfArtifact = (leg: Pick<MatrixLeg, 'target' | 'otp_role'>) => `perf-report-${leg.target}-otp${leg.otp_role}`;
+/**
+ * The artifact a perf leg uploads; perf.yml builds the same name. The `rest` part (and a leg
+ * with no part) keeps the name it always had; a job of its own (BT-5891) adds its part.
+ */
+export const perfArtifact = (leg: Pick<MatrixLeg, 'target' | 'otp_role' | 'part'>) =>
+  `perf-report-${leg.target}-otp${leg.otp_role}${leg.part && leg.part !== 'rest' ? `-${leg.part}` : ''}`;
+
+/** The benchmarks a part's job measures: one for a solo part, the others for `rest`. */
+export function benchmarksOfPart(part: PerfPart | undefined): string[] {
+  const solo = Object.values(PERF_SOLO_BENCHMARKS) as string[];
+  if (part && part !== 'rest') return [PERF_SOLO_BENCHMARKS[part]];
+  return (BENCHMARKS as readonly string[]).filter((b) => !solo.includes(b));
+}
 
 /**
  * Where a leg's artifact landed under `root` (actions/download-artifact with `pattern`): its
@@ -37,7 +48,7 @@ export const perfArtifact = (leg: Pick<MatrixLeg, 'target' | 'otp_role'>) => `pe
  * download-artifact extracts into `root` itself. A one-leg matrix (ci.yml's perf check) is
  * that case.
  */
-export function perfArtifactDir(root: string, leg: Pick<MatrixLeg, 'target' | 'otp_role'>, legs: number, exists: (p: string) => boolean = existsSync): string {
+export function perfArtifactDir(root: string, leg: Pick<MatrixLeg, 'target' | 'otp_role' | 'part'>, legs: number, exists: (p: string) => boolean = existsSync): string {
   const own = join(root, perfArtifact(leg));
   if (exists(own)) return own;
   if (legs === 1 && (exists(join(root, 'report.json')) || exists(join(root, 'bench')))) return root;
@@ -55,6 +66,52 @@ export interface PerfLegInput {
   report?: string;
   /** bench/<benchmark>.json file name -> text. */
   records: Record<string, string>;
+}
+
+/**
+ * BT-5891: the report of a leg whose benchmarks ran in several jobs (`rest` and one per solo
+ * benchmark), as one input. Everything downstream (the gate result, the triage directory, the
+ * graduation files) stays one per (target, OTP). Pure data: the parts' reports are parsed, never
+ * trusted for more than their own benchmarks.
+ *
+ * A part that left no report, or an unusable one, is a global error of the merged report, so the
+ * leg is unobserved (`inconclusive`, never a blocking "did not run"), exactly as when a single job
+ * crashed. A record that is not one of its part's benchmarks is dropped, with an error.
+ */
+export function mergePerfParts(inputs: PerfLegInput[]): PerfLegInput[] {
+  const groups = new Map<string, PerfLegInput[]>();
+  for (const i of inputs) {
+    const key = `${i.leg.target}/${i.leg.otp_role}`;
+    groups.set(key, [...(groups.get(key) ?? []), i]);
+  }
+  return [...groups.values()].map((parts) => {
+    if (parts.length === 1 && (parts[0]!.leg.part ?? 'rest') === 'rest') return parts[0]!;
+    const main = parts.find((p) => (p.leg.part ?? 'rest') === 'rest') ?? parts[0]!;
+    const suites: NonNullable<PlaywrightReport['suites']> = [];
+    const errors: NonNullable<PlaywrightReport['errors']> = [];
+    const records: Record<string, string> = {};
+    let any = false;
+    for (const p of parts) {
+      const allowed = benchmarksOfPart(p.leg.part);
+      if (p.report === undefined) errors.push({ message: `${p.leg.name}: no report.json (the job crashed, was cancelled or uploaded nothing)` });
+      else if (p.report.length > MAX_FILE) errors.push({ message: `${p.leg.name}: report.json is larger than ${MAX_FILE} bytes` });
+      else {
+        try {
+          const r = parsePlaywrightReport(p.report);
+          suites.push(...(r.suites ?? []));
+          errors.push(...(r.errors ?? []));
+          any = true;
+        } catch (e) {
+          errors.push({ message: `${p.leg.name}: ${(e as Error).message}` });
+        }
+      }
+      for (const [name, text] of Object.entries(p.records)) {
+        if (!allowed.some((b) => `${b}.json` === name)) errors.push({ message: `${p.leg.name}: record ${name} is not one of this job's benchmarks; not read` });
+        else records[name] = text;
+      }
+    }
+    return { leg: main.leg, report: any ? JSON.stringify({ suites, errors }) : undefined, records };
+  });
 }
 
 export interface PerfRow {

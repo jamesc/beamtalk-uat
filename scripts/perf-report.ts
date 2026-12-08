@@ -20,9 +20,9 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { writeOutput } from '../lib/gh-output.ts';
 import { BENCHMARKS, loadThresholds } from '../lib/bench.ts';
-import { buildPerfReport, perfArtifact, perfArtifactDir, perfTriageLegs, type PerfLegInput } from '../lib/perf-report.ts';
+import { buildPerfReport, mergePerfParts, perfArtifact, perfArtifactDir, perfTriageLegs, type PerfLegInput } from '../lib/perf-report.ts';
 import { digestTree, isIsolatedTarget, slotEntries, TRIAGE_FILES, Trusted } from '../lib/provenance.ts';
-import { loadTargets } from '../lib/targets.ts';
+import { loadTargets, PERF_PARTS, type PerfPart } from '../lib/targets.ts';
 import { TargetName } from '../schemas/index.ts';
 
 const MAX_FILE = 32 * 1024 * 1024;
@@ -39,6 +39,8 @@ const Matrix = z.object({
       name: z.string(),
       suite: z.literal('perf'),
       slot: z.number().int().min(0),
+      // BT-5891: which benchmarks the job measured; absent on a matrix from before the split.
+      part: z.enum(PERF_PARTS as [PerfPart, ...PerfPart[]]).optional(),
     }),
   ),
 });
@@ -84,16 +86,18 @@ const inputs: PerfLegInput[] = matrix.include.map((leg) => {
   return { leg, report: readData(leg, dir, 'report.json'), records };
 });
 
-const r = buildPerfReport(inputs, loadTargets(), loadThresholds());
+// BT-5891: a leg's benchmarks may have run in several jobs; the report judges one leg per (target, OTP).
+const merged = mergePerfParts(inputs);
+const r = buildPerfReport(merged, loadTargets(), loadThresholds());
 r.legs.forEach((leg, i) => {
-  const m = matrix.include[i]!;
+  const m = merged[i]!.leg;
   writeFileSync(join(out, `gate-result-perf-${m.target}-otp${m.otp_role}.json`), JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, ...leg }, null, 2));
 });
 writeFileSync(
   join(out, 'perf-report.json'),
   JSON.stringify({ verdict: r.verdict, complete: r.complete, breaches: r.breaches, rows: r.rows.map((x) => ({ ...x.record, problems: x.problems })) }, null, 2),
 );
-for (const t of perfTriageLegs(inputs, r, { channel: process.env.BEAMTALK_UAT_CHANNEL || null, version: process.env.BEAMTALK_UAT_VERSION_LABEL || undefined, tag: process.env.BEAMTALK_UAT_TAG || undefined, sha: process.env.BEAMTALK_UAT_SHA || undefined })) {
+for (const t of perfTriageLegs(merged, r, { channel: process.env.BEAMTALK_UAT_CHANNEL || null, version: process.env.BEAMTALK_UAT_VERSION_LABEL || undefined, tag: process.env.BEAMTALK_UAT_TAG || undefined, sha: process.env.BEAMTALK_UAT_SHA || undefined })) {
   const dir = join(out, 'triage', t.dir, 'test-results');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'report.json'), JSON.stringify(t.report));

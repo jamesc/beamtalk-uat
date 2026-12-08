@@ -26,7 +26,7 @@ import {
 import { sha256File } from './hash.ts';
 import { compareSemver } from './registry.ts';
 import { parseSelector, type Selector } from './selector.ts';
-import { archiveExt, Cadence as CadenceSchema, isolatedGrep, isolatedProject, loadTargets, type Cadence, type IsolatedSuite, type TargetsFile } from './targets.ts';
+import { archiveExt, Cadence as CadenceSchema, isolatedGrep, isolatedProject, loadTargets, PERF_PARTS, PERF_SOLO_BENCHMARKS, type PerfPart, type Cadence, type IsolatedSuite, type TargetsFile } from './targets.ts';
 
 /** A release asset as the release API reports it. */
 export interface ReleaseAsset {
@@ -444,6 +444,8 @@ export interface MatrixLeg {
   project?: string;
   /** BT-5650: the leg's provenance output (`p<slot>`), set by scripts/resolve.ts (lib/provenance.ts withSlots). */
   slot?: number;
+  /** Perf legs only (BT-5891): which benchmarks the job measures (lib/targets.ts PERF_PARTS). */
+  part?: PerfPart;
 }
 
 /**
@@ -586,7 +588,12 @@ export function buildPerfMatrix(manifest: Manifest, cadence: Cadence | undefined
     const def = targets.targets[leg.target];
     if (!def) throw new Error(`targets.toml: perf leg for undeclared target ${leg.target}`);
     const otp = leg.otp === 'min' ? manifest.otp['min-major'] : manifest.otp['max-major'];
-    legs.push({ target: leg.target, runner: def.runner, otp, otp_role: leg.otp, grep: isolatedGrep('perf'), shard: 1, shards: 1, name: `Perf · ${leg.target} · OTP ${otp}`, suite: 'perf' });
+    // BT-5891: one job per (target, part): the twelve quick benchmarks, then each slow one alone.
+    for (const part of PERF_PARTS) {
+      const base = `Perf · ${leg.target} · OTP ${otp}`;
+      const name = part === 'rest' ? base : `${base} · ${PERF_SOLO_BENCHMARKS[part]}`;
+      legs.push({ target: leg.target, runner: def.runner, otp, otp_role: leg.otp, grep: isolatedGrep('perf'), shard: 1, shards: 1, name, suite: 'perf', part });
+    }
   }
   return legs;
 }
