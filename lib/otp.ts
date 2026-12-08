@@ -54,22 +54,33 @@ export interface InstallStep {
 export function documentedInstall(target: TargetName, major: number): InstallStep[] {
   switch (target) {
     case 'macos-arm64':
-    case 'macos-x86_64':
       // brew installs the newest erlang; versioned formulae exist as erlang@<major>.
       return [{ cmd: 'brew', args: ['install', `erlang@${major}`], note: `brew install erlang@${major}` }];
     case 'windows-x86_64':
       return windowsDocumentedInstall(major);
+    case 'macos-x86_64':
+      // Homebrew publishes no erlang / erlang@N bottles for Intel Macs (Tier 3), so
+      // `brew install erlang@N` fails with "no bottle available!" and the docs send Intel
+      // macOS to asdf (BT-5876, jamesc/beamtalk PR #6138): the same route as Linux.
+      return asdfInstall(major);
     case 'linux-x86_64':
       // `apt install erlang` is older than the supported window on ubuntu-24.04
       // (ADR 0154 § 1), so J1 uses the asdf method and files the apt docs Bug.
-      // docs/beamtalk-installation.md (asdf >= 0.16): "Installing is not enough: select the
-      // version and put the asdf shims on PATH". The shims are {@link documentedPath}.
-      return [
-        { cmd: 'asdf', args: ['plugin', 'add', 'erlang'], note: 'asdf plugin add erlang' },
-        { cmd: 'asdf', args: ['install', 'erlang', `latest:${major}`], note: `asdf install erlang latest:${major}` },
-        { cmd: 'asdf', args: ['set', '-u', 'erlang', `latest:${major}`], note: `asdf set -u erlang latest:${major}` },
-      ];
+      return asdfInstall(major);
   }
+}
+
+/**
+ * The documented asdf route (Linux, and Intel macOS where Homebrew has no bottles). From
+ * docs/beamtalk-installation.md (asdf >= 0.16): "Installing is not enough: select the
+ * version and put the asdf shims on PATH". The shims are {@link documentedPath}.
+ */
+function asdfInstall(major: number): InstallStep[] {
+  return [
+    { cmd: 'asdf', args: ['plugin', 'add', 'erlang'], note: 'asdf plugin add erlang' },
+    { cmd: 'asdf', args: ['install', 'erlang', `latest:${major}`], note: `asdf install erlang latest:${major}` },
+    { cmd: 'asdf', args: ['set', '-u', 'erlang', `latest:${major}`], note: `asdf set -u erlang latest:${major}` },
+  ];
 }
 
 /**
@@ -146,16 +157,16 @@ export type PathEntry = { dir: string } | { cmd: string; args: string[]; suffix:
 /**
  * What docs/beamtalk-installation.md puts first on PATH after {@link documentedInstall}, in
  * order (the user's shell-profile `export PATH=...` line), as data:
- *  - Linux (asdf): `export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"`;
- *  - macOS: the versioned formula is keg-only: `export PATH="$(brew --prefix erlang@N)/bin:$PATH"`;
+ *  - Linux and Intel macOS (asdf): `export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"`;
+ *  - Apple Silicon macOS: the versioned formula is keg-only: `export PATH="$(brew --prefix erlang@N)/bin:$PATH"`;
  *  - Windows: the erlang.org installer; the docs add nothing to PATH.
  */
 export function documentedPath(target: TargetName, major: number, home: string, env: NodeJS.ProcessEnv = {}): PathEntry[] {
   switch (target) {
     case 'linux-x86_64':
+    case 'macos-x86_64':
       return [{ dir: join(env.ASDF_DATA_DIR || join(home, '.asdf'), 'shims') }];
     case 'macos-arm64':
-    case 'macos-x86_64':
       return [{ cmd: 'brew', args: ['--prefix', `erlang@${major}`], suffix: 'bin', note: `$(brew --prefix erlang@${major})/bin` }];
     case 'windows-x86_64':
       return [];
@@ -199,17 +210,17 @@ export function documentedStepClass(r: { code: number | null; stderr: string; ti
 
 /**
  * Where the documented OTP install for a target puts the `erl` a user then runs (J1,
- * BT-5450): asdf's data dir in `home` on Linux (its shims or installs), Homebrew's prefixes
- * on macOS, and the erlang.org installer's default directory on Windows. setup-beam's OTP
+ * BT-5450): asdf's data dir in `home` on Linux and Intel macOS (its shims or installs), Homebrew's
+ * prefixes on Apple Silicon macOS, and the erlang.org installer's default directory on Windows. setup-beam's OTP
  * (the runner's) is under none of them, so an `erl` found there proves the documented
  * install is the one in use.
  */
 export function documentedErlRoots(target: TargetName, home: string, env: NodeJS.ProcessEnv = {}): string[] {
   switch (target) {
     case 'linux-x86_64':
+    case 'macos-x86_64':
       return [env.ASDF_DATA_DIR || join(home, '.asdf')];
     case 'macos-arm64':
-    case 'macos-x86_64':
       return ['/opt/homebrew', '/usr/local'];
     case 'windows-x86_64':
       return [join(env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', 'Erlang OTP')];
