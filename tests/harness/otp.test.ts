@@ -187,13 +187,16 @@ test('documented install mirrors the docs: asdf selects the version (asdf set -u
   ]);
 });
 
-test('documentedPath: asdf shims on Linux, the keg-only formula prefix on macOS, nothing on Windows (BT-5636)', async () => {
+test('documentedPath: asdf shims on Linux, the keg-only formula prefix on macOS, the installer bin on Windows (BT-5636, BT-5738)', async () => {
   const { documentedPath } = await import('../../lib/otp.ts');
   expect(documentedPath('linux-x86_64', 28, '/h')).toEqual([{ dir: join('/h', '.asdf', 'shims') }]);
   expect(documentedPath('linux-x86_64', 28, '/h', { ASDF_DATA_DIR: '/data' })).toEqual([{ dir: join('/data', 'shims') }]);
   expect(documentedPath('macos-x86_64', 28, '/h')).toEqual([{ dir: join('/h', '.asdf', 'shims') }]); // BT-5876
   expect(documentedPath('macos-arm64', 28, '/h')).toEqual([expect.objectContaining({ cmd: 'brew', args: ['--prefix', 'erlang@28'], suffix: 'bin' })]);
-  expect(documentedPath('windows-x86_64', 28, 'C:\\h')).toEqual([]);
+  // Windows (BT-5738): the installer leaves PATH alone and the docs add its bin. It goes FIRST, so the
+  // runner's setup-beam erl (ahead of it on PATH, which a user never has) is not the one found.
+  expect(documentedPath('windows-x86_64', 28, 'C:\\h', { ProgramFiles: 'D:\\PF' })).toEqual([{ dir: join('D:\\PF', 'Erlang OTP', 'bin') }]);
+  expect(documentedPath('windows-x86_64', 28, 'C:\\h')).toEqual([{ dir: join('C:\\Program Files', 'Erlang OTP', 'bin') }]);
 });
 
 test('resolveDocumentedPath: fixed dirs as given, a command entry is its output plus the suffix; a failure carries its result (BT-5636)', async () => {

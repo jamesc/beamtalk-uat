@@ -870,7 +870,6 @@ id = "promotion/j1-unflagged.test.ts::J1 unflagged: the plain installer installs
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5761"]
 
 # ── Layer 1 contracts for the remaining leaf commands (BT-5316) ─────────────────
 # Every new test lands incubating (BT-5314); graduate.yml promotes it after 10 green nightlies.
@@ -2313,7 +2312,6 @@ id = "bench/perf.test.ts::cluster.send: 1000 sync sends to an actor on another n
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5657"]
 
 [[test]]
 id = "bench/perf.test.ts::registry.resolve.cold: deps add buccaneer with an empty cache"
@@ -2594,7 +2592,6 @@ issues = ["BT-5782"]
 id = "SEC-D01"
 category = "distribution"
 status = "incubating"
-issues = ["BT-5431"]
 
 [[security.test]]
 id = "SEC-D02"
@@ -2695,7 +2692,6 @@ status = "incubating"
 id = "SEC-L07"
 category = "leakage"
 status = "incubating"
-issues = ["BT-5432"]
 
 [[security.test]]
 id = "SEC-L08"
