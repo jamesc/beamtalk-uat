@@ -36,10 +36,10 @@ const entry = (id: string, category: string, extra = '') => `\n[[security.test]]
 
 test('targets.toml lists the security tests by ID only', () => {
   const t = loadTargets().security.test;
-  expect(t.length).toBe(18);
+  expect(t.length).toBe(24);
   for (const x of t) expect(Object.keys(x).sort(), x.id).toEqual(['category', 'id', 'issues', 'status']);
-  expect(t.filter((x) => x.category === 'distribution').length).toBe(10);
-  expect(t.filter((x) => x.category === 'leakage').length).toBe(8);
+  expect(t.filter((x) => x.category === 'distribution').length).toBe(14);
+  expect(t.filter((x) => x.category === 'leakage').length).toBe(10);
 });
 
 test('a security entry refuses any detail: a title, notes, a bad ID, a mismatched category, a duplicate', () => {
