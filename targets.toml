@@ -1684,6 +1684,34 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-5722 (REPL commands: a contract test per :command; every test lands incubating.)
+
+[[test]]
+id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: bindings, clear, raw-mfa, show-codegen, interrupt, changes, dirty, recheck, flush, test, unload, help"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: an unknown :command says so, it is not a parse error"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5883: an unknown command is reported as a parse error.
+issues = ["BT-5883"]
+
+[[test]]
+id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: remove, rename and flush-destructive ask first, change the image, and write the disk only on :flush-destructive"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: every command `:help` lists has a contract test (or an exemption with a reason)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
 # The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel that
 # must publish one (`[editors] vsix_required`) and did not is red (BT-5723); a channel that
