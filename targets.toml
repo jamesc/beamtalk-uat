@@ -1656,6 +1656,34 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-5722 (sessions and evals: stoppable evals, no leaked sessions, a lost workspace node. Every test lands incubating.)
+
+[[test]]
+id = "journeys/j6-sessions.test.ts::J6 sessions: an evaluation that never ends is stopped with Ctrl-C in the REPL, and the session answers again"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-sessions.test.ts::J6 sessions: the workspace node killed under a connected MCP client and a connected REPL: each reports it or comes back, neither hangs"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-sessions.test.ts::J6 sessions: 50 MCP sessions opened and closed leave the workspace's session count where it was"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5884: every closed MCP session stays registered in the workspace.
+issues = ["BT-5884"]
+
+[[test]]
+id = "journeys/j6-sessions.test.ts::J6 sessions: 50 REPL connections opened and closed leave the workspace's session count where it was"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
 # The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel that
 # must publish one (`[editors] vsix_required`) and did not is red (BT-5723); a channel that
