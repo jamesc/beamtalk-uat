@@ -383,6 +383,26 @@ jobs:
           "$RUNNER_TEMP/asdf-bin/asdf" version
           echo "$RUNNER_TEMP/asdf-bin" >> "$GITHUB_PATH"
 
+      # Intel macOS: Homebrew has no erlang bottles there, so the docs route it to asdf too
+      # (BT-5876). Same release binary, pinned and hash-checked (darwin-amd64), plus the
+      # asdf-erlang plugin's build dependencies from Homebrew.
+      - name: Install asdf, for J1's documented OTP install (Intel macOS)
+        if: matrix.target == 'macos-x86_64'
+        continue-on-error: true
+        shell: bash
+        env:
+          ASDF_VERSION: v0.19.0
+          ASDF_SHA256: 61aedba2a133a9cb98da9ddf886b948d142d370e83bcad2f052729cd7792f7e8
+        run: |
+          set -euo pipefail
+          brew install autoconf openssl@3
+          curl -fsSL -o "$RUNNER_TEMP/asdf.tar.gz" "https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-darwin-amd64.tar.gz"
+          echo "${ASDF_SHA256}  $RUNNER_TEMP/asdf.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/asdf-bin"
+          tar xzf "$RUNNER_TEMP/asdf.tar.gz" -C "$RUNNER_TEMP/asdf-bin" asdf
+          "$RUNNER_TEMP/asdf-bin/asdf" version
+          echo "$RUNNER_TEMP/asdf-bin" >> "$GITHUB_PATH"
+
       - name: Install the toolchain from the artifact
         shell: bash
         run: npm run install-toolchain
