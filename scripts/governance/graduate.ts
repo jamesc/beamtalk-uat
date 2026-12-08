@@ -5,9 +5,10 @@
 //
 //   tsx scripts/governance/graduate.ts [--dry-run]
 //
-// Reads the last completed NIGHTLY gate runs (their `gate-result-*` artifacts), and
-// for every (test, target) that was green in GRADUATION_STREAK consecutive nightlies
-// flips targets.toml to `blocking`. Prints the graduations; graduate.yml opens the PR.
+// Reads the completed edge, nightly and release gate runs (their `gate-result-*` artifacts), and
+// for every (test, target) that meets the bar (BT-5718, owner decision 2026-12-02: the last
+// GRADUATION_STREAK runs on that target all green, at least one a release candidate, no open linked
+// issue read from Linear, no flaky result) flips targets.toml to `blocking`. Prints the graduations; graduate.yml opens the PR.
 // BT-5433: a `[[security.test]]` ID graduates the same way, counted by sha: each nightly's
 // candidate sha (its handshake input) against the private results recorded for that sha
 // (lib/security-tie.ts securityHistory). Every artifact is read as data and Zod-checked.
@@ -23,10 +24,12 @@ import { lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GateResult } from '../../lib/gate-result.ts';
-import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, isGraduationArtifact, mergeLegs, parseGateResultFile, type NightlyRun } from '../../lib/graduation.ts';
+import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, heldBack, isGraduationArtifact, mergeLegs, parseGateResultFile, type IssueStates, type NightlyRun, type RunChannel } from '../../lib/graduation.ts';
 import { ghGateRunsApi, securityHistory } from '../../lib/security-tie.ts';
 import { ghRecordsApi, readRecords } from '../../lib/provenance.ts';
-import { TARGETS_TOML } from '../../lib/targets.ts';
+import { loadTargets, statusOn, TARGETS_TOML } from '../../lib/targets.ts';
+import { linearClient } from '../triage/linear.ts';
+import { CLOSED } from './linked-issues.ts';
 
 const gh = (args: string[]) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const records = ghRecordsApi(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat');
@@ -51,27 +54,33 @@ function* walk(dir: string): Generator<string> {
 /** The largest gate-result file read: one leg's results are a few hundred KiB at most. */
 const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 
+/** Runs read at most: a target needs GRADUATION_STREAK runs of its own, and edge runs skip some targets. */
+const MAX_RUNS = 80;
+
 /**
- * Completed nightly runs, newest first. Only runs the nightly dispatch started count (a
- * manual re-run is not another night), and cancelled (superseded) runs are not nightlies.
- * A failed nightly that produced no result at all is a RED night: it breaks the streak.
+ * Completed gate runs (edge, nightly, release), newest first, until every target has read
+ * `limit` runs of its own. Only runs a `beamtalk-artifact` dispatch started count (a manual run is
+ * not a candidate), and cancelled (superseded) runs are not candidates. A failed run that produced no
+ * result at all is a RED run: it breaks the streak of every target.
  */
-function nightlyHistory(limit: number): NightlyRun[] {
+function gateHistory(limit: number, targetNames: string[]): NightlyRun[] {
   const rows = JSON.parse(
     // 200: each nightly and release also adds a `Gate · security results` run (BT-5320).
     gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '200', '--json', 'databaseId,displayTitle,conclusion,event,attempt']),
   ) as RunRow[];
-  const nightlies = rows.filter((r) => /^Gate · nightly\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion));
+  const nightlies = rows.filter((r) => /^Gate · (nightly|edge|release)\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion));
   const history: NightlyRun[] = [];
+  const enough = () => targetNames.every((t) => history.filter((r) => r.legs.length === 0 || r.legs.some((l) => l.target === t)).length >= limit);
   for (const row of nightlies) {
-    if (history.length >= limit) break;
+    if (history.length >= MAX_RUNS || enough()) break;
+    const channel = /^Gate · (nightly|edge|release)\b/.exec(row.displayTitle)![1] as RunChannel;
     const dir = mkdtempSync(join(tmpdir(), `gate-${row.databaseId}-`));
     try {
       gh(['run', 'download', String(row.databaseId), '--pattern', 'gate-result-*', '--dir', dir]);
     } catch {
       // No artifacts. `success` is a skipped night (rolling release not published): not a
       // night. `failure` died before any leg reported: a red night that breaks the streak.
-      if (row.conclusion === 'failure') history.push({ runId: row.databaseId, legs: [] });
+      if (row.conclusion === 'failure') history.push({ runId: row.databaseId, channel, legs: [] });
       continue;
     }
     // BT-5650: what the run's own `Gate result` jobs recorded, every attempt.
@@ -93,19 +102,51 @@ function nightlyHistory(limit: number): NightlyRun[] {
       }
     }
     if (parts.length === 0) {
-      if (row.conclusion === 'failure') history.push({ runId: row.databaseId, legs: [] });
+      if (row.conclusion === 'failure') history.push({ runId: row.databaseId, channel, legs: [] });
       continue;
     }
-    history.push({ runId: row.databaseId, legs: mergeLegs(parts) });
+    history.push({ runId: row.databaseId, channel, legs: mergeLegs(parts) });
   }
   return history;
 }
 
+/** Linked issues' states from Linear. Without LINEAR_API_KEY none are known, so a linked test is held (fails closed). */
+async function issueStates(ids: string[]): Promise<IssueStates> {
+  const states = new Map<string, 'open' | 'closed'>();
+  const key = process.env.LINEAR_API_KEY;
+  if (!key || ids.length === 0) {
+    if (!key && ids.length) console.log('::warning title=graduation::LINEAR_API_KEY is not set; tests that link an issue are held back');
+    return states;
+  }
+  const linear = linearClient(key);
+  for (const id of ids) {
+    const s = await linear.getIssue!(id);
+    if (s) states.set(id, CLOSED.has(s.stateType) ? 'closed' : 'open');
+  }
+  return states;
+}
+
 const dry = process.argv.includes('--dry-run');
 const text = readFileSync(TARGETS_TOML, 'utf8');
-const history = nightlyHistory(GRADUATION_STREAK);
-console.log(`nightly runs with results: ${history.length} (need ${GRADUATION_STREAK})`);
-const grads = findGraduations(text, history);
+const targets = loadTargets();
+const history = gateHistory(GRADUATION_STREAK, Object.keys(targets.targets));
+console.log(`gate runs with results: ${history.length} (${history.filter((r) => r.channel === 'release').length} release candidates); need ${GRADUATION_STREAK} per target, one a release candidate`);
+const linked = [...new Set(targets.test.filter((t) => t.status !== 'advisory').flatMap((t) => t.issues))];
+const states = await issueStates(linked);
+const grads = findGraduations(text, history, states);
+// What holds the tests back, so a run with nothing to graduate still says which runs are missing.
+const held = new Map<string, number>();
+for (const e of targets.test) {
+  if (e.status === 'advisory') continue;
+  for (const t of e.targets) {
+    if (statusOn(e, t) === 'blocking' || grads.some((g) => g.id === e.id && g.target === t)) continue;
+    const why = heldBack(e, t, history, states);
+    if (!why) continue;
+    const kind = why.startsWith('linked issue') ? 'an open (or unknown) linked issue' : /^\d+ of \d+ runs/.test(why) ? `fewer than ${GRADUATION_STREAK} runs on the target` : why.startsWith('no release') ? 'no release-candidate run in its last 10' : 'a run in its last 10 where the test was not green';
+    held.set(kind, (held.get(kind) ?? 0) + 1);
+  }
+}
+for (const [kind, n] of [...held].sort((x, y) => y[1] - x[1])) console.log(`held back: ${n} (test, target) pairs by ${kind}`);
 // Security IDs (BT-5433): a pending newest night (results not in yet) does not count either way.
 const nights = await securityHistory(ghGateRunsApi(process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat'), GRADUATION_STREAK + 3);
 console.log(`nightly runs for the security tests: ${nights.length}, ${nights.filter((n) => n.results).length} with results`);

@@ -1609,6 +1609,54 @@ otp = ["min", "max"]
 # Red until BT-5413: it exits only when its stdin closes.
 issues = ["BT-5413"]
 
+# BT-5722 (MCP tools): a contract test per tool; every test lands incubating.
+
+[[test]]
+id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: introspection (describe, classes, packages, actors, docs, complete, diagnostics, codegen)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: code mutation (precheck, try, save_class, load_file, reload, rename, remove, unload, changes)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: the precheck_method error for a body that does not parse is a message, not an Erlang term"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5882: the error is a raw Erlang term.
+issues = ["BT-5882"]
+
+[[test]]
+id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: the reload_class error for a class whose source file is gone is a message, not an Erlang term"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+# Red until BT-5882: the error is a raw Erlang term.
+issues = ["BT-5882"]
+
+[[test]]
+id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: tracing (enable, get, export, disable)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: interrupt stops an evaluation that does not end, and the session still answers"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: every tool the server lists has a contract test (or an exemption with a reason)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
 # The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel that
 # must publish one (`[editors] vsix_required`) and did not is red (BT-5723); a channel that
@@ -1617,6 +1665,68 @@ issues = ["BT-5413"]
 
 [[test]]
 id = "editors/vsix.test.ts::the candidate .vsix, installed in VS Code, gets a diagnostic for a broken .bt file from the bundle's LSP"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+# BT-5722 (area LSP): multi-file editor features. Every test lands incubating.
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: a file changed on disk (didChangeWatchedFiles) updates the diagnostics of a dependent open file"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: a file deleted on disk (didChangeWatchedFiles) takes its classes out of the resolution of other files"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: rename of a class used in three files edits every reference, the project still builds, nothing outside it is edited"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: rename of a selector edits its definition, the override in a subclass and every send, the project still builds"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+# red until BT-5879: the rename skips the override and the sends
+issues = ["BT-5879"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: rename of a protocol named in uses: clauses edits the definition and every clause, the project still builds"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+# red until BT-5881: build does not find a protocol in another file
+issues = ["BT-5881"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: references returns each use of a class once, at its exact range"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: rangeFormatting over one method leaves every line outside the range byte-identical"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+# red until BT-5880: a range edit reformats lines outside the range
+issues = ["BT-5880"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: formatting a file with a syntax error answers no edits, and a clean file formats like fmt"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "editors/lsp.test.ts::LSP: a file that makes the analyser fail leaves the server serving the other files"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2532,6 +2642,26 @@ category = "distribution"
 status = "incubating"
 
 [[security.test]]
+id = "SEC-D11"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-D12"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-D13"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-D14"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
 id = "SEC-L01"
 category = "leakage"
 status = "incubating"
@@ -2587,3 +2717,13 @@ id = "adversarial/mcp-paths.test.ts::MCP started in a directory with no project 
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
+
+[[security.test]]
+id = "SEC-L09"
+category = "leakage"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-L10"
+category = "leakage"
+status = "incubating"
