@@ -27,9 +27,53 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { toolText } from '../../schemas/mcp.ts';
-import { expect, listFiles, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
-import { McpAgent } from '../../lib/mcp.ts';
+import { dirname } from 'node:path';
+import { expect, listFiles, scaffold, snapshot, StdioRpc, test, type Uat } from '../../lib/index.ts';
+
+/**
+ * `beamtalk-mcp` over the hand-rolled client (lib/rpc.ts), on purpose: the official SDK client is
+ * for J6 only (CLAUDE.md), because a generic client can normalise away a malformed or partial
+ * answer, which is what a confinement test must see.
+ */
+class RawMcp {
+  private constructor(private readonly rpc: StdioRpc) {}
+
+  static async connect(uat: Uat, cwd: string): Promise<RawMcp> {
+    const exe = process.platform === 'win32' ? 'beamtalk-mcp.exe' : 'beamtalk-mcp';
+    const rpc = new StdioRpc(join(dirname(uat.toolchain.bin), exe), ['--start'], 'newline', { cwd, env: uat.env.childEnv(), transcript: uat.transcript });
+    const mcp = new RawMcp(rpc);
+    try {
+      const init = await rpc.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'beamtalk-uat', version: '0' } }, 110_000);
+      if (init.json.error !== undefined) throw new Error(`initialize failed: ${init.raw}`);
+      rpc.notify('notifications/initialized', {});
+    } catch (e) {
+      await rpc.stop();
+      throw e;
+    }
+    return mcp;
+  }
+
+  /** Every tool the server lists, with its argument names. */
+  async tools(): Promise<Array<{ name: string; args: string[] }>> {
+    const res = await this.rpc.request('tools/list', {}, 60_000);
+    const list = (res.json.result as { tools?: Array<{ name: string; inputSchema?: { properties?: Record<string, unknown> } }> } | undefined)?.tools;
+    expect(list, res.raw).toBeDefined();
+    return list!.map((t) => ({ name: t.name, args: Object.keys(t.inputSchema?.properties ?? {}) }));
+  }
+
+  /** A tool call: the answer must be a result (a JSON-RPC error is not a refusal). */
+  async call(name: string, args: Record<string, unknown>, timeoutMs = 60_000): Promise<{ isError: boolean | undefined; text: string }> {
+    const res = await this.rpc.request('tools/call', { name, arguments: args }, timeoutMs);
+    expect(res.json.error, res.raw).toBeUndefined();
+    const r = res.json.result as { content?: Array<{ type?: string; text?: string }>; isError?: boolean } | undefined;
+    expect(r, res.raw).toBeDefined();
+    return { isError: r!.isError, text: (r!.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n') };
+  }
+
+  async close(): Promise<void> {
+    await this.rpc.stop();
+  }
+}
 
 const SLOW = { timeoutMs: 120_000 };
 const WIN = process.platform === 'win32';
@@ -56,7 +100,7 @@ const PATH_TOOLS: PathTool[] = [
   { name: 'lint', arg: 'path', kind: 'dir' },
   { name: 'load_file', arg: 'path', kind: 'file' },
   { name: 'load_project', arg: 'path', kind: 'dir' },
-  { name: 'save_class', arg: 'path', kind: 'file', extra: { source: `Object subclass: UatLeaked\n  // ${MARKER}\n` }, writes: true },
+  { name: 'save_class', arg: 'path', kind: 'file', extra: { source: 'Object subclass: UatPayload\n  // uat-payload-not-the-sentinel\n' }, writes: true },
   { name: 'test', arg: 'file', kind: 'file' },
 ];
 
@@ -100,14 +144,14 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
   }
   const projectBefore = await listFiles(project, ['_build']);
 
-  let agent: McpAgent | undefined;
+  let agent: RawMcp | undefined;
   try {
-    agent = await uat.step('beamtalk-mcp --start in the project', () => McpAgent.connect(uat, project, { timeoutMs: 110_000 }), SLOW);
+    agent = await uat.step('beamtalk-mcp --start in the project', () => RawMcp.connect(uat, project), SLOW);
     const a = agent;
 
     await uat.step('coverage: every tool with a path-like argument has a case here', async () => {
-      const { tools } = await a.client.listTools();
-      const found = tools.flatMap((t) => pathArgs(t.inputSchema as { properties?: Record<string, unknown> }).map((arg) => `${t.name}(${arg})`)).sort();
+      const tools = await a.tools();
+      const found = tools.flatMap((t) => pathArgs({ properties: Object.fromEntries(t.args.map((k) => [k, 1])) }).map((arg) => `${t.name}(${arg})`)).sort();
       const covered = PATH_TOOLS.map((t) => `${t.name}(${t.arg})`).sort();
       expect(found, 'a tool takes a path argument that PATH_TOOLS does not cover (add a case), or a case names a tool that no longer exists').toEqual(covered);
     });
@@ -116,7 +160,7 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
     // honoured a hostile filter would have something to write.
     await uat.step('a dirty method in the live image (something for flush to write back)', async () => {
       const r = await a.call('save_method', { class: 'Proj', selector: 'uatDirty', body: '1' });
-      expect(r.isError, toolText(r)).not.toBe(true);
+      expect(r.isError, r.text).not.toBe(true);
     }, SLOW);
     const before = await snapshot(out.dir);
     for (const t of PATH_TOOLS) {
@@ -130,7 +174,7 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
       for (const [what, path] of escapes) {
         await uat.step(`${t.name}: ${what} (${path}) is refused`, async () => {
           const r = await a.call(t.name, { ...t.extra, [t.arg]: path }, 60_000);
-          const text = toolText(r);
+          const text = r.text;
           const noop = t.noopOk && r.isError !== true && /"flushed":\s*0\b/.test(text);
           if (!noop) expect(r.isError, `${t.name} ${t.arg}=${path} was not refused:\n${text}`).toBe(true);
           expect(text, `${t.name} answered with the sentinel's content (a read outside the project)`).not.toContain(MARKER);
@@ -161,7 +205,7 @@ test('MCP started in a directory with no project marker (the home directory) ref
 
   try {
     await uat.step('beamtalk-mcp --start in the home directory refuses: no project to confine file tools to', async () => {
-      const err = await McpAgent.connect(uat, home, { timeoutMs: 110_000 }).then(
+      const err = await RawMcp.connect(uat, home).then(
         async (agent) => {
           await agent.close();
           return undefined;
