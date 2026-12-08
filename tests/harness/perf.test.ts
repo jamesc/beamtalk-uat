@@ -16,12 +16,12 @@ import { classify } from '../../lib/classify.ts';
 import { runVerdict } from '../../lib/gate-result.ts';
 import { UatEnv } from '../../lib/env.ts';
 import { Uat } from '../../lib/index.ts';
-import { buildPerfReport, CI_RUNNER_CLASS, PERF_FILE, perfArtifact, perfArtifactDir, perfTriageLegs, testIdFor, type PerfLegInput } from '../../lib/perf-report.ts';
+import { benchmarksOfPart, buildPerfReport, CI_RUNNER_CLASS, mergePerfParts, PERF_FILE, perfArtifact, perfArtifactDir, perfTriageLegs, testIdFor, type PerfLegInput } from '../../lib/perf-report.ts';
 import { baselineUnavailable, CLUSTER_SEND_BASELINE_SINCE, loadBaseline, prepareBaseline, replTimings, runBenchmark, Side, waitForFewer } from '../../lib/perf.ts';
 import { findProcessesMentioning, sleep, Transcript } from '../../lib/proc.ts';
 import { runInPty } from '../../lib/pty.ts';
 import { buildPerfMatrix, j9Cadence, previousStable, type MatrixLeg } from '../../lib/resolve.ts';
-import { hostTarget, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PROJECT, THIRDPARTY_TAG } from '../../lib/targets.ts';
+import { hostTarget, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PARTS, PERF_PROJECT, PERF_SOLO_BENCHMARKS, THIRDPARTY_TAG } from '../../lib/targets.ts';
 import { extractReds } from '../../lib/triage.ts';
 import type { Manifest, ThresholdsFile } from '../../schemas/index.ts';
 
@@ -34,20 +34,41 @@ const realTargets = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
 // ── the legs ───────────────────────────────────────────────────────────────
 
 test('perf: linux and macos-arm64 on every nightly; every target on a release candidate and weekly; never edge', () => {
-  const legs = (c: Parameters<typeof buildPerfMatrix>[1]) => buildPerfMatrix(ALL, c).map((l) => `${l.target}/${l.otp_role}`);
+  // BT-5891: each target runs one job per part; `rest` is the target's own leg.
+  const legs = (c: Parameters<typeof buildPerfMatrix>[1]) => buildPerfMatrix(ALL, c).filter((l) => l.part === 'rest').map((l) => `${l.target}/${l.otp_role}`);
   expect(legs('nightly')).toEqual(['linux-x86_64/min', 'macos-arm64/max']);
   for (const c of ['release', 'weekly'] as const) expect(legs(c)).toEqual(['linux-x86_64/min', 'macos-arm64/max', 'macos-x86_64/min', 'windows-x86_64/max']);
   expect(legs('edge-hourly')).toEqual([]);
   expect(legs(undefined)).toEqual([]);
   // An edge publish to the gate has no cadence, so no perf legs.
   expect(buildPerfMatrix(ALL, j9Cadence({ eventName: 'repository_dispatch', channel: 'edge' }))).toEqual([]);
-  // One dedicated job per target: unsharded, the perf tag only, named for the report.
+  // Unsharded jobs, the perf tag only, named for the report.
   for (const l of buildPerfMatrix(ALL, 'weekly')) {
     expect(l).toMatchObject({ grep: '@perf', suite: 'perf', shard: 1, shards: 1 });
-    expect(l.name).toBe(`Perf · ${l.target} · OTP ${l.otp}`);
+    const base = `Perf · ${l.target} · OTP ${l.otp}`;
+    expect(l.name).toBe(l.part === 'rest' ? base : `${base} · ${PERF_SOLO_BENCHMARKS[l.part as 'new-build' | 'eval-rtt']}`);
   }
   // A target with no archive is skipped.
-  expect(buildPerfMatrix({ ...ALL, toolchains: { 'linux-x86_64': 'a' } } as unknown as Manifest, 'weekly').map((l) => l.target)).toEqual(['linux-x86_64']);
+  expect([...new Set(buildPerfMatrix({ ...ALL, toolchains: { 'linux-x86_64': 'a' } } as unknown as Manifest, 'weekly').map((l) => l.target))]).toEqual(['linux-x86_64']);
+});
+
+test('BT-5891: every target runs three jobs: the twelve quick benchmarks, lifecycle.new_build_test alone, repl.eval_rtt alone', () => {
+  expect(PERF_PARTS).toEqual(['rest', 'new-build', 'eval-rtt']);
+  expect(PERF_SOLO_BENCHMARKS).toEqual({ 'new-build': 'lifecycle.new_build_test', 'eval-rtt': 'repl.eval_rtt' });
+  for (const c of ['nightly', 'release', 'weekly'] as const) {
+    const all = buildPerfMatrix(ALL, c);
+    const targets = [...new Set(all.map((l) => l.target))];
+    expect(all.map((l) => `${l.target}/${l.part}`)).toEqual(targets.flatMap((t) => PERF_PARTS.map((p) => `${t}/${p}`)));
+  }
+  // Every benchmark is measured by exactly one part, and the method (lib/bench.ts) is untouched.
+  const covered = PERF_PARTS.flatMap((p) => benchmarksOfPart(p));
+  expect([...covered].sort()).toEqual([...BENCHMARKS].sort());
+  expect(benchmarksOfPart('rest')).toHaveLength(12);
+  expect(benchmarksOfPart('rest')).not.toContain('lifecycle.new_build_test');
+  expect(benchmarksOfPart('rest')).not.toContain('repl.eval_rtt');
+  // `rest` keeps the artifact name it always had; a solo part's name carries its part.
+  const [rest, newBuild, evalRtt] = buildPerfMatrix(ALL, 'weekly');
+  expect([perfArtifact(rest!), perfArtifact(newBuild!), perfArtifact(evalRtt!)]).toEqual(['perf-report-linux-x86_64-otpmin', 'perf-report-linux-x86_64-otpmin-new-build', 'perf-report-linux-x86_64-otpmin-eval-rtt']);
 });
 
 test('targets.toml refuses a perf leg on edge, or a sharded one', () => {
@@ -82,7 +103,8 @@ test('perf.yml: dedicated jobs with no permissions, no secrets, no cache, data-o
   expect(perfJob).not.toContain('cache:');
   expect(perfJob).toContain('persist-credentials: false');
   // runs the bench project, the perf tag only (from the matrix, via env, allow-listed), one worker
-  expect(perfJob).toContain('--project=bench --grep "$SUITE_GREP" --workers=1');
+  expect(perfJob).toContain('--project=bench "${select[@]}" --workers=1');
+  expect(perfJob).toContain('PERF_PART: ${{ matrix.part }}');
   expect(perfJob).toContain('SUITE_GREP: ${{ matrix.grep }}');
   expect(/case "\$SUITE_GREP" in ([^)]+)\)/.exec(perfJob)![1]).toBe(ISOLATED_SUITES.perf.grep);
   // the runner class the report judges with
@@ -90,9 +112,15 @@ test('perf.yml: dedicated jobs with no permissions, no secrets, no cache, data-o
   // ...never the multiplier override
   expect(yml).not.toContain(MULTIPLIER_ENV);
   // uploads only report data, under the name the report reads
-  const leg = buildPerfMatrix(ALL, 'weekly')[2]!;
-  const name = /name: (perf-report-\$\{\{.*)/.exec(perfJob)![1]!.replace('${{ matrix.target }}', leg.target).replace('${{ matrix.otp_role }}', leg.otp_role);
-  expect(name).toBe(perfArtifact(leg));
+  // (the artifact name carries the part unless it is `rest`, BT-5891)
+  const nameExpr = /name: (perf-report-\$\{\{.*)/.exec(perfJob)![1]!;
+  for (const leg of buildPerfMatrix(ALL, 'weekly')) {
+    const name = nameExpr
+      .replace('${{ matrix.target }}', leg.target)
+      .replace('${{ matrix.otp_role }}', leg.otp_role)
+      .replace(/\$\{\{ matrix\.part != 'rest' && format\('-\{0\}', matrix\.part\) \|\| '' \}\}/, leg.part === 'rest' ? '' : `-${leg.part}`);
+    expect(name, leg.name).toBe(perfArtifact(leg));
+  }
   expect(perfJob).toMatch(/path: \|\n\s+test-results\/report\.json\n\s+test-results\/junit-\*\.xml\n\s+test-results\/bench\/\*\.json\n/);
   // the report job reads them as data, with read-only contents
   const report = yml.slice(yml.indexOf('\n  report:\n'));
@@ -713,4 +741,136 @@ test('a perf LSP server is in uat.procs, so the teardown sweep sees one the test
   } finally {
     await done();
   }
+});
+
+// ── BT-5891: the two slow benchmarks run in jobs of their own ───────────────
+
+test('BT-5891: perf.yml selects each part\'s benchmarks and sizes its timeouts, and keeps its isolation', async () => {
+  const yml = noComments(WF('perf.yml'));
+  const step = /- name: Run the perf suite[\s\S]*?\n      - name: Stop the third-party user/.exec(yml)![0];
+  // the part comes from the matrix (trusted), via env, and is allow-listed
+  expect(step).toContain('PERF_PART: ${{ matrix.part }}');
+  expect([...step.matchAll(/^\s+(rest|new-build|eval-rtt)\) select=/gm)].map((m) => m[1])).toEqual([...PERF_PARTS]);
+  expect(step).toMatch(/\*\) echo "::error::unexpected perf part/);
+  // each solo part selects exactly its benchmark, and `rest` selects everything else
+  const escape = (b: string) => b.replace(/\./g, '\\.');
+  expect(step).toContain(`new-build) select=(--grep '${escape(PERF_SOLO_BENCHMARKS['new-build'])}: ')`);
+  expect(step).toContain(`eval-rtt) select=(--grep '${escape(PERF_SOLO_BENCHMARKS['eval-rtt'])}: ')`);
+  const restGrep = new RegExp(/rest\) select=\(--grep '([^']+)'\)/.exec(step)![1]!);
+  for (const b of BENCHMARKS) {
+    const full = `bench perf.test.ts ${b}: some title @perf @thirdparty`;
+    const matching = PERF_PARTS.filter((p) => (p === 'rest' ? restGrep.test(full) : full.includes(`${PERF_SOLO_BENCHMARKS[p]}: `)));
+    expect(matching, b).toHaveLength(1);
+    expect(matching[0], b).toBe(benchmarksOfPart('rest').includes(b) ? 'rest' : PERF_PARTS.find((p) => p !== 'rest' && PERF_SOLO_BENCHMARKS[p] === b));
+  }
+  // one Playwright run per job, still behind the wrapper on Linux, one worker
+  expect(step.match(/npx playwright test/g)).toHaveLength(1);
+  expect(step).toContain('--workers=1');
+  expect(step).toContain('--global-timeout="$global_timeout"');
+  const timeouts = Object.fromEntries([...step.matchAll(/^\s+(rest|new-build|eval-rtt)\) .*global_timeout=(\d+) ;;$/gm)].map((m) => [m[1]!, Number(m[2])]));
+  expect(timeouts).toEqual({ rest: 150 * 60_000, 'new-build': 200 * 60_000, 'eval-rtt': 200 * 60_000 });
+
+  // a solo part's global timeout covers its whole measure budget (with a baseline, uncapped) plus
+  // both set-ups, both tear-downs and a margin; the job outlives it for the upload.
+  const { SAMPLE_BUDGET_MS, SETUP_STEP, TEARDOWN_STEP, BENCH_TEST_TIMEOUT_MS } = await import('../../lib/perf.ts');
+  const { WARMUP_RUNS, MEASURED_RUNS } = await import('../../lib/bench.ts');
+  for (const part of ['new-build', 'eval-rtt'] as const) {
+    const b = PERF_SOLO_BENCHMARKS[part];
+    const uncapped = (WARMUP_RUNS + MEASURED_RUNS) * 2 * SAMPLE_BUDGET_MS[b] + 60_000;
+    const needed = uncapped + 2 * SETUP_STEP.timeoutMs + 2 * TEARDOWN_STEP.timeoutMs;
+    expect(timeouts[part]!, part).toBeGreaterThan(needed + 10 * 60_000);
+    expect(timeouts[part]!, part).toBeGreaterThan(BENCH_TEST_TIMEOUT_MS);
+  }
+  // ...which the 150-min shared timeout could not give both together
+  expect((WARMUP_RUNS + MEASURED_RUNS) * 2 * (SAMPLE_BUDGET_MS['lifecycle.new_build_test'] + SAMPLE_BUDGET_MS['repl.eval_rtt'])).toBeGreaterThan(timeouts.rest!);
+  // job-level timeouts: above each part's global timeout, in both jobs
+  const jobTimeouts = [...yml.matchAll(/^ {4}timeout-minutes: (.*)$/gm)].map((m) => m[1]).filter((t) => t!.includes('matrix.part'));
+  expect(jobTimeouts).toEqual(Array(2).fill("${{ matrix.part == 'rest' && 180 || 260 }}"));
+  expect(260 * 60_000).toBeGreaterThan(timeouts['new-build']!);
+  expect(180 * 60_000).toBeGreaterThan(timeouts.rest!);
+
+  // isolation of every job, new parts included: permissions {}, no secrets, no cache, the dedicated
+  // user on Linux, provenance recorded as the slot's output
+  for (const id of ['perf', 'perf-unisolated']) {
+    const block = new RegExp(`\\n  ${id}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|$)`).exec(yml)![1]!;
+    expect(block, id).toMatch(/\n {4}permissions: \{\}\n/);
+    expect([...block.matchAll(/^ {6}p(\d+): /gm)].map((m) => Number(m[1])), id).toEqual(Array.from({ length: 12 }, (_, i) => i));
+  }
+  expect(yml).not.toMatch(/secrets\.|actions\/cache|cache: npm/);
+  expect(yml).toContain('run: npx tsx scripts/thirdparty-user.ts setup');
+  expect(yml).toContain('npx tsx scripts/provenance.ts record test-results');
+  // every part is a matrix leg that every perf matrix of every cadence fits in the slots
+  const { PROVENANCE_SLOTS } = await import('../../lib/provenance.ts');
+  expect(PROVENANCE_SLOTS.perf).toBe(12);
+  expect(buildPerfMatrix(ALL, 'weekly')).toHaveLength(4 * PERF_PARTS.length);
+  // the report job reads every job's outputs
+  const report = yml.slice(yml.indexOf('\n  report:\n'));
+  expect(report).toContain('needs: [perf, perf-unisolated]');
+  expect(report).toContain('PROVENANCE_ISOLATED: ${{ toJSON(needs.perf.outputs) }}');
+  expect(report).toContain('PROVENANCE_UNISOLATED: ${{ toJSON(needs.perf-unisolated.outputs) }}');
+});
+
+/** The three parts' inputs for one target, each with only its own benchmarks. */
+function partInputs(over: { drop?: string[]; report?: Record<string, string | undefined>; extra?: Record<string, Record<string, string>> } = {}): PerfLegInput[] {
+  const legs = buildPerfMatrix(ALL, 'weekly').filter((l) => l.target === 'linux-x86_64');
+  const full = records();
+  const targets = loadTargets();
+  return legs.map((leg) => {
+    const own = benchmarksOfPart(leg.part);
+    const ids = own.map((b) => testIdFor(b, targets)!);
+    const specs = ids.map((id) => ({ title: id.split('::')[1]!, file: PERF_FILE, tests: [{ status: 'expected', results: [{ status: 'passed' }] }] }));
+    const report = over.report && leg.part! in over.report ? over.report[leg.part!] : JSON.stringify({ suites: [{ title: PERF_FILE, file: PERF_FILE, specs }] });
+    const recs = Object.fromEntries(own.filter((b) => !over.drop?.includes(b)).map((b) => [`${b}.json`, full[`${b}.json`]!]));
+    return { leg, report, records: { ...recs, ...over.extra?.[leg.part!] } };
+  });
+}
+
+test('BT-5891: the report job merges a target\'s parts into one leg: one gate result, every benchmark judged', () => {
+  const merged = mergePerfParts(partInputs());
+  expect(merged).toHaveLength(1);
+  expect(merged[0]!.leg.part).toBe('rest');
+  expect(Object.keys(merged[0]!.records).sort()).toEqual(BENCHMARKS.map((b) => `${b}.json`).sort());
+  const r = buildPerfReport(merged, loadTargets(), NONE);
+  expect(r.legs).toHaveLength(1);
+  expect(r.verdict).toBe('pass');
+  expect(r.complete).toBe(true);
+  expect(r.rows).toHaveLength(14);
+  // a breach in a solo part's benchmark is decided by the report job, as before
+  const slow = buildPerfReport(mergePerfParts(partInputs()), loadTargets(), { multiplier: { [CI_RUNNER_CLASS]: 1 }, threshold: { 'repl.eval_rtt': { 'linux-x86_64': 20 } } });
+  expect(slow.breaches).toEqual(['[linux-x86_64] repl.eval_rtt: breach: p75 40.0 ms vs 20.0 ms x 1 (thresholds) = 20.0 ms']);
+  // a matrix without parts (or one leg per target) is unchanged
+  const one: PerfLegInput[] = [{ leg: LEG, report: perfReport(), records: records() }];
+  expect(mergePerfParts(one)).toEqual(one);
+  // two targets stay two legs, each with its own parts
+  const two = buildPerfMatrix(ALL, 'weekly').filter((l) => l.target !== 'windows-x86_64' && l.target !== 'macos-x86_64').map((leg) => ({ leg, report: undefined, records: {} }));
+  expect(mergePerfParts(two).map((m) => `${m.leg.target}/${m.leg.part}`)).toEqual(['linux-x86_64/rest', 'macos-arm64/rest']);
+});
+
+test('BT-5891: a part that left no report makes the leg unobserved, never a green or a blocking "did not run"', () => {
+  const targets = loadTargets();
+  const evalRtt = testIdFor('repl.eval_rtt', targets)!;
+  for (const missing of [undefined, 'not json']) {
+    const merged = mergePerfParts(partInputs({ report: { 'eval-rtt': missing }, drop: ['repl.eval_rtt'] }));
+    const r = buildPerfReport(merged, targets, NONE);
+    expect(r.complete, String(missing)).toBe(false);
+    expect(r.legs[0]!.errors.some((e) => e.includes('repl.eval_rtt') || e.includes('eval-rtt')), String(missing)).toBe(true);
+    expect(r.legs[0]!.results[evalRtt]).toBeUndefined();
+    expect(r.legs[0]!.blocking_not_run).toEqual([]);
+  }
+  // with that test blocking, the leg is inconclusive (the runner's failure), not a pass
+  const blocking = parseTargets(realTargets.replace(`id = "${evalRtt}"\n# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).\nstatus = "incubating"`, `id = "${evalRtt}"\nstatus = "blocking"`));
+  const r = buildPerfReport(mergePerfParts(partInputs({ report: { 'eval-rtt': undefined }, drop: ['repl.eval_rtt'] })), blocking, NONE);
+  expect(r.verdict).toBe('inconclusive');
+  // every part missing is a leg with no report at all
+  const none = mergePerfParts(partInputs({ report: { rest: undefined, 'new-build': undefined, 'eval-rtt': undefined } }));
+  expect(none[0]!.report).toBeUndefined();
+});
+
+test('BT-5891: a part\'s record for a benchmark that is not its own is dropped, with an error', () => {
+  const full = records();
+  const merged = mergePerfParts(partInputs({ extra: { 'new-build': { 'lsp.hover.json': full['lsp.hover.json']! } } }));
+  expect(Object.keys(merged[0]!.records)).toHaveLength(14);
+  const r = buildPerfReport(merged, loadTargets(), NONE);
+  expect(r.complete).toBe(false);
+  expect(r.legs[0]!.errors.join('\n')).toContain('record lsp.hover.json is not one of this job\'s benchmarks; not read');
 });

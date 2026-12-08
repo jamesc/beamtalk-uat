@@ -3,7 +3,7 @@
 #
 # User-level performance, ISOLATED (ADR 0154 § 8, § 7; BT-5321)
 # ===============================================================
-# One DEDICATED job per target (targets.toml [[perf.leg]]) that runs nothing else: the
+# Dedicated jobs per target (targets.toml [[perf.leg]]) that run nothing else: the
 # `bench` project (tests/bench/perf.test.ts, the 14 measurements), one worker, against the
 # candidate and the previous stable release interleaved (lib/bench.ts). The measurements
 # build and run REGISTRY CODE (hello_web on buccaneer, `deps add`), so these jobs, like
@@ -13,6 +13,11 @@
 #   * receive no secrets: a caller must not pass `secrets:` (and nothing here reads one);
 #   * use no cache: nothing they write can be restored into another job;
 #   * upload only the report data (report.json, JUnit, bench/*.json records).
+#
+# BT-5891: each target runs three jobs (the matrix `part`, lib/targets.ts PERF_PARTS): `rest`, the
+# twelve quick benchmarks, and lifecycle.new_build_test and repl.eval_rtt, each alone. Their measure
+# budgets (about 149 and 134 min with a baseline) cannot share one 150-min --global-timeout. The
+# parts are isolated, provenance-recorded (one `p<slot>` each) and merged by the report job.
 #
 # The verdict is NOT computed there. The `report` job (contents: read) reads those artifacts
 # as data (scripts/perf-report.ts) and recomputes every statistic and the gate from the raw
@@ -121,9 +126,10 @@ jobs:
     if: needs.split.outputs.isolated != '{"include":[]}'
     runs-on: ${{ matrix.runner }}
     permissions: {}
-    # Setup plus the 150-min run below plus the upload: the job outlives Playwright's global
-    # timeout, so a slow leg still writes and uploads its report. A healthy leg takes ~40 min.
-    timeout-minutes: 180
+    # Setup plus the run below plus the upload: the job outlives Playwright's global timeout, so a
+    # slow leg still writes and uploads its report. `rest` runs 150 min at most (a healthy leg takes
+    # ~40 min); a solo part runs 200 min at most (BT-5891), so its job gets 260.
+    timeout-minutes: ${{ matrix.part == 'rest' && 180 || 260 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.split.outputs.isolated) }}
@@ -138,6 +144,10 @@ jobs:
       p5: ${{ matrix.slot == 5 && steps.provenance.outputs.entry || '' }}
       p6: ${{ matrix.slot == 6 && steps.provenance.outputs.entry || '' }}
       p7: ${{ matrix.slot == 7 && steps.provenance.outputs.entry || '' }}
+      p8: ${{ matrix.slot == 8 && steps.provenance.outputs.entry || '' }}
+      p9: ${{ matrix.slot == 9 && steps.provenance.outputs.entry || '' }}
+      p10: ${{ matrix.slot == 10 && steps.provenance.outputs.entry || '' }}
+      p11: ${{ matrix.slot == 11 && steps.provenance.outputs.entry || '' }}
     env: &perf-env
       BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
       # BT-5766: install-toolchain checks the bundle against the resolve job's digest first.
@@ -149,7 +159,7 @@ jobs:
       # lib/perf-report.ts CI_RUNNER_CLASS: the report judges with the same class.
       BEAMTALK_UAT_RUNNER_CLASS: github-hosted
       # BT-5650: the name the upload step gives this leg's files (lib/perf-report.ts perfArtifact).
-      PROVENANCE_ARTIFACT: perf-report-${{ matrix.target }}-otp${{ matrix.otp_role }}
+      PROVENANCE_ARTIFACT: perf-report-${{ matrix.target }}-otp${{ matrix.otp_role }}${{ matrix.part != 'rest' && format('-{0}', matrix.part) || '' }}
       CI: 'true'
     steps: &perf-steps
       # BT-5650: a Linux leg runs only in the isolated job, and the isolated job only Linux legs.
@@ -207,14 +217,26 @@ jobs:
         run: npx tsx scripts/thirdparty-user.ts setup
 
       # Playwright's exit code is not the result: the report job decides. One worker, so the
-      # measurements never contend with each other. The tag comes from the resolve job
-      # (trusted), via the environment, never inline.
+      # measurements never contend with each other. The tag and the part come from the resolve job
+      # (trusted), via the environment, never inline. BT-5891: the part picks which benchmarks this
+      # job measures and the global timeout sized for them. `rest` is the twelve quick benchmarks
+      # under the original 150 min. lifecycle.new_build_test (~149 min of measure budget with a
+      # baseline) and repl.eval_rtt (~134 min) each run alone, under 200 min: their budget plus
+      # set-up, tear-down and margin (lib/perf.ts; tests/harness/perf.test.ts pins the sums).
       - name: Run the perf suite (third-party code from here on)
         shell: bash
         env:
           SUITE_GREP: ${{ matrix.grep }}
+          PERF_PART: ${{ matrix.part }}
         run: |
           case "$SUITE_GREP" in @perf) ;; *) echo "::error::unexpected perf grep '$SUITE_GREP'"; exit 1 ;; esac
+          case "$PERF_PART" in
+            rest) select=(--grep '^(?=.*@perf)(?!.*(?:lifecycle\.new_build_test|repl\.eval_rtt): )'); global_timeout=9000000 ;;
+            # (a lookahead, not --grep-invert: every --grep-invert in the repo names @thirdparty, j3.test.ts)
+            new-build) select=(--grep 'lifecycle\.new_build_test: '); global_timeout=12000000 ;;
+            eval-rtt) select=(--grep 'repl\.eval_rtt: '); global_timeout=12000000 ;;
+            *) echo "::error::unexpected perf part '$PERF_PART'"; exit 1 ;;
+          esac
           # BT-5380: on Linux, as uat-thirdparty in its own copy (installed there, for its paths).
           as=()
           if [ "$RUNNER_OS" = Linux ]; then
@@ -222,7 +244,7 @@ jobs:
             "${as[@]}" npm run install-toolchain
             "${as[@]}" npx tsx scripts/prepare-baseline.ts
           fi
-          "${as[@]}" npx playwright test --project=bench --grep "$SUITE_GREP" --workers=1 --trace off --global-timeout=9000000 \
+          "${as[@]}" npx playwright test --project=bench "${select[@]}" --workers=1 --trace off --global-timeout="$global_timeout" \
             || echo "playwright exited $? -- the report job decides"
 
       # BT-5380: kill whatever it left, lock it, and copy back only the report files.
@@ -243,8 +265,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # lib/perf-report.ts perfArtifact; the same name as PROVENANCE_ARTIFACT above
-          name: perf-report-${{ matrix.target }}-otp${{ matrix.otp_role }}
+          # lib/perf-report.ts perfArtifact (the part is in the name unless it is `rest`); the same name as PROVENANCE_ARTIFACT above
+          name: perf-report-${{ matrix.target }}-otp${{ matrix.otp_role }}${{ matrix.part != 'rest' && format('-{0}', matrix.part) || '' }}
           path: |
             test-results/report.json
             test-results/junit-*.xml
@@ -261,7 +283,7 @@ jobs:
     if: needs.split.outputs.unisolated != '{"include":[]}'
     runs-on: ${{ matrix.runner }}
     permissions: {}
-    timeout-minutes: 180
+    timeout-minutes: ${{ matrix.part == 'rest' && 180 || 260 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.split.outputs.unisolated) }}
@@ -274,6 +296,10 @@ jobs:
       p5: ${{ matrix.slot == 5 && steps.provenance.outputs.entry || '' }}
       p6: ${{ matrix.slot == 6 && steps.provenance.outputs.entry || '' }}
       p7: ${{ matrix.slot == 7 && steps.provenance.outputs.entry || '' }}
+      p8: ${{ matrix.slot == 8 && steps.provenance.outputs.entry || '' }}
+      p9: ${{ matrix.slot == 9 && steps.provenance.outputs.entry || '' }}
+      p10: ${{ matrix.slot == 10 && steps.provenance.outputs.entry || '' }}
+      p11: ${{ matrix.slot == 11 && steps.provenance.outputs.entry || '' }}
     env: *perf-env
     steps: *perf-steps
 

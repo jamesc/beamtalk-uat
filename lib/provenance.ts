@@ -35,7 +35,7 @@ import { Manifest } from '../schemas/manifest.ts';
 import { sha256File } from './hash.ts';
 
 /** How many matrix slots each producing job declares as outputs (`p0` .. `p<n-1>`). */
-export const PROVENANCE_SLOTS = { gate: 48, j9: 32, perf: 8 } as const;
+export const PROVENANCE_SLOTS = { gate: 48, j9: 32, perf: 12 } as const;
 export type SlotKind = keyof typeof PROVENANCE_SLOTS;
 
 /** The annotation title of the result job's record, and the job that alone may make it. */
