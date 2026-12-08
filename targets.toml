@@ -1696,6 +1696,74 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-5722 (error hygiene): every failing command names what is wrong and leaks no raw Erlang or Rust shapes.
+
+[[test]]
+id = "cli/errors.test.ts::errors: a manifest that is not TOML is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: a manifest without a version is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: check of a file that does not exist is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: fmt of a file that does not exist is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: test of a file that does not exist is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: a syntax error is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: a syntax error in a path dependency is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: a bad value for --format is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: an unknown flag is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: a corrupt beamtalk.lock is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/errors.test.ts::errors: no Erlang runtime on PATH is reported in the toolchain's own words"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # BT-5722 (area LSP): multi-file editor features. Every test lands incubating.
 
 [[test]]

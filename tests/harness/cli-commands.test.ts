@@ -70,6 +70,7 @@ test('every documented command has its Layer-1 tests under tests/cli/, and every
     .filter((e) => e.isDirectory() || e.name.endsWith('.test.ts'))
     .map((e) => e.name.replace(/\.test\.ts$/, ''))
     .filter((n) => n !== 'help') // help.test.ts covers the global flags, not a command
+    .filter((n) => n !== 'errors') // errors.test.ts covers the error messages of many commands (BT-5722)
     // A second file for one command, named here with the command it tests (BT-5719: the fmt corpus).
     .map((n) => EXTRA_LAYER1_FILES[n] ?? n);
   expect(layer1.filter((n) => !(CLI_COMMANDS as readonly string[]).includes(n)), 'Layer-1 tests/cli/ entries that are not documented commands').toEqual([]);
