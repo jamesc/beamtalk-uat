@@ -273,6 +273,23 @@ test('gate.yml provisions J1 a second OTP off PATH and asdf on Linux, before the
   }
 });
 
+test('gate.yml installs asdf on Intel macOS for J1\'s documented route, pinned and checked, before the tests (BT-5876)', () => {
+  const steps = yml.split(/\n(?=      - )/);
+  const at = (re: RegExp) => steps.findIndex((s) => re.test(s));
+  const mac = at(/darwin-amd64\.tar\.gz/);
+  expect(mac, 'Intel macOS asdf step').toBeGreaterThan(0);
+  expect(mac).toBeLessThan(at(/name: Run the tests/));
+  expect(mac).toBeLessThan(at(/name: Install the toolchain from the artifact/));
+  expect(steps[mac]).toMatch(/if: matrix\.target == 'macos-x86_64'/);
+  expect(steps[mac]).toMatch(/continue-on-error: true/);
+  expect(steps[mac]).toMatch(/ASDF_SHA256: [0-9a-f]{64}\n/);
+  expect(steps[mac]).toContain('shasum -a 256 -c -');
+  expect(steps[mac]).toContain('>> "$GITHUB_PATH"');
+  // The same asdf release as the Linux step.
+  const linux = at(/linux-amd64\.tar\.gz/);
+  expect(steps[mac]!.match(/ASDF_VERSION: (v[\d.]+)/)?.[1]).toBe(steps[linux]!.match(/ASDF_VERSION: (v[\d.]+)/)?.[1]);
+});
+
 test('provision-otp.ts checks the pinned sha256 and the major, exports BEAMTALK_UAT_OTP<major>_BIN, and never touches PATH (BT-5450)', () => {
   const src = readFileSync(join(ROOT, 'scripts', 'provision-otp.ts'), 'utf8');
   expect(src).toMatch(/if \(got !== build\.sha256\) throw/);
