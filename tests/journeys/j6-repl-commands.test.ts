@@ -52,7 +52,7 @@ test('J6 REPL commands: bindings, clear, raw-mfa, show-codegen, interrupt, chang
       expect(listed).toMatch(/\by\b/);
       expect(await r.eval(':clear')).toMatch(/cleared/i);
       expect(await r.eval(':bindings')).toMatch(/No bindings/i);
-      expect(await r.eval('x'), 'a cleared binding is gone').toMatch(/x/);
+      expect(await r.eval('x'), 'a cleared binding is gone').toMatch(/^Error: Undefined variable: x/);
     });
     await uat.step(':raw-mfa switches the raw frames on and off', async () => {
       expect(await r.eval(':raw-mfa')).toMatch(/Raw frames on/i);
@@ -139,7 +139,7 @@ test('J6 REPL commands: remove, rename and flush-destructive ask first, change t
     });
     await uat.step(':remove-class asks; y removes it from the image, and :flush-destructive deletes the file', async () => {
       expect(await r.confirm(':remove-class Tally', 'n')).toMatch(/Aborted/);
-      expect(await r.eval('Tally spawn')).not.toMatch(/^<\d/);
+      expect(await r.eval('Tally spawn'), 'after n the class still spawns').toMatch(/^Actor\(Tally, [\d.]+\)/);
       await r.confirm(':remove-class Tally', 'y');
       expect(await r.eval('Tally spawn'), 'a removed class is gone').toMatch(/^Error: |Unresolved class|not found/);
       await r.confirm(':flush-destructive', 'y');
