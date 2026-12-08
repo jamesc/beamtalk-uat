@@ -14,7 +14,8 @@ test('a leg whose erl is the wrong OTP major fails fast', () => {
 test('documented OTP install per target (J1 helper; ADR 0154 § 1)', () => {
   const line = (t: Parameters<typeof documentedInstall>[0]) => documentedInstall(t, 28).map((s) => s.note).join(' && ');
   expect(line('macos-arm64')).toBe('brew install erlang@28');
-  expect(line('macos-x86_64')).toBe('brew install erlang@28');
+  expect(line('macos-x86_64')).toContain('asdf install erlang latest:28'); // BT-5876: no brew bottles on Intel
+  expect(line('macos-x86_64')).not.toContain('brew');
   expect(line('linux-x86_64')).toContain('asdf install erlang latest:28');
   expect(line('linux-x86_64')).not.toContain('apt'); // apt gives an OTP older than the window
   expect(line('windows-x86_64')).toContain('erlang.org installer');
@@ -173,7 +174,7 @@ test('J1 checks the erl on PATH is the documented install, classed docs, linked 
   const toml = readFileSync(join(import.meta.dirname, '..', '..', 'targets.toml'), 'utf8');
   const entry = /id = "journeys\/j1-install\.test\.ts::J1: the documented OTP install provides a supported erl"[\s\S]*?(?=\n\[\[)/.exec(toml)?.[0] ?? '';
   expect(entry).toMatch(/^status = "incubating"$/m);
-  expect(entry).toMatch(/^issues = \["BT-5654", "BT-5655"\]$/m);
+  expect(entry).toMatch(/^issues = \["BT-5654", "BT-5655", "BT-5876"\]$/m);
 });
 
 // ── BT-5636: the documented install's PATH, as docs/beamtalk-installation.md gives it ──────
@@ -190,9 +191,8 @@ test('documentedPath: asdf shims on Linux, the keg-only formula prefix on macOS,
   const { documentedPath } = await import('../../lib/otp.ts');
   expect(documentedPath('linux-x86_64', 28, '/h')).toEqual([{ dir: join('/h', '.asdf', 'shims') }]);
   expect(documentedPath('linux-x86_64', 28, '/h', { ASDF_DATA_DIR: '/data' })).toEqual([{ dir: join('/data', 'shims') }]);
-  for (const t of ['macos-arm64', 'macos-x86_64'] as const) {
-    expect(documentedPath(t, 28, '/h')).toEqual([expect.objectContaining({ cmd: 'brew', args: ['--prefix', 'erlang@28'], suffix: 'bin' })]);
-  }
+  expect(documentedPath('macos-x86_64', 28, '/h')).toEqual([{ dir: join('/h', '.asdf', 'shims') }]); // BT-5876
+  expect(documentedPath('macos-arm64', 28, '/h')).toEqual([expect.objectContaining({ cmd: 'brew', args: ['--prefix', 'erlang@28'], suffix: 'bin' })]);
   expect(documentedPath('windows-x86_64', 28, 'C:\\h')).toEqual([]);
 });
 
@@ -287,4 +287,17 @@ test('the documented Windows OTP install downloads the installer erlang.org/down
   expect(scripts[0]).toContain(`[regex]::Matches($page, '${windowsInstallerPattern(29).replace(/'/g, "''")}')`);
   expect(scripts[0]).toContain('Sort-Object -Unique');
   expect(scripts[0]).toMatch(/if \(\$links\.Count -gt 1\) \{ throw/);
+});
+
+// ── BT-5876: Intel macOS follows the documented asdf route (no Homebrew bottles) ─────────
+
+test('macos-x86_64 follows the asdf route exactly as linux does, never brew (BT-5876)', async () => {
+  const { documentedPath, documentedErlRoots } = await import('../../lib/otp.ts');
+  const cmds = (t: Parameters<typeof documentedInstall>[0]) => documentedInstall(t, 28).map((s) => [s.cmd, ...s.args].join(' '));
+  expect(cmds('macos-x86_64')).toEqual(['asdf plugin add erlang', 'asdf install erlang latest:28', 'asdf set -u erlang latest:28']);
+  expect(cmds('macos-x86_64')).toEqual(cmds('linux-x86_64'));
+  expect(documentedPath('macos-x86_64', 28, '/h', { ASDF_DATA_DIR: '/d' })).toEqual([{ dir: join('/d', 'shims') }]);
+  expect(documentedErlRoots('macos-x86_64', '/h')).toEqual([join('/h', '.asdf')]);
+  // Apple Silicon keeps Homebrew, which does have bottles there.
+  expect(cmds('macos-arm64')).toEqual(['brew install erlang@28']);
 });
