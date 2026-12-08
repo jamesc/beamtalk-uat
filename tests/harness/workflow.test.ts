@@ -450,3 +450,17 @@ test('edge-hourly counts attempt markers past the first page of artifacts, and f
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('linked-issues.yml runs the incubation check on main only, with full history and both tokens (BT-5889)', () => {
+  const y = wf('linked-issues.yml').replace(/^\s*#.*$/gm, '');
+  expect(y).toMatch(/on:\s*\n\s*push:\s*\n\s*branches: \[main\]/);
+  expect(y).not.toMatch(/pull_request/);
+  expect(y).toContain("if: github.ref == 'refs/heads/main'");
+  // the ceiling dates each test from the commit that added it
+  expect(y).toMatch(/fetch-depth: 0/);
+  const step = /- name: No incubating test is over[^\n]*\n([\s\S]*?)(?=\n\s*- |\s*$)/.exec(y);
+  expect(step, 'incubation step').not.toBeNull();
+  expect(step![1]).toContain('LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}');
+  expect(step![1]).toContain('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}');
+  expect(step![1]).toContain('npx tsx scripts/governance/check-incubation.ts');
+});

@@ -439,9 +439,12 @@ export function renderStatusPage(targets: TargetsFile, data: StatusData): string
 
   const streaks = greenStreaks(targets, data.history);
   out.push(`### Closest to graduating (green nightlies in a row, of ${GRADUATION_STREAK})`, '');
+  // BT-5889: this counts nightlies only. graduate.yml also needs a release-candidate run among the last
+  // ten and no open linked issue (lib/graduation.ts `heldBack`), so a full streak is not a promise.
+  out.push('_Nightlies only: graduation also needs a release-candidate run among the last 10 on the target and no open linked issue (`linked` marks a test that links one)._', '');
   if (data.history.length < GRADUATION_STREAK) out.push(`_Counted over the ${data.history.length} nightlies in reach._`, '');
   if (streaks.length === 0) out.push('_No incubating test is on a green streak._');
-  for (const s of streaks.slice(0, MAX_STREAK_ROWS)) out.push(`- **${s.streak}/${GRADUATION_STREAK}** ${s.target} · ${code(s.id)}`);
+  for (const s of streaks.slice(0, MAX_STREAK_ROWS)) out.push(`- **${s.streak}/${GRADUATION_STREAK}** ${s.target} · ${code(s.id)}${entries.get(s.id)?.issues.length ? ' · linked' : ''}`);
   if (streaks.length > MAX_STREAK_ROWS) out.push(`- … and ${streaks.length - MAX_STREAK_ROWS} more on a streak`);
   out.push('');
 
