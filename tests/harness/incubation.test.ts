@@ -84,6 +84,20 @@ test('a red incubating test with no linked issue fails; an open link or a green 
   expect(incubationProblems({ targets, now: at(CEILING_STARTS), landed, issues: new Map(), nightly: green })).toEqual([]);
 });
 
+test('a red incubating test whose only link is closed or unresolvable fails (BT-5889)', () => {
+  const landed = new Map<string, string>();
+  const nightly = new Map([['smoke/a.test.ts::linked', new Map([['linux-x86_64', 'red' as const]])]]);
+  const closed = new Map<string, IssueFact>([['BT-1', { open: false, closedOn: CEILING_STARTS }]]);
+  expect(incubationProblems({ targets, now: at(CEILING_STARTS), landed, issues: closed, nightly })).toEqual([
+    'smoke/a.test.ts::linked: red on linux-x86_64 in the latest nightly and links no open issue (BT-1 closed); link the open Bug that keeps it red',
+  ]);
+  const missing = incubationProblems({ targets, now: at(CEILING_STARTS), landed, issues: new Map(), nightly });
+  expect(missing).toHaveLength(1);
+  expect(missing[0]).toContain('BT-1 not found');
+  // an open link still holds a red test
+  expect(incubationProblems({ targets, now: at(CEILING_STARTS), landed, issues: new Map([['BT-1', open]]), nightly })).toEqual([]);
+});
+
 test('landedDates reads the first commit that added an id line', () => {
   const log = ['2026-11-01T10:00:00+00:00', '', '+id = "a::x"', '+status = "incubating"', '', '2026-11-05T10:00:00+00:00', '', '-id = "a::x"', '+id = "a::x"', '+id = "b::y"'].join('\n');
   expect(landedDates(log)).toEqual(new Map([['a::x', '2026-11-01'], ['b::y', '2026-11-05']]));

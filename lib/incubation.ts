@@ -73,7 +73,12 @@ export function incubationProblems(i: IncubationInput): string[] {
   for (const e of entries) {
     const facts = e.issues.map((n) => i.issues.get(n));
     if (facts.some((f) => f?.open)) continue; // an open linked issue holds the test, red or not
-    if (e.red.length && e.issues.length === 0) out.push(`${e.id}: red on ${e.red.join(', ')} in the latest nightly and links no issue; link the open Bug that keeps it red`);
+    // BT-5889: no linked issue is open here (an open one `continue`d above), so a red test fails whether
+    // it links nothing or only issues that are closed, canceled, duplicates or do not resolve.
+    if (e.red.length) {
+      const links = e.issues.length === 0 ? 'links no issue' : `links no open issue (${e.issues.map((n) => `${n} ${i.issues.get(n) ? 'closed' : 'not found'}`).join(', ')})`;
+      out.push(`${e.id}: red on ${e.red.join(', ')} in the latest nightly and ${links}; link the open Bug that keeps it red`);
+    }
     // The clock: since it landed (never before the check did), or since its last linked issue closed.
     let since = later(i.landed.get(e.id) ?? CEILING_STARTS, CEILING_STARTS);
     for (const f of facts) if (f && !f.open && f.closedOn) since = later(since, f.closedOn);
