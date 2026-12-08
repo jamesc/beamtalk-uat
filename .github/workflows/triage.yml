@@ -139,15 +139,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p triage-in
-          # No artifact at all is fine (a run that died early is triaged as `infra`); any
-          # other download failure must not silently drop the reds.
-          if ! gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'report-*' --dir triage-in 2> download.err; then
-            grep -qi 'no artifact' download.err || { cat download.err; exit 1; }
-            echo "no report artifacts"
-          fi
           gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs > jobs.json
           echo "ATTEMPT=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json attempt --jq .attempt)" >> "$GITHUB_ENV"
-          echo "CONCLUSION=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)" >> "$GITHUB_ENV"
+          conclusion="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)"
+          echo "CONCLUSION=$conclusion" >> "$GITHUB_ENV"
+          # No artifact at all is fine for a run whose legs were all skipped (edge had not moved,
+          # BT-5887) and for a run that died early (triaged as `infra`); a leg that ran and left
+          # no report, or any other download failure, must not silently drop the reds.
+          if ! gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'report-*' --dir triage-in 2> download.err; then
+            grep -Eqi 'no (valid )?artifacts?' download.err || { cat download.err; exit 1; }
+            echo "no report artifacts"
+            npx tsx scripts/triage/no-reports.ts "$conclusion" jobs.json
+          fi
           # A red after a promotion is filed at priority 2 (BT-5314). Read from the run itself,
           # so a manual re-triage of a Post-promotion run gets it too.
           workflow="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName --jq .workflowName)"
