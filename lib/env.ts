@@ -7,6 +7,7 @@
  * user state (config, credentials, tokens) reaches the toolchain under test.
  */
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -72,15 +73,73 @@ const canListen = (port: number, host: string) =>
 
 const randomEpmdPort = () => EPMD_PORT_RANGE.min + Math.floor(Math.random() * (EPMD_PORT_RANGE.max - EPMD_PORT_RANGE.min + 1));
 
+/**
+ * Where the workers of one machine record the epmd ports they handed out. A port is only
+ * bound once the test's first node starts epmd, and a test that starts no node (J2's library
+ * test) never binds it at all, so "free right now" says nothing about whether another worker
+ * has already given it to its own test. Two tests on one epmd see each other's nodes: one
+ * reports the other's workspace as a leak (BT-5904).
+ */
+export const EPMD_CLAIM_DIR = join(tmpdir(), 'beamtalk-uat-epmd-ports');
+
+const pidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+/**
+ * Claim `port` for this process across every worker on the machine: an atomic `mkdir` of
+ * `<dir>/<port>` holding the owner's pid. A claim whose owner has died (a crashed worker) is
+ * taken over. Returns false when another live process holds it.
+ */
+export function claimEpmdPort(port: number, dir: string = EPMD_CLAIM_DIR): boolean {
+  const claim = join(dir, String(port));
+  mkdirSync(dir, { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      mkdirSync(claim);
+      writeFileSync(join(claim, 'pid'), String(process.pid));
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+    let owner = NaN;
+    try {
+      owner = Number(readFileSync(join(claim, 'pid'), 'utf8'));
+    } catch {
+      // Just created and its pid not written yet, or just released: treat as held.
+      return false;
+    }
+    if (owner === process.pid || pidAlive(owner)) return false;
+    rmSync(claim, { recursive: true, force: true }); // a dead owner's claim
+  }
+  return false;
+}
+
+/** Give back a port this process claimed (the test's teardown, once its epmd is killed). */
+export function releaseEpmdPort(port: number, dir: string = EPMD_CLAIM_DIR): void {
+  usedPorts.delete(port);
+  const claim = join(dir, String(port));
+  try {
+    if (Number(readFileSync(join(claim, 'pid'), 'utf8')) === process.pid) rmSync(claim, { recursive: true, force: true });
+  } catch {
+    // never claimed, or already released
+  }
+}
+
 /** A free private epmd port. `pick` proposes candidates (random in the range; injectable for tests). */
-export async function allocateEpmdPort(pick: () => number = randomEpmdPort): Promise<number> {
+export async function allocateEpmdPort(pick: () => number = randomEpmdPort, claimDir: string = EPMD_CLAIM_DIR): Promise<number> {
   for (let i = 0; i < 200; i++) {
     const port = pick();
     if (usedPorts.has(port)) continue;
-    if ((await canListen(port, '0.0.0.0')) && (await canListen(port, '127.0.0.1'))) {
-      usedPorts.add(port);
-      return port;
-    }
+    if (!((await canListen(port, '0.0.0.0')) && (await canListen(port, '127.0.0.1')))) continue;
+    if (!claimEpmdPort(port, claimDir)) continue;
+    usedPorts.add(port);
+    return port;
   }
   throw new Error(`could not find a free epmd port in ${EPMD_PORT_RANGE.min}-${EPMD_PORT_RANGE.max}`);
 }

@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { ToolchainInfo } from '../schemas/index.ts';
 import { buildFailureBundle } from './artifacts.ts';
 import { reclassAfterSuperseded } from './classify.ts';
-import { UatEnv, allocateEpmdPort } from './env.ts';
+import { UatEnv, allocateEpmdPort, releaseEpmdPort } from './env.ts';
 import { workspaceRecords } from './signals.ts';
 import {
   Proc,
@@ -184,6 +184,8 @@ export class Uat {
         await this.epmd.stop(n, sharedEnv);
       }
     }
+    // Everything this test started is gone: its private ports can go to another test now.
+    for (const port of this.epmdPorts) releaseEpmdPort(port);
     return leaks;
   }
 }
