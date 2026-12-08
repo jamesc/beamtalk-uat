@@ -179,7 +179,7 @@ test('J6 REPL commands: :join shares another shell\'s session, and a bad id is r
       } finally {
         await joined?.stop();
       }
-    }, SLOW);
+    }, { timeoutMs: 180_000 });
   });
 });
 
