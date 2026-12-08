@@ -325,6 +325,14 @@ test('incubatingReds lists only ids in targets.toml', () => {
   expect([...reds]).toEqual([['smoke/b.test.ts::beta', ['windows-x86_64']]]);
 });
 
+test('the streak list says it counts nightlies only and marks tests that link an issue (BT-5889)', () => {
+  const history: NightlyRun[] = [{ runId: 1, channel: 'nightly', legs: [leg('windows-x86_64', 'max', { results: { 'smoke/b.test.ts::beta': 'passed' } })] }];
+  const data = { repo: 'jamesc/beamtalk-uat', generatedAt: '2026-12-09T12:00:00Z', channels: {}, history, linkedIssues: undefined } as unknown as Parameters<typeof renderStatusPage>[1];
+  const body = renderStatusPage(targets, data);
+  expect(body).toContain('Nightlies only: graduation also needs a release-candidate run');
+  expect(body).toMatch(/- \*\*1\/10\*\* windows-x86_64 · `smoke\/b\.test\.ts::beta` · linked/);
+});
+
 test('code spans and ages', () => {
   expect(code('a`b\nc')).toBe("`a'b c`");
   expect(age('2026-12-09T11:59:30Z', '2026-12-09T12:00:00Z')).toBe('just now');
