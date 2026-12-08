@@ -9,7 +9,10 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
-import { EPMD_PORT_RANGE, allocateEpmdPort } from '../../lib/env.ts';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { EPMD_PORT_RANGE, allocateEpmdPort, releaseEpmdPort } from '../../lib/env.ts';
 import { Transcript, Uat, UatEnv, type EpmdClient } from '../../lib/index.ts';
 
 class FakeEpmd implements EpmdClient {
@@ -190,6 +193,55 @@ test('private epmd ports avoid the ephemeral range, are never handed out twice, 
     expect(await allocateEpmdPort(() => candidates.shift()!)).toBe(EPMD_PORT_RANGE.max);
   } finally {
     await new Promise<void>((r) => busy.close(() => r()));
+  }
+});
+
+// BT-5904: J2's library test starts no node, so its private epmd port is never bound, and the
+// J2 application test in the other worker could be handed the same port. Its workspace then
+// showed up on the library test's epmd as "left behind". A port another live process holds is
+// never handed out; a dead process's is.
+test('a private epmd port another worker process holds is never handed out (BT-5904)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'uat-epmd-claims-'));
+  const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+  try {
+    const taken = EPMD_PORT_RANGE.min + 7;
+    const free = EPMD_PORT_RANGE.min + 8;
+    // The claim of a different, live process (the other Playwright worker).
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(join(dir, String(taken)));
+    writeFileSync(join(dir, String(taken), 'pid'), String(other.pid));
+    // Both candidates are free to bind, so only the claim tells them apart.
+    const candidates = [taken, free];
+    expect(await allocateEpmdPort(() => candidates.shift()!, dir)).toBe(free);
+    // A released port can be handed out again; this process's own claim is not reusable before that.
+    const again = [free, free];
+    await expect(allocateEpmdPort(() => again.shift() ?? free, dir)).rejects.toThrow(/could not find a free epmd port/);
+    releaseEpmdPort(free, dir);
+    expect(await allocateEpmdPort(() => free, dir)).toBe(free);
+    releaseEpmdPort(free, dir);
+    // The owner dies (a crashed worker): its claim is taken over, not leaked forever.
+    other.kill('SIGKILL');
+    await new Promise((r) => other.once('exit', r));
+    expect(await allocateEpmdPort(() => taken, dir)).toBe(taken);
+    releaseEpmdPort(taken, dir);
+  } finally {
+    other.kill('SIGKILL');
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a test\'s teardown gives its private epmd ports back (BT-5904)', async () => {
+  const epmd = new FakeEpmd();
+  const uat = await makeUat(epmd);
+  try {
+    const port = await uat.privateEpmd();
+    const { existsSync } = await import('node:fs');
+    const { EPMD_CLAIM_DIR } = await import('../../lib/env.ts');
+    expect(existsSync(join(EPMD_CLAIM_DIR, String(port)))).toBe(true);
+    await uat.sweep();
+    expect(existsSync(join(EPMD_CLAIM_DIR, String(port)))).toBe(false);
+  } finally {
+    await uat.env.dispose();
   }
 });
 
