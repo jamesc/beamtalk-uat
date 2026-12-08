@@ -34,7 +34,7 @@ export interface LinkedIssue {
 }
 
 /** Closed state types (as lib/triage.ts CLOSED_STATES). */
-const CLOSED = new Set(['completed', 'canceled', 'duplicate']);
+export const CLOSED = new Set(['completed', 'canceled', 'duplicate']);
 /** How far a chain of Duplicates is followed to name the original. */
 const MAX_HOPS = 5;
 

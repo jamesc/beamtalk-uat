@@ -51,6 +51,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { writeOutput } from '../lib/gh-output.ts';
 import { legResultArtifact, runVerdict } from '../lib/gate-result.ts';
+import { renderTally, tallyGate } from '../lib/gate-tally.ts';
 import { listedIds, loadLegReports, toFound, type MatrixLegIn } from '../lib/leg-reports.ts';
 import { z } from 'zod';
 import { ghRecordsApi, handshakeArtifact, HANDSHAKE_FILE, ProvenanceEntry, ProvenanceRecord, readRecords, recordCommands, sha256, slotEntries, Trusted, digestTree, RECORD_JOB, type RecordsApi } from '../lib/provenance.ts';
@@ -293,6 +294,9 @@ try {
       `${planned.length} leg(s) planned; ${legs.length} leg report(s) read from attempt(s) ${attempts.join(', ') || '(none)'}. Every attempt counts: a blocking red on any attempt fails the run. Only blocking tests count; incubating and advisory reds never fail the gate, and an infra-only red makes it inconclusive.`,
       ...v.failures.map((f) => `- ❌ ${md(f)}`),
       ...v.inconclusive.map((f) => `- ⚠️ ${md(f)}`),
+      '',
+      // BT-5718: an incubating red never fails the gate; the tally keeps it visible at promotion time.
+      renderTally(tallyGate(legs.flatMap((e) => (e.result ? [e.result] : [])), targets)),
     ].join('\n'),
   );
   finish(v.result, entries);

@@ -107,6 +107,21 @@ export class StdioRpc {
     this.send(JSON.stringify({ jsonrpc: '2.0', method, params }));
   }
 
+  /** Every notification of `method` received so far, parsed, oldest first (not consumed: BT-5722). */
+  notifications(method: string): { params: unknown }[] {
+    const out: { params: unknown }[] = [];
+    for (const raw of this.messages) {
+      let json: { id?: unknown; method?: unknown; params?: unknown };
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      if (json.id === undefined && json.method === method) out.push({ params: json.params });
+    }
+    return out;
+  }
+
   /** Send a request; resolve with the response carrying the same id (skipping notifications). */
   async request(method: string, params: unknown, timeoutMs = 20_000): Promise<RpcResponse> {
     const id = ++this.nextId;

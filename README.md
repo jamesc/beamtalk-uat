@@ -125,7 +125,7 @@ gets the port.
 `targets.toml`**, id `<file under tests/>::<title>`, status `incubating`. A test that
 runs but is not listed fails its leg, and the harness self-test
 `every test in the gated project is listed` fails the PR. A red `incubating` test
-files a Bug but never fails the gate result; after 10 consecutive green nightlies on a
+files a Bug but never fails the gate result; after it meets the [graduation bar](#graduation-bar-bt-5718) on a
 target, `graduate.yml` opens a PR that makes it `blocking` there.
 
 ## External dependencies
@@ -176,7 +176,7 @@ what the **owner** has to switch on.
 | Mechanism | Where | What it does |
 | --- | --- | --- |
 | Linked issues | `.github/workflows/linked-issues.yml`, `scripts/governance/linked-issues.ts` | On every push to `main`, daily, and by hand on `main`: every `incubating` test (and security test) that links issues must link only issues that exist. A Duplicate or Canceled link fails, naming the original. An open link holds. A Done link holds only while the test was green in the latest completed nightly Gate run (read from its `gate-result-*` artifacts with the workflow's own token) on every target it is incubating on that a nightly runs it on; a red on any leg, a missing result on such a target, or a nightly that cannot be read fails (BT-5736). Otherwise the run is red: graduate the test or link the open Bug. It needs `LINEAR_API_KEY`, so it never runs for a pull request or a fork; without the key it warns and checks nothing. |
-| Graduation bot | `.github/workflows/graduate.yml`, `scripts/governance/graduate.ts` | Daily. Reads the last 10 completed nightly gate runs (the `gate-result-*` artifacts) and opens one PR (`bot/graduation`) flipping a test to `blocking` on each target where it was green in all 10. It never demotes, and the tripwire refuses its PR if it does anything else. |
+| Graduation bot | `.github/workflows/graduate.yml`, `scripts/governance/graduate.ts` | Daily. Reads the completed edge, nightly and release gate runs (the `gate-result-*` artifacts) and opens one PR (`bot/graduation`) flipping a test to `blocking` on each target where it meets the [bar](#graduation-bar-bt-5718). It never demotes, and the tripwire refuses its PR if it does anything else. |
 | Triage | `.github/workflows/triage.yml`, `lib/classify.ts`, `lib/triage.ts`, `scripts/triage/` | After every Gate run (and by `workflow_dispatch` with a run id). Files each red as a Linear Bug, deduplicated by fingerprint; failure classes, `infra` re-run, `flaky`, incubating links (the `bot/triage-links` PR, which the tripwire holds to adding links). Secrets `LINEAR_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (missing = dry run). The analysis agent runs in its own permissionless job with only its model token and one tool; its notes are validated as data before they are uploaded or posted (BT-5717, `lib/triage-analysis.ts`). |
 
 **Advisory** (nothing blocks a merge on it):
@@ -200,6 +200,39 @@ their own PR. *Today* the agent sessions authenticate as the owner's account, so
 agent PR that fires the tripwire cannot get the owner's approval from GitHub.
 Resolving that is an owner action (give agents the App identity, or have the owner
 decide how such a PR merges).
+
+### Graduation bar (BT-5718)
+
+Owner decisions of 2026-12-02 (ADR 0154 § 10 records them):
+
+1. **The bar.** A test graduates to `blocking` **on a target** when all hold: its last **10** gate runs
+   that ran a leg on that target are all green for it; at least one of those is a **release-candidate**
+   run (the rest edge or nightly); **no linked issue is open** (an issue whose state cannot be read
+   holds the test, so `graduate.yml` needs `LINEAR_API_KEY`); and none of the 10 is **flaky**
+   (red on any attempt of a run is red, so a result that went green on a re-run never counts).
+   `status_by_target` therefore differs while a target catches up. Code: `lib/graduation.ts`
+   `heldBack`/`findGraduations`; each run's title gives its channel. A dry run prints how many
+   (test, target) pairs each condition holds back, so the missing runs are visible.
+2. **Order.** J8 and J10 first (user-data risk); then `cli/release` with `adversarial/signals` and
+   `locks`; then J5; then the security tests; then the remaining Layer-1 contracts and adversarial tests.
+   The bot applies the bar to every test, so the order is the order they are expected to meet it, not a
+   gate the bot enforces.
+3. **Windows.** A Windows red on a test that is blocking elsewhere blocks a release like any other
+   target. A test stays `incubating` on Windows only while it links an open issue for the failure.
+4. **Security.** A red `blocking` security test fails the handshake by sha (`lib/security-tie.ts`,
+   BT-5433), and an unlisted or missing ID fails `security-results`. The IDs graduate by the 10-night
+   count of BT-5433 (not yet the release-candidate rule); the details stay private.
+5. **Ceiling.** An incubating test with no open linked issue for more than **14 days** must graduate or
+   be deleted, and a red incubating test must link an open issue
+   (`lib/incubation.ts`, `scripts/governance/check-incubation.ts`, a step of `linked-issues.yml`: main and
+   daily, because Linear is not reachable from a PR's checks). The clock runs from the commit that added
+   the test, or from the day its last linked issue closed, and never before 2026-12-07, the day the
+   check landed (`CEILING_STARTS`), so the first overdue is 2026-12-22.
+6. **Perf** stays report-only until BT-5407 calibrates `bench/thresholds.toml`.
+
+Each gate run's step summary ends with a tally of (test, target) observations: blocking and incubating,
+green and red, with the incubating reds listed (`lib/gate-tally.ts`), so a red that cannot fail the gate
+is still visible at promotion time.
 
 ### Enforcement: checks only (owner decision)
 

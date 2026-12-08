@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Graduation (ADR 0154 § 10): an incubating test becomes blocking on a target after
- * GRADUATION_STREAK consecutive green nightlies on that target. Graduation makes the
+ * Graduation (ADR 0154 § 10, BT-5718): an incubating test becomes blocking on a target after
+ * GRADUATION_STREAK consecutive green runs on that target, one of them a release candidate,
+ * with no open linked issue and no flaky result. Graduation makes the
  * gate stricter, so the bot needs no owner review for it. Demotion is weakening
  * (CLAUDE.md rule 2) and is never done here.
  */
@@ -16,9 +17,14 @@ import { gatesOn, parseTargets, statusOn } from './targets.ts';
 
 export const GRADUATION_STREAK = 10;
 
-/** One completed nightly gate run: every leg's result. Newest first in a history. */
+/** The channel of a gate run: a release candidate (`release`) or a rolling one. */
+export type RunChannel = 'edge' | 'nightly' | 'release';
+
+/** One completed gate run: every leg's result. Newest first in a history. */
 export interface NightlyRun {
   runId: number;
+  /** Absent in older callers: counts as a rolling run, never as the release candidate. */
+  channel?: RunChannel;
   legs: GateResult[];
 }
 
@@ -31,6 +37,8 @@ export interface Graduation {
  * Per (test, target) outcome of one run. A leg narrowed by `grep` legitimately does not
  * run every test, so green means: at least one leg for the target reported the test,
  * none failed it, and none skipped it. No report at all is `missing`, never green.
+ * `mergeLegs` makes a red on ANY attempt of the run a red, so a flaky result (red, then green on
+ * a re-run) is never green here (BT-5718: "no flaky result in those 10 runs").
  */
 export function targetOutcome(run: NightlyRun, id: string, target: TargetName): Outcome | 'missing' {
   const legs = run.legs.filter((l) => l.target === target && id in l.results);
@@ -39,24 +47,50 @@ export function targetOutcome(run: NightlyRun, id: string, target: TargetName): 
   return legs.every((l) => l.results[id] === 'passed') ? 'passed' : 'skipped';
 }
 
+/** What is known of each linked issue: `open`, or `closed`. An issue not in the map is unknown. */
+export type IssueStates = ReadonlyMap<string, 'open' | 'closed'>;
+
 /**
- * Tests that earned `blocking` on a target. `history` is the completed nightly runs,
- * newest first; superseded/cancelled runs are not nightlies and must be left out by
- * the caller. Fewer than GRADUATION_STREAK runs graduates nothing.
+ * Why `entry` is held back from graduating on a target, or null when the bar is met
+ * (owner decision on BT-5718, 2026-12-02): the newest GRADUATION_STREAK runs that ran a leg on the
+ * target are all green for the test, at least one is a release-candidate run (the rest edge or
+ * nightly), no linked issue is open, and no result is flaky (see {@link targetOutcome}).
+ * A linked issue whose state is unknown holds the test: never a silent pass.
  */
-export function findGraduations(targetsText: string, history: NightlyRun[], streak = GRADUATION_STREAK): Graduation[] {
+export function heldBack(
+  entry: { id: string; issues: readonly string[] },
+  target: TargetName,
+  history: NightlyRun[],
+  issueStates: IssueStates,
+  streak = GRADUATION_STREAK,
+): string | null {
+  const open = entry.issues.filter((i) => issueStates.get(i) !== 'closed');
+  if (open.length) return `linked issue ${open.join(', ')} is open or its state is unknown`;
+  // A run with no result at all (it crashed before any leg reported) is red for every target.
+  const onTarget = history.filter((r) => r.legs.length === 0 || r.legs.some((l) => l.target === target));
+  const recent = onTarget.slice(0, streak);
+  if (recent.length < streak) return `${recent.length} of ${streak} runs on ${target}`;
+  const notGreen = recent.find((r) => targetOutcome(r, entry.id, target) !== 'passed');
+  if (notGreen) return `not green in run ${notGreen.runId} (${targetOutcome(notGreen, entry.id, target)})`;
+  if (!recent.some((r) => r.channel === 'release')) return `no release-candidate run among the last ${streak} on ${target}`;
+  return null;
+}
+
+/**
+ * Tests that earned `blocking` on a target. `history` is the completed gate runs (edge, nightly
+ * and release), newest first; superseded/cancelled runs must be left out by the caller. The bar is
+ * per target ({@link heldBack}): a target whose runs are fewer, or that has no release-candidate
+ * run among its last ten, graduates nothing.
+ */
+export function findGraduations(targetsText: string, history: NightlyRun[], issueStates: IssueStates = new Map(), streak = GRADUATION_STREAK): Graduation[] {
   const targets = parseTargets(targetsText);
-  const recent = history.slice(0, streak);
-  if (recent.length < streak) return [];
   const out: Graduation[] = [];
   for (const entry of targets.test) {
     if (entry.status === 'advisory') continue; // never blocks, so never graduates
     for (const target of entry.targets) {
       if (statusOn(entry, target) === 'blocking') continue;
       if (!(['min', 'max'] as const).some((o) => gatesOn(entry, target, o))) continue;
-      if (recent.every((run) => targetOutcome(run, entry.id, target) === 'passed')) {
-        out.push({ id: entry.id, target });
-      }
+      if (heldBack(entry, target, history, issueStates, streak) === null) out.push({ id: entry.id, target });
     }
   }
   return out;

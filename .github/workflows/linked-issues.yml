@@ -47,6 +47,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # BT-5718: the incubation ceiling dates each test from the commit that added it.
+          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -57,3 +59,11 @@ jobs:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx tsx scripts/governance/check-linked-issues.ts
+      # BT-5718 (owner decision 2026-12-02): an incubating test with no open linked issue for more than
+      # 14 days must graduate or be deleted, and a red incubating test must link an open issue
+      # (lib/incubation.ts). Same trigger and secret as the step above: main and schedule only.
+      - name: No incubating test is over the 14-day ceiling, and every red one links an open issue
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx tsx scripts/governance/check-incubation.ts
