@@ -8,7 +8,7 @@
 
 /** Commands with a test (`:sync` and `:exit`: j6-live-dev; the rest: j6-repl-commands). */
 export const TESTED_REPL_COMMANDS: readonly string[] = [
-  ':sync', ':exit',
+  ':sync', ':exit', ':join',
   ':help', ':clear', ':raw-mfa', ':bindings', ':unload', ':test', ':show-codegen', ':interrupt', ':flush', ':changes', ':dirty', ':recheck',
   ':remove-method', ':remove-class', ':flush-destructive', ':rename-class', ':rename-method',
 ];
