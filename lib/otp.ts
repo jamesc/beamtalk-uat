@@ -107,7 +107,7 @@ function powershell(script: string, note: string): InstallStep {
  * "download from erlang.org/downloads", done as a user does it: open erlang.org's page for the
  * major, take the Windows installer it links, and run it with its defaults (silently, `/S`; it
  * installs to `C:\Program Files\Erlang OTP`). Nothing else: the docs name no package
- * manager (the runner has no winget) and add nothing to PATH ({@link documentedPath}).
+ * manager (the runner has no winget); the PATH step is {@link documentedPath}.
  */
 function windowsDocumentedInstall(major: number): InstallStep[] {
   const page = erlangOrgDownloads(major);
@@ -148,7 +148,7 @@ export type PathEntry = { dir: string } | { cmd: string; args: string[]; suffix:
  * order (the user's shell-profile `export PATH=...` line), as data:
  *  - Linux (asdf): `export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"`;
  *  - macOS: the versioned formula is keg-only: `export PATH="$(brew --prefix erlang@N)/bin:$PATH"`;
- *  - Windows: the erlang.org installer; the docs add nothing to PATH.
+ *  - Windows: the erlang.org installer does not touch PATH; the docs add its `bin` (BT-5738).
  */
 export function documentedPath(target: TargetName, major: number, home: string, env: NodeJS.ProcessEnv = {}): PathEntry[] {
   switch (target) {
@@ -158,8 +158,17 @@ export function documentedPath(target: TargetName, major: number, home: string, 
     case 'macos-x86_64':
       return [{ cmd: 'brew', args: ['--prefix', `erlang@${major}`], suffix: 'bin', note: `$(brew --prefix erlang@${major})/bin` }];
     case 'windows-x86_64':
-      return [];
+      // The installer does not put `erl` on PATH; docs/beamtalk-installation.md (BT-5738) says to
+      // add the installed `bin` (`C:\Program Files\Erlang OTP\bin` by default) to the user PATH.
+      // The runner's own setup-beam erl is on PATH ahead of the install, which a user never has,
+      // so the entry goes first, as on the other targets.
+      return [{ dir: join(windowsErlangRoot(env), 'bin') }];
   }
+}
+
+/** The erlang.org installer's default directory (`C:\Program Files\Erlang OTP`). */
+function windowsErlangRoot(env: NodeJS.ProcessEnv): string {
+  return join(env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', 'Erlang OTP');
 }
 
 /**
@@ -212,7 +221,7 @@ export function documentedErlRoots(target: TargetName, home: string, env: NodeJS
     case 'macos-x86_64':
       return ['/opt/homebrew', '/usr/local'];
     case 'windows-x86_64':
-      return [join(env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', 'Erlang OTP')];
+      return [windowsErlangRoot(env)];
   }
 }
 
