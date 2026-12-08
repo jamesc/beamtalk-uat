@@ -125,9 +125,11 @@ test('two dependencies defining the same class name: using it is an error naming
     const r = await build(uat, app);
     expect(r.code, out(r)).toBe(1);
     const err = plain(r.stderr);
-    expect(err).toContain("Class name 'Shared' is exported by multiple dependencies");
+    expect(err).toContain('is defined by more than one package in the dependency graph');
     expect(err).toContain('dep_one@Shared');
     expect(err).toContain('dep_two@Shared');
+    expect(slashes(r.stderr)).toContain('declared in dep_one/src/shared.bt');
+    expect(slashes(r.stderr)).toContain('declared in dep_two/src/shared.bt');
     expect(r.stdout).toBe('');
   }, STEP);
 });
