@@ -80,6 +80,8 @@ function dropForeignSpecs<S extends { specs?: Array<{ title: string }>; suites?:
       ? {
           specs: s.specs.filter((spec) => {
             const own = (BENCHMARKS as readonly string[]).find((b) => spec.title.startsWith(`${b}: `));
+            // A title matching no benchmark at all is kept on purpose (unlike an unknown record file):
+            // evaluateLeg finds no targets.toml id for it, so it fails the leg as unlisted.
             if (own === undefined || allowed.includes(own)) return true;
             dropped.push(spec.title);
             return false;
