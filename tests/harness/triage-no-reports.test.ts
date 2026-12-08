@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { noReportsVerdict } from '../../lib/triage-input.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -41,7 +41,7 @@ function runStep(conclusion: string, jobs: unknown[], downloadErr: string): { st
       `#!/bin/sh
 case "$*" in
   *"run download"*) echo "${downloadErr}" >&2; exit 1 ;;
-  *"--json jobs"*) cat "${dir}/fixture-jobs.json" ;;
+  *"--json jobs"*) cat fixture-jobs.json ;;
   *"--json attempt"*) echo 1 ;;
   *"--json conclusion"*) echo ${conclusion} ;;
   *"--json workflowName"*) echo "Edge hourly (J9)" ;;
@@ -51,11 +51,13 @@ esac
     chmodSync(join(bin, 'gh'), 0o755);
     writeFileSync(join(dir, "fixture-jobs.json"), JSON.stringify({ jobs }));
     writeFileSync(join(dir, 'env'), '');
-    const script = downloadScript().replaceAll('scripts/triage/no-reports.ts', `${ROOT}/scripts/triage/no-reports.ts`);
+    // `npx tsx scripts/...` from the temp cwd: run the repo's tsx on the repo's script instead.
+    const posix = ROOT.replaceAll('\\', '/');
+    const script = downloadScript().replaceAll('npx tsx scripts/triage/no-reports.ts', `tsx "${posix}/scripts/triage/no-reports.ts"`);
     const r = spawnSync('bash', ['-c', script], {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUN_ID: '1', GITHUB_REPOSITORY: 'o/r', GITHUB_ENV: join(dir, 'env') },
+      env: { ...process.env, PATH: [bin, join(ROOT, 'node_modules', '.bin'), process.env.PATH].join(delimiter), RUN_ID: '1', GITHUB_REPOSITORY: 'o/r', GITHUB_ENV: join(dir, 'env') },
     });
     return { status: r.status, out: r.stdout + r.stderr };
   } finally {
