@@ -100,3 +100,28 @@ export function loadLegs(dir: string, trusted?: Trusted): { legs: LoadedLeg[]; b
   }
   return { legs, bad };
 }
+
+/** gh's wording when a run has no artifact matching the pattern (it has changed between versions). */
+export const NO_ARTIFACTS_MESSAGE = /no (valid )?artifacts?( found)?/i;
+
+/** Jobs that only resolve, sum up or report: a success of one of them proves no leg ran. */
+const BOOKKEEPING_JOB = /resolve|result|report|summary/i;
+
+export interface RunJob {
+  name: string;
+  conclusion: string | null;
+}
+
+/**
+ * BT-5887: what a run with no `report-*` artifact at all means.
+ * - `noop`: the run succeeded and no leg job did (edge had not moved, every leg skipped): nothing
+ *   to triage.
+ * - `loud`: a leg job succeeded or failed yet left no report. That is a harness or infra fault and
+ *   must stay a red, never be swallowed.
+ * - `triage`: the run failed with no reports; triage files it as `infra` (a run that died early).
+ */
+export function noReportsVerdict(conclusion: string, jobs: readonly RunJob[]): 'noop' | 'loud' | 'triage' {
+  if (conclusion !== 'success') return 'triage';
+  const ranLeg = jobs.some((j) => j.conclusion !== null && j.conclusion !== 'skipped' && !BOOKKEEPING_JOB.test(j.name));
+  return ranLeg ? 'loud' : 'noop';
+}
