@@ -148,6 +148,41 @@ test('J6 REPL commands: remove, rename and flush-destructive ask first, change t
   });
 });
 
+test('J6 REPL commands: :join shares another shell\'s session, and a bad id is reported', { tag: TAGS }, async ({ uat }) => {
+  await withRepl(uat, async (r, dir) => {
+    await uat.step(':join without an id shows the usage; an unknown id is an error and this shell keeps its own bindings', async () => {
+      await r.eval('mine := 5');
+      expect(await r.eval(':join')).toMatch(/Usage: :join <session-id>/);
+      expect(await r.eval(':join session_no_such_session')).toMatch(/Error/i);
+      expect(await r.eval('mine'), 'a failed :join leaves this shell on its own session').toBe('5');
+    });
+    await uat.step(':join <id> in a second shell shares the first shell\'s bindings', async () => {
+      await r.eval('shared := 41');
+      const status = await uat.bt(['workspace', 'status'], { cwd: dir, timeoutMs: 45_000 });
+      expect(status.code, status.stdout + status.stderr).toBe(0);
+      // The shell that holds `shared` is the session with a live connection.
+      const ids = [...status.stdout.matchAll(/^\s+(session_\w+)\s+[1-9]\d* connections?\s*$/gm)].map((m) => m[1]!);
+      expect(ids.length, `no connected session in workspace status\n${status.stdout}`).toBeGreaterThan(0);
+      let joined: ReplSession | undefined;
+      try {
+        joined = await ReplSession.start(uat, ['repl'], { cwd: dir, timeoutMs: 110_000 });
+        let seen = false;
+        for (const id of ids) {
+          const out = await joined.eval(`:join ${id}`);
+          if (/Joined session/i.test(out) && (await joined.eval('shared')) === '41') {
+            seen = true;
+            break;
+          }
+        }
+        expect(seen, `:join of one of ${ids.join(', ')} must share the first shell's bindings`).toBe(true);
+        expect(await joined.eval('shared + 1'), 'the joined shell can use the shared binding').toBe('42');
+      } finally {
+        await joined?.stop();
+      }
+    }, SLOW);
+  });
+});
+
 test('J6 REPL commands: every command `:help` lists has a contract test (or an exemption with a reason)', { tag: TAGS }, async ({ uat }) => {
   await withRepl(uat, async (r) => {
     await uat.step(':help against lib/repl-coverage.ts', async () => {
