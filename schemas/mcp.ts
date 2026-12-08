@@ -80,3 +80,30 @@ export function toolJson(result: McpToolResult): unknown {
     throw new Error(`the tool result's text is not a JSON document:\n${text}`);
   }
 }
+
+// ── BT-5722: the read-only and mutating tools of the MCP contract tests (j6-mcp-tools) ──
+
+/** `list_packages`, `package_classes`, `nodes`, `get_traces` when empty: a JSON array of strings. */
+export const McpStringList = z.array(z.string().min(1));
+
+/** `diagnostic_summary`: counts by severity and the type coverage. */
+export const McpDiagnosticSummary = z
+  .object({
+    files_checked: Count,
+    total: Count,
+    totals_by_category: z.record(z.string(), Count),
+    totals_by_severity: z.object({ error: Count, hint: Count, lint: Count, warning: Count }).strict(),
+    type_coverage: z
+      .object({ dynamic_percent: z.number().min(0).max(100), total: Count, typed: Count })
+      .strict()
+      .refine((c) => c.typed <= c.total, { message: 'typed cannot exceed total' }),
+  })
+  .strict();
+
+/** `lint`: the findings and the counts. */
+export const McpLintResult = z
+  .object({ warnings: z.array(z.unknown()), errors: z.array(z.unknown()), total: Count, lint_failures: Count, live_recheck_failures: Count })
+  .strict();
+
+/** `supervision_tree`. */
+export const McpSupervisionTree = z.object({ nodes: z.array(z.unknown()), truncated: z.boolean() }).strict();
