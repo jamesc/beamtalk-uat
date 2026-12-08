@@ -389,9 +389,11 @@ registry) and `lsp.hover`/`.completion`/`.definition`. Each is a duration in ms.
   runs interleaved with the candidate, iteration by iteration, alternating which goes
   first. The report shows the median of the per-iteration ratios. A diagnostic: it never
   gates.
-- **Where**: `perf.yml`, one dedicated job per target that runs nothing else (`[[perf.leg]]`:
+- **Where**: `perf.yml`, three dedicated jobs per target that run nothing else (`[[perf.leg]]`:
   linux and macos-arm64 every nightly; every target on a release candidate and the weekly
-  run; never edge). The measurements run registry code, so the jobs are isolated like J9's;
+  run; never edge). Two benchmarks, `lifecycle.new_build_test` and `repl.eval_rtt`, run in a
+  job each (BT-5891), because their measure budgets (about 149 and 134 min with a baseline)
+  cannot share one 150-min timeout; the other twelve share the third job. The measurements run registry code, so the jobs are isolated like J9's;
   perf.yml's report job reads their records as data and recomputes every statistic and gate
   against its own `bench/thresholds.toml`.
 - **Result**: a breach is a `performance` red (triage files a performance Bug). It fails the

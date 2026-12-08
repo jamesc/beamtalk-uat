@@ -286,6 +286,16 @@ export const PROMOTION_PROJECT = 'promotion';
  */
 export const PERF_PROJECT = 'bench';
 
+/**
+ * BT-5891: perf.yml runs two benchmarks in a job of their own. Their measure budgets
+ * (lib/perf.ts) are about 149 min and 134 min with a baseline, so they cannot share one
+ * `--global-timeout` with the other twelve. A perf leg is one (target, part): `rest` runs the
+ * other twelve, the others run exactly the benchmark named here.
+ */
+export const PERF_SOLO_BENCHMARKS = { 'new-build': 'lifecycle.new_build_test', 'eval-rtt': 'repl.eval_rtt' } as const;
+export type PerfPart = 'rest' | keyof typeof PERF_SOLO_BENCHMARKS;
+export const PERF_PARTS = ['rest', ...Object.keys(PERF_SOLO_BENCHMARKS)] as PerfPart[];
+
 /** Every project whose tests are listed in targets.toml: the gated ones, `promotion` and `bench`. */
 export const LISTED_PROJECTS = [...GATED_PROJECTS, PROMOTION_PROJECT, PERF_PROJECT] as const;
 
