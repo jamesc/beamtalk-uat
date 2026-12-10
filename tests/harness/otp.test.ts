@@ -355,6 +355,12 @@ test('the Intel macOS install script picks the newest release of the major (nume
   const none = spawnSync('sh', ['-c', documentedInstall('macos-x86_64', 31)[0]!.args[1]!], { env, encoding: 'utf8' });
   expect(none.status).not.toBe(0);
   expect(none.stderr).toContain('no OTP 31 release on erlef/otp_builds');
+  // git cannot list the tags (a network failure): its own message, never "no release".
+  writeFileSync(join(bin, 'git'), '#!/bin/sh\necho "fatal: unable to access" >&2\nexit 128\n');
+  const down = spawnSync(step!.cmd, step!.args, { env, encoding: 'utf8' });
+  expect(down.status).not.toBe(0);
+  expect(down.stderr).toContain('could not list the erlef/otp_builds tags');
+  expect(down.stderr).not.toContain('no OTP 28 release');
   // Two directories of the major: the PATH step refuses to guess.
   mkdirSync(join(home, '.erlang', 'otp-28.9'));
   const two = spawnSync(entry.cmd, entry.args, { env, encoding: 'utf8' });

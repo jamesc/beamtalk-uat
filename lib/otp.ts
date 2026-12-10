@@ -98,7 +98,10 @@ export const OTP_BUILDS_DIR = '.erlang';
 function otpBuildsMacosInstall(major: number): InstallStep {
   const script = [
     'set -eu',
-    `v=$(git ls-remote --tags --refs https://github.com/erlef/otp_builds 'OTP-${major}*' | sed -n 's|.*refs/tags/OTP-\\(${major}\\(\\.[0-9][0-9]*\\)*\\)$|\\1|p' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n -k5,5n | tail -n 1)`,
+    // Listed first, on its own: a failed `git` (network) then stops the script with its own
+    // message instead of looking like "no release of this major" through a pipe.
+    `tags=$(git ls-remote --tags --refs https://github.com/erlef/otp_builds 'OTP-${major}*') || { echo "could not list the erlef/otp_builds tags (git ls-remote failed)" >&2; exit 1; }`,
+    `v=$(printf '%s\\n' "$tags" | sed -n 's|.*refs/tags/OTP-\\(${major}\\(\\.[0-9][0-9]*\\)*\\)$|\\1|p' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n -k5,5n | tail -n 1)`,
     `[ -n "$v" ] || { echo "no OTP ${major} release on erlef/otp_builds" >&2; exit 1; }`,
     'echo "OTP_VERSION=$v"',
     `d="$HOME/${OTP_BUILDS_DIR}/otp-$v"`,
