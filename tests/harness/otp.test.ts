@@ -175,7 +175,7 @@ test('J1 checks the erl on PATH is the documented install, classed docs, linked 
   const toml = readFileSync(join(import.meta.dirname, '..', '..', 'targets.toml'), 'utf8');
   const entry = /id = "journeys\/j1-install\.test\.ts::J1: the documented OTP install provides a supported erl"[\s\S]*?(?=\n\[\[)/.exec(toml)?.[0] ?? '';
   expect(entry).toMatch(/^status = "incubating"$/m);
-  expect(entry).toMatch(/^issues = \["BT-5654", "BT-5655", "BT-5876"\]$/m);
+  expect(entry).toMatch(/^issues = \["BT-5654", "BT-5655", "BT-5876", "BT-5965"\]$/m);
 });
 
 // ── BT-5636: the documented install's PATH, as docs/beamtalk-installation.md gives it ──────
