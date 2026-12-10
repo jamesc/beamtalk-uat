@@ -701,7 +701,7 @@ id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a sup
 # asdf shims (or the brew keg) first on PATH (BT-5513, fixed); J1 follows them (BT-5636). The apt route
 # is not tested: BT-5374.
 status = "incubating"
-issues = ["BT-5654", "BT-5655", "BT-5876"]
+issues = ["BT-5654", "BT-5655", "BT-5876", "BT-5965"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # ── J4 Releases (BT-5311, ADR 0154 § 6) ──────────────────────────────────
@@ -1663,6 +1663,7 @@ id = "journeys/j6-sessions.test.ts::J6 sessions: an evaluation that never ends i
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5971"]
 
 [[test]]
 id = "journeys/j6-sessions.test.ts::J6 sessions: the workspace node killed under a connected MCP client and a connected REPL: each reports it or comes back, neither hangs"
@@ -1691,6 +1692,7 @@ id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: bindings, clear, raw-
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5966"]
 
 [[test]]
 id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: an unknown :command says so, it is not a parse error"
@@ -1698,25 +1700,28 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5883: an unknown command is reported as a parse error.
-issues = ["BT-5883"]
+issues = ["BT-5883", "BT-5967"]
 
 [[test]]
 id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: remove, rename and flush-destructive ask first, change the image, and write the disk only on :flush-destructive"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5968"]
 
 [[test]]
 id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: :join shares another shell's session, and a bad id is reported"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5969"]
 
 [[test]]
 id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: every command `:help` lists has a contract test (or an exemption with a reason)"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5970"]
 
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
 # The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel that
