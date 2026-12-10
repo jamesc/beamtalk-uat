@@ -59,10 +59,10 @@ export function documentedInstall(target: TargetName, major: number): InstallSte
     case 'windows-x86_64':
       return windowsDocumentedInstall(major);
     case 'macos-x86_64':
-      // Homebrew publishes no erlang / erlang@N bottles for Intel Macs (Tier 3), so
-      // `brew install erlang@N` fails with "no bottle available!" and the docs send Intel
-      // macOS to asdf (BT-5876, jamesc/beamtalk PR #6138): the same route as Linux.
-      return asdfInstall(major);
+      // Homebrew publishes no erlang / erlang@N bottles for Intel Macs (Tier 3, BT-5876), and
+      // the docs lead with a prebuilt OTP from erlef/otp_builds (BT-5965, jamesc/beamtalk PR
+      // #6210); asdf is their slower alternative (a source build).
+      return [otpBuildsMacosInstall(major)];
     case 'linux-x86_64':
       // `apt install erlang` is older than the supported window on ubuntu-24.04
       // (ADR 0154 § 1), so J1 uses the asdf method and files the apt docs Bug.
@@ -71,7 +71,7 @@ export function documentedInstall(target: TargetName, major: number): InstallSte
 }
 
 /**
- * The documented asdf route (Linux, and Intel macOS where Homebrew has no bottles). From
+ * The documented asdf route (Linux). From
  * docs/beamtalk-installation.md (asdf >= 0.16): "Installing is not enough: select the
  * version and put the asdf shims on PATH". The shims are {@link documentedPath}.
  */
@@ -81,6 +81,35 @@ function asdfInstall(major: number): InstallStep[] {
     { cmd: 'asdf', args: ['install', 'erlang', `latest:${major}`], note: `asdf install erlang latest:${major}` },
     { cmd: 'asdf', args: ['set', '-u', 'erlang', `latest:${major}`], note: `asdf set -u erlang latest:${major}` },
   ];
+}
+
+/** Where docs/beamtalk-installation.md puts a prebuilt Intel macOS OTP: `$HOME/.erlang/otp-<version>`. */
+export const OTP_BUILDS_DIR = '.erlang';
+
+/**
+ * The documented Intel macOS route (BT-5965), as docs/beamtalk-installation.md gives it: pick
+ * the newest `OTP-<major>.x` release of erlef/otp_builds (the docs' "pick a supported
+ * OTP-<version> from the releases page", read from the repository's tags with git, so no API
+ * rate limit applies; release candidates are skipped), then
+ * `mkdir -p "$HOME/.erlang/otp-$OTP_VERSION"` and
+ * `curl -fsSL .../OTP-$OTP_VERSION-macos-amd64.tar.gz | tar xz -C "$HOME/.erlang/otp-$OTP_VERSION"`.
+ * The PATH line is {@link documentedPath}.
+ */
+function otpBuildsMacosInstall(major: number): InstallStep {
+  const script = [
+    'set -eu',
+    // Listed first, on its own: a failed `git` (network) then stops the script with its own
+    // message instead of looking like "no release of this major" through a pipe.
+    `tags=$(git ls-remote --tags --refs https://github.com/erlef/otp_builds 'OTP-${major}*') || { echo "could not list the erlef/otp_builds tags (git ls-remote failed)" >&2; exit 1; }`,
+    `v=$(printf '%s\\n' "$tags" | sed -n 's|.*refs/tags/OTP-\\(${major}\\(\\.[0-9][0-9]*\\)*\\)$|\\1|p' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n -k5,5n | tail -n 1)`,
+    `[ -n "$v" ] || { echo "no OTP ${major} release on erlef/otp_builds" >&2; exit 1; }`,
+    'echo "OTP_VERSION=$v"',
+    `d="$HOME/${OTP_BUILDS_DIR}/otp-$v"`,
+    'mkdir -p "$d"',
+    'curl -fsSL "https://github.com/erlef/otp_builds/releases/download/OTP-$v/OTP-$v-macos-amd64.tar.gz" | tar xz -C "$d"',
+    '[ -x "$d/bin/erl" ] || { echo "no bin/erl in $d after extracting the archive" >&2; exit 1; }',
+  ].join('\n');
+  return { cmd: 'sh', args: ['-c', script], note: `prebuilt OTP ${major} (newest) from erlef/otp_builds into ~/${OTP_BUILDS_DIR}/otp-<version>` };
 }
 
 /**
@@ -157,15 +186,26 @@ export type PathEntry = { dir: string } | { cmd: string; args: string[]; suffix:
 /**
  * What docs/beamtalk-installation.md puts first on PATH after {@link documentedInstall}, in
  * order (the user's shell-profile `export PATH=...` line), as data:
- *  - Linux and Intel macOS (asdf): `export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"`;
+ *  - Linux (asdf): `export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"`;
+ *  - Intel macOS (erlef/otp_builds): `export PATH="$HOME/.erlang/otp-$OTP_VERSION/bin:$PATH"`, the one
+ *    `otp-<major>.*` directory the install made;
  *  - Apple Silicon macOS: the versioned formula is keg-only: `export PATH="$(brew --prefix erlang@N)/bin:$PATH"`;
  *  - Windows: the erlang.org installer does not touch PATH; the docs add its `bin` (BT-5738).
  */
 export function documentedPath(target: TargetName, major: number, home: string, env: NodeJS.ProcessEnv = {}): PathEntry[] {
   switch (target) {
     case 'linux-x86_64':
-    case 'macos-x86_64':
       return [{ dir: join(env.ASDF_DATA_DIR || join(home, '.asdf'), 'shims') }];
+    case 'macos-x86_64':
+      // $OTP_VERSION is the version the install step chose: the one directory of this major.
+      return [
+        {
+          cmd: 'sh',
+          args: ['-c', `set -- "$HOME"/${OTP_BUILDS_DIR}/otp-${major}.*; [ $# -eq 1 ] && [ -d "$1" ] || { echo "expected one ~/${OTP_BUILDS_DIR}/otp-${major}.* directory, found: $*" >&2; exit 1; }; echo "$1"`],
+          suffix: 'bin',
+          note: `$HOME/${OTP_BUILDS_DIR}/otp-$OTP_VERSION/bin`,
+        },
+      ];
     case 'macos-arm64':
       return [{ cmd: 'brew', args: ['--prefix', `erlang@${major}`], suffix: 'bin', note: `$(brew --prefix erlang@${major})/bin` }];
     case 'windows-x86_64':
@@ -219,7 +259,7 @@ export function documentedStepClass(r: { code: number | null; stderr: string; ti
 
 /**
  * Where the documented OTP install for a target puts the `erl` a user then runs (J1,
- * BT-5450): asdf's data dir in `home` on Linux and Intel macOS (its shims or installs), Homebrew's
+ * BT-5450): asdf's data dir in `home` on Linux (its shims or installs), `~/.erlang` on Intel macOS, Homebrew's
  * prefixes on Apple Silicon macOS, and the erlang.org installer's default directory on Windows. setup-beam's OTP
  * (the runner's) is under none of them, so an `erl` found there proves the documented
  * install is the one in use.
@@ -227,8 +267,9 @@ export function documentedStepClass(r: { code: number | null; stderr: string; ti
 export function documentedErlRoots(target: TargetName, home: string, env: NodeJS.ProcessEnv = {}): string[] {
   switch (target) {
     case 'linux-x86_64':
-    case 'macos-x86_64':
       return [env.ASDF_DATA_DIR || join(home, '.asdf')];
+    case 'macos-x86_64':
+      return [join(home, OTP_BUILDS_DIR)];
     case 'macos-arm64':
       return ['/opt/homebrew', '/usr/local'];
     case 'windows-x86_64':
@@ -286,7 +327,7 @@ export function pathWithout(name: string, pathValue: string, platform: NodeJS.Pl
 
 /**
  * Directories that may hold the `bin/` of an installed OTP of `major`, newest first, from the
- * version managers a user has (mise, asdf), Homebrew's versioned formula and an explicit
+ * version managers a user has (mise, asdf), the documented prebuilt directory (`~/.erlang/otp-<version>`), Homebrew's versioned formula and an explicit
  * `BEAMTALK_UAT_OTP<major>_BIN`. Only paths that exist are returned. The caller confirms the
  * major with {@link detectOtpMajor}, so a stale name never passes for a version.
  */
@@ -305,6 +346,7 @@ export function otpBinCandidates(
       join(home, '.local', 'share', 'mise', 'installs', 'erlang'),
       '/usr/local/share/mise/installs/erlang',
       join(home, '.asdf', 'installs', 'erlang'),
+      join(home, OTP_BUILDS_DIR),
       ...(opts.extraRoots ?? []),
     ];
     for (const root of roots) {
@@ -315,8 +357,8 @@ export function otpBinCandidates(
         continue;
       }
       const versions = names
-        .filter((n) => new RegExp(`^(?:OTP-)?${major}(?:\\.\\d+)*$`).test(n))
-        .sort((a, b) => b.replace(/^OTP-/, '').localeCompare(a.replace(/^OTP-/, ''), undefined, { numeric: true }));
+        .filter((n) => new RegExp(`^(?:OTP-|otp-)?${major}(?:\\.\\d+)*$`).test(n))
+        .sort((a, b) => b.replace(/^(?:OTP|otp)-/, '').localeCompare(a.replace(/^(?:OTP|otp)-/, ''), undefined, { numeric: true }));
       for (const v of versions) {
         const bin = join(root, v, 'bin');
         if (existsSync(join(bin, 'erl'))) out.push(bin);
