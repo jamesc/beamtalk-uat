@@ -221,18 +221,21 @@ cadences = ["release", "weekly"]
 [[test]]
 id = "smoke/plumbing.test.ts::the installed bundle reports a version"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "smoke/plumbing.test.ts::the harness env is isolated from the runner"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "smoke/plumbing.test.ts::beamtalk new scaffolds a project that builds"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -245,8 +248,9 @@ blocking_set = "phase2"
 
 [[test]]
 id = "cli/build.test.ts::build -v keeps stdout empty, logging to stderr (BT-5371)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -362,6 +366,7 @@ blocking_set = "phase2"
 [[test]]
 id = "cli/fmt-corpus.test.ts::fmt on a realistic corpus keeps every comment and literal spelling, its output checks, and a second run changes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.7.0-edge+46470d6: fmt rewrites #+ as #'+' (every other step green) (BT-5781).
@@ -370,6 +375,7 @@ issues = ["BT-5781"]
 [[test]]
 id = "cli/fmt-corpus.test.ts::fmt skips a file with parse errors with a warning naming it, leaves it byte-identical, and formats the rest"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -417,8 +423,9 @@ blocking_set = "phase2"
 
 [[test]]
 id = "cli/lint.test.ts::lint --format json -v keeps stdout machine-readable (BT-5371)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -503,8 +510,9 @@ blocking_set = "phase2"
 
 [[test]]
 id = "cli/new.test.ts::a scaffolded application passes its own build and tests (BT-5370)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5370 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5370 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -575,8 +583,9 @@ blocking_set = "phase2"
 
 [[test]]
 id = "cli/type-coverage.test.ts::type-coverage --format json -v keeps stdout machine-readable (BT-5371)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -677,10 +686,11 @@ issues = ["BT-5651"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: install.sh installs the candidate, doctor is healthy, --uninstall removes it"
+status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 # Red against `latest` (v0.6.0) until https://linear.app/beamtalk/issue/BT-5375 ships: the tagged
 # release has no install.sh asset (404). Green against edge on Linux. Incubating by owner decision
 # (2026-11-30, see BT-5305).
-status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -695,12 +705,13 @@ blocking_set = "phase2"
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a supported erl"
+status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 # Incubating: the documented OTP install (brew / erlang.org installer / asdf) cannot be verified from the
 # development sandbox. gate.yml installs asdf on Linux as asdf-vm.com documents it (BT-5450). The test
 # also checks the erl on PATH is the documented install's. The docs now select the version and put the
 # asdf shims (or the brew keg) first on PATH (BT-5513, fixed); J1 follows them (BT-5636). The apt route
 # is not tested: BT-5374.
-status = "incubating"
 issues = ["BT-5654", "BT-5655", "BT-5876", "BT-5965"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -754,6 +765,7 @@ status_by_target = { windows-x86_64 = "incubating" }
 [[test]]
 id = "journeys/j4-releases.test.ts::once ping answers, rpc reaches the release's own classes (BT-5406)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 blocking_set = "phase2"
 blocking_set_targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
@@ -766,6 +778,7 @@ issues = ["BT-5695"]
 [[test]]
 id = "smoke/regressions.test.ts::BT-5283/BT-5290: x isError ifTrue: [^x] builds and tests with --warnings-as-errors"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-5283/BT-5290 regression"]
@@ -819,6 +832,7 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/j5-cluster.test.ts::J5: two farm_cluster releases: connect, named send, a class over the wire, skew on hot reload, NodeDown"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5406 (BT-5408 is the same window): `rpc` to the release's own class answers
@@ -877,49 +891,57 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/agents.test.ts::agents accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/agents.test.ts::agents check exits 1 on a drifted region, naming the file on stdout and the fix on stderr, and changes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/agents.test.ts::agents check on a fresh project says both files are current and exits 0"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/agents.test.ts::agents outside a project exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/agents.test.ts::agents refresh on a current project changes nothing; a missing file is skipped, not created"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/agents.test.ts::agents refresh restores the generated region and keeps the project notes outside the markers"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/check.test.ts::check --no-warnings together with --warnings-as-errors is a usage error (exit 2)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/check.test.ts::check -v keeps stdout empty, logging to stderr (BT-5371)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5371"]
@@ -927,180 +949,210 @@ issues = ["BT-5371"]
 [[test]]
 id = "cli/check.test.ts::check accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/check.test.ts::check fails on a syntax error: exit 1, the diagnostic on stderr, stdout empty"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/check.test.ts::check on a clean project reports on stderr only, exits 0 and emits no bytecode"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/check.test.ts::check reports a warning without failing; --no-warnings hides it; --warnings-as-errors fails on it"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/check.test.ts::check takes a single file; a missing path or an empty directory exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/clean.test.ts::clean --all removes the whole _build directory, never source"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/clean.test.ts::clean --deps also removes fetched dependency artifacts"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/clean.test.ts::clean --dry-run lists what it would remove and deletes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/clean.test.ts::clean accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/clean.test.ts::clean on a project with nothing built says so and exits 0"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/clean.test.ts::clean outside a project exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/clean.test.ts::clean removes the build output, reports it on stdout, and leaves every source alone"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doc.test.ts::doc --output writes to that directory instead"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doc.test.ts::doc --site builds the landing page and prose pages when the prose docs exist"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doc.test.ts::doc --site without the prose docs exits 1 naming what is missing, on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doc.test.ts::doc accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doc.test.ts::doc generates HTML under docs/api, reports on stdout, and leaves sources alone"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doc.test.ts::doc on a missing path exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doc.test.ts::doc takes a single source file"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doctor.test.ts::doctor --dev adds the developer toolchain checks; a missing tool exits 1 with a summary on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doctor.test.ts::doctor accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doctor.test.ts::doctor needs no project and leaves the directory untouched"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/doctor.test.ts::doctor on a healthy environment reports every check on stdout, nothing on stderr, and exits 0"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/release.test.ts::release --no-include-erts leaves the ERTS out and says what the host needs"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/release.test.ts::release --output refuses a non-empty directory it did not write: exit 1, nothing deleted"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/release.test.ts::release --upgrade-from a missing path exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/release.test.ts::release accepts -v, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/release.test.ts::release builds an OTP release and a tarball, summary on stdout, progress on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/release.test.ts::release of a library (no [application] supervisor) exits 1 saying a root supervisor is needed"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/release.test.ts::release outside a project exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1108,6 +1160,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/release.test.ts::release stages the project's and a path dependency's native modules and priv/ files into their own apps, in the release and its tarball (BT-5072)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5784"]
@@ -1116,6 +1169,7 @@ issues = ["BT-5784"]
 [[test]]
 id = "cli/release.test.ts::the release tarball, unpacked into a fresh directory, starts and answers its own and its dependency's native and priv calls over rpc (BT-5072)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5783"]
@@ -1124,48 +1178,56 @@ issues = ["BT-5783"]
 [[test]]
 id = "cli/release.test.ts::release refuses a priv/ symlink that points outside the project: exit 1 naming it, and no tarball"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/version.test.ts::version X.Y.Z sets the version in beamtalk.toml and nothing else"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/version.test.ts::version accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/version.test.ts::version bump patch, minor and major increment the right segment and reset the lower ones"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/version.test.ts::version bump with an unknown or missing part exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/version.test.ts::version outside a project exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/version.test.ts::version refuses a version that is not greater, or not X.Y.Z: exit 1, reason on stderr, file unchanged"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/version.test.ts::version with no arguments prints the current version on stdout and changes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1175,6 +1237,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/repl.test.ts::repl --ephemeral stops its detached workspace when the session ends"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5563"]
@@ -1182,6 +1245,7 @@ issues = ["BT-5563"]
 [[test]]
 id = "cli/repl.test.ts::repl --foreground evaluates an expression, exits 0 on Ctrl+D, and leaves no node behind"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5562", "BT-5753"]
@@ -1189,36 +1253,42 @@ issues = ["BT-5562", "BT-5753"]
 [[test]]
 id = "cli/repl.test.ts::repl --help prints usage and every documented option on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/repl.test.ts::repl usage errors exit 2 with the message on stderr and nothing on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/run.test.ts::run --connect without a running workspace, and run outside a project, exit 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/run.test.ts::run . starts the application as a workspace and returns 0; workspace stop ends it cleanly"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/run.test.ts::run Class main: delivers the program arguments as a List(String)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/run.test.ts::run Class selector runs the program: output on stdout, progress on stderr, exit 0, no node left"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5564"]
@@ -1226,67 +1296,78 @@ issues = ["BT-5564"]
 [[test]]
 id = "cli/run.test.ts::run accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/run.test.ts::run with an unknown selector or class exits 1 with the error on stderr and nothing on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/attach.test.ts::workspace attach --port needs a --cookie, and cannot be combined with a name"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/attach.test.ts::workspace attach accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/attach.test.ts::workspace attach connects to the running workspace and exits 0 when input ends"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/attach.test.ts::workspace attach to an unknown or stopped workspace exits 1 and does not start one"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/create.test.ts::workspace create --background starts the node and reports its port"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/create.test.ts::workspace create accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/create.test.ts::workspace create registers a stopped workspace for the project and starts no node"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/create.test.ts::workspace create rejects a bad name with exit 1, and a missing name with exit 2"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list --format json -v keeps stdout machine-readable (BT-5371)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5680"]
@@ -1294,32 +1375,37 @@ issues = ["BT-5680"]
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list --format json emits Zod-valid records that agree with the text table"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list --project . selects the current directory's project, as its absolute path does (BT-5423)"
-# BT-5423 (rule 4): `--project .` is the current directory's project. BT-5514.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# BT-5423 (rule 4): `--project .` is the current directory's project. BT-5514.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list rejects an unknown --format with exit 2 and a usage error on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list rejects an unknown --status with exit 2 like any other usage error (BT-5395)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5395 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5395 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5395"]
@@ -1327,25 +1413,29 @@ issues = ["BT-5395"]
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list shows running and stopped workspaces, with counts, and filters by --status and --project"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list with none says so on stdout and exits 0; --format json is an empty array"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --follow streams until it is stopped, and --level rejects an unknown level"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --level error drops lower-severity lines without --log-format (BT-5392)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5392 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5392 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5392"]
@@ -1353,18 +1443,21 @@ issues = ["BT-5392"]
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --path prints the log file path, and the file exists"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs prints the workspace log on stdout, nothing on stderr, and changes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5507"]
@@ -1372,6 +1465,7 @@ issues = ["BT-5507"]
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs with a --log-format json --level filter drops lower-severity lines"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5507"]
@@ -1379,115 +1473,134 @@ issues = ["BT-5507"]
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs with no workspace for the directory, or an unknown name, exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune --dry-run lists stopped workspaces and removes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune --project only prunes workspaces whose project matches"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune --project . prunes the current directory's project and no other (BT-5423)"
-# BT-5423 (rule 4): `--project .` is the current directory's project. BT-5514.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# BT-5423 (rule 4): `--project .` is the current directory's project. BT-5514.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune removes stopped workspaces' state and leaves a running one alone"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/prune.test.ts::workspace prune with nothing stopped says so on stdout and exits 0"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/status.test.ts::workspace status accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/status.test.ts::workspace status of a running workspace prints its details on stdout and exits 0"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/status.test.ts::workspace status of a stopped workspace says so, without a node, port or PID"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/status.test.ts::workspace status of an unknown workspace exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/stop.test.ts::workspace stop --force stops without a graceful shutdown, still leaving nothing behind"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/stop.test.ts::workspace stop accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/stop.test.ts::workspace stop on a stopped, unknown or ambiguous target exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/stop.test.ts::workspace stop stops a running workspace, reports on stdout, leaves no process, keeps its state"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/stop.test.ts::workspace stop with no name stops the current project's workspace"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/transcript.test.ts::workspace transcript accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/transcript.test.ts::workspace transcript of an unknown workspace exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/workspace/transcript.test.ts::workspace transcript stays connected to a running workspace until it is stopped"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1496,6 +1609,7 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/j10-workspaces.test.ts::J10: a named workspace across shells, from create to prune"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5401 (a crashed workspace reads the same as a stopped one). BT-5397 was the
@@ -1505,6 +1619,7 @@ issues = ["BT-5702", "BT-5752"]
 [[test]]
 id = "journeys/j10-workspaces.test.ts::J10: workspace create works straight after workspace stop"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5398: stop returns before the node is gone, so an immediate create fails.
@@ -1514,6 +1629,7 @@ issues = ["BT-5398"]
 [[test]]
 id = "journeys/j2-lifecycle.test.ts::J2: build --escript packages a file that runs with no beamtalk on PATH"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1525,18 +1641,21 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/j1-install.test.ts::J1: installing twice into the same prefix leaves one healthy install"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: a --prefix containing a space installs and works"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: a --prefix without write permission fails with a clear error"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5751"]
@@ -1544,12 +1663,14 @@ issues = ["BT-5751"]
 [[test]]
 id = "journeys/j1-install.test.ts::J1: with two OTPs on PATH, doctor names the one in use"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: OTP 27 on PATH gives a structured error from doctor and build"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1560,12 +1681,14 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: REPL :sync hot-reloads an edited class into the same running actor, which keeps its state"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: an agent evaluates, saves a method, tests it and flushes it to disk over MCP (official SDK)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Expected red on windows-x86_64 until BT-5376: `beamtalk-mcp --start` does not return to a
@@ -1575,6 +1698,7 @@ issues = ["BT-5664"]
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: the MCP test tool returns its results as structured content"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5410: `test` puts its JSON in the text content only.
@@ -1583,6 +1707,7 @@ issues = ["BT-5410", "BT-5665"]
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: MCP test on a test file that does not exist is an error, not a green run of nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5412: a missing test file answers a green run of 0 tests.
@@ -1591,18 +1716,21 @@ issues = ["BT-5412", "BT-5666"]
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: the LSP in workspace mode reports a type error, hovers, completes, outlines and goes to a dependency's definition"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: the LSP without a workspace (AST mode) hovers, completes, outlines and goes to a definition in the project"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: the LSP exits on the exit notification after shutdown, as the protocol says"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5413: it exits only when its stdin closes.
@@ -1613,18 +1741,21 @@ issues = ["BT-5413"]
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: introspection (describe, classes, packages, actors, docs, complete, diagnostics, codegen)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: code mutation (precheck, try, save_class, load_file, reload, rename, remove, unload, changes)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: the precheck_method error for a body that does not parse is a message, not an Erlang term"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5882: the error is a raw Erlang term.
@@ -1633,6 +1764,7 @@ issues = ["BT-5882"]
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: the reload_class error for a class whose source file is gone is a message, not an Erlang term"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5882: the error is a raw Erlang term.
@@ -1641,18 +1773,21 @@ issues = ["BT-5882"]
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: tracing (enable, get, export, disable)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: interrupt stops an evaluation that does not end, and the session still answers"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: every tool the server lists has a contract test (or an exemption with a reason)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1668,12 +1803,14 @@ issues = ["BT-5971"]
 [[test]]
 id = "journeys/j6-sessions.test.ts::J6 sessions: the workspace node killed under a connected MCP client and a connected REPL: each reports it or comes back, neither hangs"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-sessions.test.ts::J6 sessions: 50 MCP sessions opened and closed leave the workspace's session count where it was"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5884: every closed MCP session stays registered in the workspace.
@@ -1682,6 +1819,7 @@ issues = ["BT-5884"]
 [[test]]
 id = "journeys/j6-sessions.test.ts::J6 sessions: 50 REPL connections opened and closed leave the workspace's session count where it was"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1690,6 +1828,7 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: bindings, clear, raw-mfa, show-codegen, interrupt, changes, dirty, recheck, flush, test, unload, help"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5966"]
@@ -1697,6 +1836,7 @@ issues = ["BT-5966"]
 [[test]]
 id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: an unknown :command says so, it is not a parse error"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5883: an unknown command is reported as a parse error.
@@ -1705,6 +1845,7 @@ issues = ["BT-5883", "BT-5967"]
 [[test]]
 id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: remove, rename and flush-destructive ask first, change the image, and write the disk only on :flush-destructive"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5968"]
@@ -1712,6 +1853,7 @@ issues = ["BT-5968"]
 [[test]]
 id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: :join shares another shell's session, and a bad id is reported"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5969"]
@@ -1719,6 +1861,7 @@ issues = ["BT-5969"]
 [[test]]
 id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: every command `:help` lists has a contract test (or an exemption with a reason)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5970"]
@@ -1740,66 +1883,77 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/errors.test.ts::errors: a manifest that is not TOML is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: a manifest without a version is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: check of a file that does not exist is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: fmt of a file that does not exist is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: test of a file that does not exist is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: a syntax error is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: a syntax error in a path dependency is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: a bad value for --format is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: an unknown flag is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: a corrupt beamtalk.lock is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/errors.test.ts::errors: no Erlang runtime on PATH is reported in the toolchain's own words"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1808,24 +1962,28 @@ otp = ["min", "max"]
 [[test]]
 id = "editors/lsp.test.ts::LSP: a file changed on disk (didChangeWatchedFiles) updates the diagnostics of a dependent open file"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "editors/lsp.test.ts::LSP: a file deleted on disk (didChangeWatchedFiles) takes its classes out of the resolution of other files"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "editors/lsp.test.ts::LSP: rename of a class used in three files edits every reference, the project still builds, nothing outside it is edited"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "editors/lsp.test.ts::LSP: rename of a selector edits its definition, the override in a subclass and every send, the project still builds"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 # red until BT-5879: the rename skips the override and the sends
@@ -1834,6 +1992,7 @@ issues = ["BT-5879"]
 [[test]]
 id = "editors/lsp.test.ts::LSP: rename of a protocol named in uses: clauses edits the definition and every clause, the project still builds"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 # red until BT-5881: build does not find a protocol in another file
@@ -1842,12 +2001,14 @@ issues = ["BT-5881"]
 [[test]]
 id = "editors/lsp.test.ts::LSP: references returns each use of a class once, at its exact range"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "editors/lsp.test.ts::LSP: rangeFormatting over one method leaves every line outside the range byte-identical"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 # red until BT-5880: a range edit reformats lines outside the range
@@ -1856,12 +2017,14 @@ issues = ["BT-5880"]
 [[test]]
 id = "editors/lsp.test.ts::LSP: formatting a file with a syntax error answers no edits, and a clean file formats like fmt"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "editors/lsp.test.ts::LSP: a file that makes the analyser fail leaves the server serving the other files"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1871,43 +2034,50 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/deps/add.test.ts::deps add --git --tag clones the repository, writes the dependency and pins it in beamtalk.lock"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/add.test.ts::deps add --git with --branch or --rev pins the branch head or that exact commit"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/add.test.ts::deps add --path writes a path dependency to beamtalk.toml and nothing else"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/add.test.ts::deps add NAME resolves a registry dependency through the local registry, latest or --version"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/add.test.ts::deps add accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/add.test.ts::deps add refuses a duplicate, a missing path and a bad tag with exit 1, leaving beamtalk.toml unchanged"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/add.test.ts::deps add refuses a name that differs from the package's own name and writes nothing (BT-5399)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5399 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5399 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5399"]
@@ -1915,60 +2085,70 @@ issues = ["BT-5399"]
 [[test]]
 id = "cli/deps/add.test.ts::deps add rejects flag combinations that make no sense with exit 2, and a missing manifest with exit 1"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/list.test.ts::deps list accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/list.test.ts::deps list outside a project exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/list.test.ts::deps list shows a path, a git and a registry dependency with their sources and pins, and changes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/list.test.ts::deps list with no dependencies says so on stdout and exits 0"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/update.test.ts::deps update NAME re-pins only that dependency in the lock"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/update.test.ts::deps update accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/update.test.ts::deps update advances a branch dependency to its new head, rewrites only the lock, and then reports up to date"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/update.test.ts::deps update of an unknown dependency exits 1; outside a project exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/deps/update.test.ts::deps update with nothing to update says so on stdout and exits 0"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1976,6 +2156,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/deps/update.test.ts::a diamond of git dependencies (app to B and C, both to D at one tag) locks D once, through build and deps update"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1983,6 +2164,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/deps/update.test.ts::two git dependencies that need D at different tags: build and deps update fail naming both requesters, and write no lock"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1990,49 +2172,57 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/deps/update.test.ts::a cycle through two git dependencies is refused, and the error names the cycle"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/generate/native.test.ts::generate native on a class without native:, or a class with no source file, exits 1 and writes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/generate/native.test.ts::generate native refuses to overwrite an existing file unless --force"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/generate/native.test.ts::generate native with no class name is a usage error (exit 2); -v, -vv and --help work"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/generate/native.test.ts::generate native writes a gen_server skeleton with a clause per delegate method, and reports it on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/generate/stubs.test.ts::generate stubs --native-dir reads a project's own compiled .beam files"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/generate/stubs.test.ts::generate stubs -o writes to that directory instead"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/generate/stubs.test.ts::generate stubs -v keeps stdout empty, logging to stderr (BT-5371)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5371"]
@@ -2040,73 +2230,85 @@ issues = ["BT-5371"]
 [[test]]
 id = "cli/generate/stubs.test.ts::generate stubs accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/generate/stubs.test.ts::generate stubs for OTP modules writes one .bt per module under stubs/ and reports on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/generate/stubs.test.ts::generate stubs with no modules, an unknown module or a missing --native-dir exits 1 and writes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/publish.test.ts::publish --dry-run prints the tag and the index entry and changes nothing anywhere"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/publish.test.ts::publish accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/publish.test.ts::publish of an already published version exits 1 saying to bump it, and changes nothing more"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/publish.test.ts::publish tags the version, pushes the tag to origin and writes the registry index entry"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/publish.test.ts::publish with uncommitted changes exits 1 naming them, and creates no tag and no entry"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/publish.test.ts::publish without an origin remote, or outside a project, exits 1 with the reason on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/registry/site.test.ts::registry site accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/registry/site.test.ts::registry site needs --index and --output: a missing one is a usage error (exit 2)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/registry/site.test.ts::registry site on a directory that is not an index exits 1 with the reason on stderr and writes nothing (BT-5400)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5400 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5400 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5400"]
@@ -2114,43 +2316,50 @@ issues = ["BT-5400"]
 [[test]]
 id = "cli/registry/site.test.ts::registry site on an empty index renders a site for 0 packages; rendering twice gives the same files"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/registry/site.test.ts::registry site renders an index page and a page per package, reporting on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/test.test.ts::test --no-warnings with --warnings-as-errors is a usage error (exit 2)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/test.test.ts::test --warnings-as-errors fails the build on a warning; --no-warnings hides it"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/test.test.ts::test -j 1 runs sequentially and gives the same result"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/test.test.ts::test -q hides the per-class lines of passing tests but keeps the summary"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/test.test.ts::test -v keeps tracing off stdout, which carries only the report (BT-5371)"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5371"]
@@ -2158,30 +2367,35 @@ issues = ["BT-5371"]
 [[test]]
 id = "cli/test.test.ts::test accepts -v and -vv, and --help prints usage on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/test.test.ts::test builds first: a compile error exits 1 with the diagnostic on stderr and runs nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/test.test.ts::test runs the BUnit classes: per-class report and summary on stdout, exit 0, sources untouched"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/test.test.ts::test takes a single test file or a directory; an empty directory finds no tests; a missing path exits 1"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/test.test.ts::test with a failing test exits 1: the class counts on stdout, the failure, its message and the summary on stderr"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -2237,6 +2451,7 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/dependencies.test.ts::a path dependency whose manifest has unknown keys builds, with one warning per key naming the dependency's manifest"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5785"]
@@ -2245,6 +2460,7 @@ issues = ["BT-5785"]
 [[test]]
 id = "journeys/dependencies.test.ts::a native dependency constraint with a 4-segment hex version is accepted; five segments are refused, naming the limit"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -2252,6 +2468,7 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/dependencies.test.ts::two dependencies defining the same class name: using it is an error naming both packages, never a silent pick"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5897"]
@@ -2260,6 +2477,7 @@ issues = ["BT-5897"]
 [[test]]
 id = "journeys/dependencies.test.ts::a dependency class with the same name as a project class is a named clash, never a silent override"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5786"]
@@ -2268,6 +2486,7 @@ issues = ["BT-5786"]
 [[test]]
 id = "journeys/dependencies.test.ts::a cycle of path dependencies is refused, and the error names the cycle"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -2275,6 +2494,7 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/dependencies.test.ts::an error in a dependency's source is reported against the dependency's file, not the project's"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -2282,6 +2502,7 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/paths.test.ts::new, build, test, release and the launcher all work in a directory named \"my dir (1)\""
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -2295,6 +2516,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/path-traversal.test.ts::new ../escape: a path as a project name is refused, and nothing is created anywhere"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2335,6 +2557,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/path-traversal.test.ts::--upgrade-from a release tarball with ../, absolute or symlinked members is refused, and nothing lands outside"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2342,6 +2565,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/path-traversal.test.ts::release --output refuses ~, /, the project root and src/, and leaves them untouched"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2350,6 +2574,7 @@ issues = ["BT-5674"]
 [[test]]
 id = "adversarial/injection.test.ts::launcher rpc and eval pass shell and cmd.exe metacharacters through verbatim and run nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2359,6 +2584,7 @@ issues = ["BT-5560"]
 [[test]]
 id = "adversarial/injection.test.ts::project names with ;, spaces or quotes are refused by new, build and release, and run nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2487,6 +2713,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/signals.test.ts::SIGTERM during build: it exits promptly, leaves no process or lock behind, and the next build equals a clean one"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2495,6 +2722,7 @@ notes = ["Windows: a process kill (taskkill /F), ADR 0154 § 7"]
 [[test]]
 id = "adversarial/signals.test.ts::SIGKILL during release at its swap: the output is old, new or journalled, and the next release recovers it"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2502,6 +2730,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/signals.test.ts::SIGTERM during an MCP flush: the source file is the old one or the new one, never part of each"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red (intermittently: it depends where the SIGTERM lands) on 0.6.0-edge+4ca00b3: an interrupted
@@ -2511,6 +2740,7 @@ issues = ["BT-5409", "BT-5878"]
 [[test]]
 id = "adversarial/locks.test.ts::a SIGKILLed build lock holder: the next build proceeds within 5 s"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2518,6 +2748,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/locks.test.ts::concurrent builds of one project: the second waits, both succeed, and the output is a clean build's"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2525,6 +2756,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/locks.test.ts::two releases on one --output serialise, and the output is one complete release"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2541,6 +2773,7 @@ notes = ["0.6.0-edge+4ca00b3's LSP does not read the registry; it runs beside th
 [[test]]
 id = "adversarial/locks.test.ts::build, test and check started together on one project, twice: all succeed, and the output is a clean sequential build's"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5813"]
@@ -2558,6 +2791,7 @@ otp = ["min", "max"]
 [[test]]
 id = "adversarial/injection.test.ts::beamtalk-mcp --start runs its own bundle's beamtalk, not one earlier on PATH (BT-5411)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-5411 regression: a beamtalk earlier on PATH must not be the one beamtalk-mcp --start runs"]
@@ -2566,6 +2800,7 @@ issues = ["BT-5651"]
 [[test]]
 id = "adversarial/concurrency.test.ts:::sync while 4 senders drive 10k msg/s: no message lost, no crash, every reply from the old or the new method"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2575,6 +2810,7 @@ issues = ["BT-5484", "BT-5701"]
 [[test]]
 id = "adversarial/concurrency.test.ts::five MCP sessions save_method one class at once: every save lands, and the flush output holds them all and compiles"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: ~1 in 4 concurrent saves fail "not_purged" and are lost (BT-5415).
@@ -2583,6 +2819,7 @@ issues = ["BT-5651"]
 [[test]]
 id = "adversarial/exhaustion.test.ts::100 MB to Transcript: a bounded, explained error, and the workspace keeps answering"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: no bound or notice; it answers done (BT-5418).
@@ -2591,12 +2828,14 @@ issues = ["BT-5651"]
 [[test]]
 id = "adversarial/exhaustion.test.ts::a 50 MB MCP result: a bounded, explained error, and the server keeps answering"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "adversarial/exhaustion.test.ts::recursion 100 million deep: a bounded, explained error, and the workspace keeps answering"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.6.0-edge+4ca00b3: no heap or depth limit; ~2.4 GB RSS (BT-5418).
@@ -2605,6 +2844,7 @@ issues = ["BT-5651"]
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt beamtalk.lock: a structured error with a hint"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2614,6 +2854,7 @@ issues = ["BT-5416"]
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt .beam in _build: the next build notices and rebuilds it"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2623,6 +2864,7 @@ issues = ["BT-5417"]
 [[test]]
 id = "adversarial/exhaustion.test.ts::a corrupt workspace metadata.json: list warns with a hint, status refuses with a hint, run . recovers"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.7.0-edge+46470d6: `workspace list` says "No workspaces found." without a word about the
@@ -2632,6 +2874,7 @@ issues = ["BT-5787"]
 [[test]]
 id = "adversarial/exhaustion.test.ts::a read-only project: build gives a structured error with a hint, and changes nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2652,6 +2895,7 @@ issues = ["BT-5416"]
 [[test]]
 id = "adversarial/hostile-source.test.ts::20,000 nested ( ): build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779).
@@ -2660,6 +2904,7 @@ issues = ["BT-5779"]
 [[test]]
 id = "adversarial/hostile-source.test.ts::20,000 nested [ ] blocks: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779).
@@ -2668,36 +2913,42 @@ issues = ["BT-5779"]
 [[test]]
 id = "adversarial/hostile-source.test.ts::20,000 nested { } tuples: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "adversarial/hostile-source.test.ts::20,000 nested #( ) list literals: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "adversarial/hostile-source.test.ts::20,000 nested #[ ] literals: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "adversarial/hostile-source.test.ts::a 20,000-term ** chain: build, check and lint fail with a located diagnostic, fmt skips it, all by exit code and in bounded time"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "adversarial/hostile-source.test.ts::the LSP on each deeply nested file: hover is answered, the next request too, and the server stays up"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "adversarial/hostile-source.test.ts::MCP load_file and evaluate on deeply nested source: an explained tool error, and the workspace still answers 1 + 1"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.7.0-edge+46470d6: evaluate of over ~5 KB drops the REPL WebSocket, unexplained (BT-5780).
@@ -2706,12 +2957,14 @@ issues = ["BT-5780"]
 [[test]]
 id = "adversarial/hostile-source.test.ts::an unterminated string on line 3: build reports one error at line 3, not a cascade, and the LSP outline still lists the methods after it"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "adversarial/hostile-source.test.ts::a /* on line 3: build reports one error at line 3, not a cascade, and the LSP outline still lists the methods after it"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.7.0-edge+46470d6: the LSP outline loses every method after the /* (BT-5782).
@@ -2841,12 +3094,14 @@ status = "incubating"
 [[test]]
 id = "adversarial/mcp-paths.test.ts::MCP file tools refuse a path outside the project (.., absolute, through a symlink, a dangling symlink), and touch nothing there"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "adversarial/mcp-paths.test.ts::MCP started in a directory with no project marker (the home directory) refuses to serve file tools"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5893", "BT-5898"]
