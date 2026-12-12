@@ -811,6 +811,7 @@ status = "advisory"
 advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking, and a new warning never blocks"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-6104"]
 
 # ── J5 Two-node cluster (BT-5324, ADR 0154 § 6) ───────────────────────────
 # Two deploys of fixtures/farm_cluster: connect, named send, a class reference over the wire,
