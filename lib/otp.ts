@@ -83,16 +83,16 @@ function asdfInstall(major: number): InstallStep[] {
   ];
 }
 
-/** Where docs/beamtalk-installation.md puts a prebuilt Intel macOS OTP: `$HOME/.erlang/otp-<version>`. */
-export const OTP_BUILDS_DIR = '.erlang';
+/** Where docs/beamtalk-installation.md puts a prebuilt Intel macOS OTP: `$HOME/.otp/otp-<version>`. */
+export const OTP_BUILDS_DIR = '.otp';
 
 /**
  * The documented Intel macOS route (BT-5965), as docs/beamtalk-installation.md gives it: pick
  * the newest `OTP-<major>.x` release of erlef/otp_builds (the docs' "pick a supported
  * OTP-<version> from the releases page", read from the repository's tags with git, so no API
  * rate limit applies; release candidates are skipped), then
- * `mkdir -p "$HOME/.erlang/otp-$OTP_VERSION"` and
- * `curl -fsSL .../OTP-$OTP_VERSION-macos-amd64.tar.gz | tar xz -C "$HOME/.erlang/otp-$OTP_VERSION"`.
+ * `mkdir -p "$HOME/.otp/otp-$OTP_VERSION"` and
+ * `curl -fsSL .../OTP-$OTP_VERSION-macos-amd64.tar.gz | tar xz -C "$HOME/.otp/otp-$OTP_VERSION"`.
  * The PATH line is {@link documentedPath}.
  */
 function otpBuildsMacosInstall(major: number): InstallStep {
@@ -187,7 +187,7 @@ export type PathEntry = { dir: string } | { cmd: string; args: string[]; suffix:
  * What docs/beamtalk-installation.md puts first on PATH after {@link documentedInstall}, in
  * order (the user's shell-profile `export PATH=...` line), as data:
  *  - Linux (asdf): `export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"`;
- *  - Intel macOS (erlef/otp_builds): `export PATH="$HOME/.erlang/otp-$OTP_VERSION/bin:$PATH"`, the one
+ *  - Intel macOS (erlef/otp_builds): `export PATH="$HOME/.otp/otp-$OTP_VERSION/bin:$PATH"`, the one
  *    `otp-<major>.*` directory the install made;
  *  - Apple Silicon macOS: the versioned formula is keg-only: `export PATH="$(brew --prefix erlang@N)/bin:$PATH"`;
  *  - Windows: the erlang.org installer does not touch PATH; the docs add its `bin` (BT-5738).
@@ -259,7 +259,7 @@ export function documentedStepClass(r: { code: number | null; stderr: string; ti
 
 /**
  * Where the documented OTP install for a target puts the `erl` a user then runs (J1,
- * BT-5450): asdf's data dir in `home` on Linux (its shims or installs), `~/.erlang` on Intel macOS, Homebrew's
+ * BT-5450): asdf's data dir in `home` on Linux (its shims or installs), `~/.otp` on Intel macOS, Homebrew's
  * prefixes on Apple Silicon macOS, and the erlang.org installer's default directory on Windows. setup-beam's OTP
  * (the runner's) is under none of them, so an `erl` found there proves the documented
  * install is the one in use.
@@ -327,7 +327,7 @@ export function pathWithout(name: string, pathValue: string, platform: NodeJS.Pl
 
 /**
  * Directories that may hold the `bin/` of an installed OTP of `major`, newest first, from the
- * version managers a user has (mise, asdf), the documented prebuilt directory (`~/.erlang/otp-<version>`), Homebrew's versioned formula and an explicit
+ * version managers a user has (mise, asdf), the documented prebuilt directory (`~/.otp/otp-<version>`), Homebrew's versioned formula and an explicit
  * `BEAMTALK_UAT_OTP<major>_BIN`. Only paths that exist are returned. The caller confirms the
  * major with {@link detectOtpMajor}, so a stale name never passes for a version.
  */
