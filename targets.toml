@@ -3010,3 +3010,11 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6121: BT-6049 gap G8, cli_release.rs row 27"]
+
+# BT-6125 (uat gap G12, BT-6049): the release launcher scripts.
+[[test]]
+id = "journeys/j4-launcher-scripts.test.ts::release launcher scripts: mode 0755, every verb offered, no build path (BT-6125)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6125: bin/<name> is 0755 (Unix only), both launchers offer foreground/stop/ping/remote_console/eval/rpc/version, neither contains the build path; in-repo cli_release.rs row 14 counterpart"]
