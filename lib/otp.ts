@@ -137,9 +137,13 @@ export function windowsInstallerLink(page: string, major: number): string | unde
 /** `text` as a PowerShell single-quoted string. */
 const psQuote = (text: string) => `'${text.replace(/'/g, "''")}'`;
 
-/** Run `script` in Windows PowerShell, passed as -EncodedCommand so no quoting can mangle it. */
-function powershell(script: string, note: string): InstallStep {
-  return { cmd: 'powershell', args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], note };
+/**
+ * Run `script` in Windows PowerShell, passed as -EncodedCommand so no quoting can mangle it.
+ * `-OutputFormat Text` keeps redirected streams plain text instead of CLIXML (BT-6145);
+ * lib/proc.ts `run` decodes any CLIXML that still comes out.
+ */
+export function powershell(script: string, note: string): InstallStep {
+  return { cmd: 'powershell', args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'), '-OutputFormat', 'Text'], note };
 }
 
 /**
