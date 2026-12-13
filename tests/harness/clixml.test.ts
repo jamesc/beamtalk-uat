@@ -1,3 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+//
 // BT-6145: a failing PowerShell step reports its error message, not `#< CLIXML`. Hermetic: no Windows.
 import { expect, test } from '@playwright/test';
 import { documentedInstall, powershell } from '../../lib/otp.ts';
@@ -22,6 +25,8 @@ test('decodeClixml turns a CLIXML error stream into the plain message first (BT-
 test('decodeClixml leaves plain text alone', () => {
   expect(decodeClixml('plain\nerror')).toBe('plain\nerror');
   expect(decodeClixml('')).toBe('');
+  // A CLIXML stream with no closed text record (cut off by a kill) keeps the raw text.
+  expect(decodeClixml('#< CLIXML\n<Objs><S S="Error">trunc')).toBe('#< CLIXML\n<Objs><S S="Error">trunc');
 });
 
 test('PowerShell steps ask for plain-text output and keep the encoded script (BT-6145)', () => {

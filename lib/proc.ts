@@ -79,7 +79,8 @@ export function decodeClixml(text: string): string {
       .replace(/&apos;/g, "'")
       .replace(/&amp;/g, '&');
   const parts = [...text.matchAll(/<S S="(?:Error|Warning|Verbose|Debug)">([\s\S]*?)<\/S>/g)].map((m) => unescape(m[1]!));
-  return parts.join('').replace(/\r\n/g, '\n');
+  // No record matched (truncated by a kill, or a shape not recognised): keep the raw text.
+  return parts.length ? parts.join('').replace(/\r\n/g, '\n') : text;
 }
 
 export const isPowerShell = (cmd: string) => /(^|[\\/])(powershell|pwsh)(\.exe)?$/i.test(cmd);
