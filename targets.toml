@@ -785,6 +785,14 @@ otp = ["min", "max"]
 notes = ["BT-5406 regression: an operator's start; until ping; rpc must not see Unknown class"]
 issues = ["BT-5695"]
 
+# BT-6130 (gap G17 of BT-6049): the --output refusal reason stays whole at a long project path. Not @fast.
+[[test]]
+id = "journeys/j4-output-long-path.test.ts::release --output refuses a non-empty directory it did not write, in one piece at a long path"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6130: BT-6049 gap G17, cli_release.rs row 1 (refusal reason unwrapped at a long path)"]
+
 # BT-6117 (gap G4 of BT-6049): a release built with --no-include-erts boots on the host OTP and
 # refuses a host OTP outside the range its beamtalk-provenance.json records.
 [[test]]
