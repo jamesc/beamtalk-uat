@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A unit of work. A Value, so it crosses the node boundary by copy (ADR 0126 § 5.1).
+Value subclass: Job
+  field: id :: Integer = 0
+  field: n :: Integer = 0
+
+  square => self.n * self.n

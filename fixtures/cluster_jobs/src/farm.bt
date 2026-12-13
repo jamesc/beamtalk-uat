@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Hands jobs to workers round-robin and survives a worker's node dying mid-call: a sync send
+/// to an actor on a vanished node raises `node_down` (ADR 0126 § 6); only that kind drops the
+/// worker, and the job runs again on a survivor. Any other error is passed on.
+Actor subclass: Farm
+  state: live = #()
+  state: results = #()
+  state: lost = #()
+
+  useWorkers: workers => self.live := workers
+
+  /// Run every job; the job whose id is `killId` is sent as a call that halts its worker's node.
+  runAll: jobs killAt: killId =>
+    jobs do: [:j |
+      self.results := self.results add: (self runOne: j killAt: killId)
+    ]
+    self.results
+
+  runOne: job killAt: killId =>
+    self.live isEmpty ifTrue: [self error: "Farm: no live workers left"]
+    worker := self.live at: ((job id - 1) % self.live size) + 1
+    outcome := [
+      job id =:= killId ifTrue: [
+        worker dieMidCall: job
+      ] ifFalse: [worker process: job]
+    ] on: Error do: [:e | e kind =:= #node_down ifTrue: [e] ifFalse: [e pass]]
+    (outcome isKindOf: JobResult)
+      ifTrue: [outcome]
+      ifFalse: [
+        self.lost := self.lost add: outcome kind
+        self.live := self.live reject: [:w | w =:= worker]
+        self runOne: job killAt: 0
+      ]
+
+  lost => self.lost
+
+  liveCount => self.live size

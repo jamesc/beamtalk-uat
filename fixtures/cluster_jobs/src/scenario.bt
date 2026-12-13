@@ -1,0 +1,101 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The coordinator's entry points, for the launcher's `rpc "Scenario <selector> <node> <node>"`.
+/// `rpc` hands a keyword selector its arguments as one list of binaries (`argv`): the first two
+/// are the full names of worker 1 and worker 2. Each entry point checks one behaviour of
+/// ADR 0126 and answers the facts the journey asserts on.
+Object subclass: Scenario
+
+  class nodeAt: argv index: i => (Node named: (argv at: i) asString unwrap asAtom) unwrap
+
+  /// The `#crunch` worker on worker `i`.
+  class crunch: argv index: i => (Worker named: #crunch on: (self nodeAt: argv index: i)) unwrap
+
+  class whoami => Node current name
+
+  class connected => Node connected collect: [:n | n name]
+
+  class events => Monitor current seen
+
+  /// Phase 1: a Node reference touches no network; connect reaches both workers.
+  class lazy: argv => (self nodeAt: argv index: 1) isConnected
+
+  class connect: argv =>
+    ((self nodeAt: argv index: 1) connect isOk) and: [(self nodeAt: argv index: 2) connect isOk]
+
+  /// Phase 2: remote spawn and lookup. A named worker per node; the names are per node.
+  class spawnNamed: argv =>
+    a1 := (Worker spawnAs: #crunch on: (self nodeAt: argv index: 1)) unwrap
+    a2 := (Worker spawnAs: #crunch on: (self nodeAt: argv index: 2)) unwrap
+    #(a1 isRemote, a1 where, a2 where)
+
+  class lookup: argv => (self crunch: argv index: 1) where
+
+  class lookupUnknown: argv => (Worker named: #nope on: (self nodeAt: argv index: 1)) isError
+
+  class spawnTwice: argv => (Worker spawnAs: #crunch on: (self nodeAt: argv index: 1)) isError
+
+  class spawnLabelled: argv =>
+    (Worker spawnWith: #{#label => "second"} on: (self nodeAt: argv index: 2)) unwrap label
+
+  class registered: argv => (Actor allRegisteredOn: (self nodeAt: argv index: 1)) unwrap size >= 1
+
+  /// Phase 3: a sync send answers a JobResult Value; it ran on the worker that was asked.
+  class process: argv =>
+    r := (self crunch: argv index: 1) process: (Job id: 1 n: 6)
+    #(r jobId, r value, r node)
+
+  /// A Value that crossed the wire equals one built locally.
+  class valueEquals: argv =>
+    r := (self crunch: argv index: 1) process: (Job id: 1 n: 6)
+    r =:= (JobResult jobId: 1 value: 36 node: (self nodeAt: argv index: 1) name)
+
+  /// Two casts to worker 2, then the notes it holds, in the order they arrived.
+  class casts: argv =>
+    a := self crunch: argv index: 2
+    a note: "hello"!
+    a note: "world"!
+    a notes
+
+  class done: argv => (self crunch: argv index: 2) done
+
+  /// Phase 4: a remote async send is refused at once. No Beamtalk syntax reaches it, so this
+  /// calls the runtime's entry point through FFI, as ADR 0126's amendment (BT-4989) describes.
+  class remoteAsync: argv =>
+    remote := self crunch: argv index: 1
+    future := (Erlang beamtalk_future) new
+    futurePid := (Erlang beamtalk_future) pid: future
+    [
+      (Erlang beamtalk_actor)
+        async_send: remote pid
+        with: #process:
+        with: #((Job id: 1 n: 1))
+        with: futurePid
+      #accepted
+    ] on: Error do: [:e | e kind]
+
+  /// Phase 5: a cluster-wide name registered here is found from a worker's own node.
+  class startLedger => (Ledger spawnAs: #ledger scope: #global) unwrap size
+
+  class ledgerFound => (Ledger named: #ledger scope: #global) isOk
+
+  class ledgerAgain => (Ledger spawnAs: #ledger scope: #global) isError
+
+  class reportFromWorker: argv =>
+    r := (self crunch: argv index: 1) process: (Job id: 1 n: 6)
+    (self crunch: argv index: 1) reportToLedger: r
+
+  class ledgerSize => ((Ledger named: #ledger scope: #global) unwrap) size
+
+  /// Phase 6: shape skew against both workers (identical builds: none).
+  class shapeSkew: argv =>
+    #((self nodeAt: argv index: 1) shapeSkew unwrap, (self nodeAt: argv index: 2) shapeSkew unwrap)
+
+  /// Phase 7: six jobs over both workers; the fourth halts its worker's node mid-call.
+  class farmOut: argv =>
+    jobs := (1 to: 6) collect: [:i | Job id: i n: i]
+    farm := Farm spawn
+    farm useWorkers: #((self crunch: argv index: 1), (self crunch: argv index: 2))
+    results := farm runAll: jobs killAt: 4
+    #(results size, (results collect: [:r | r value]), (results collect: [:r | r node]), farm lost, farm liveCount)
