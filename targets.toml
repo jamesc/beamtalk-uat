@@ -785,6 +785,14 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6117: BT-6049 gap G4, cli_release.rs row 22"]
 
+# BT-6119 (uat gap G6, BT-6049): a strip-beams release drops debug_info but keeps __beamtalk_meta/0.
+[[test]]
+id = "journeys/j4-strip-beams.test.ts::strip-beams = true drops debug_info from every beam but keeps __beamtalk_meta/0 on the class beams (BT-6119)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6119: BT-6049 gap G6, cli_release.rs row 10"]
+
 # BT-6114 (uat gap G1, BT-6049): the launcher's rpc and eval deliver the argument byte for byte.
 [[test]]
 id = "journeys/j4-launcher-args.test.ts::launcher rpc and eval deliver parentheses, percent sequences and non-ASCII text unchanged (BT-6114)"
