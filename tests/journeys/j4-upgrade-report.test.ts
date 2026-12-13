@@ -11,7 +11,7 @@
 // `beamtalk --version`, and the OTP release must be the same on both sides.
 // The test starts no node, so it needs no epmd port.
 
-import { cp, rm, writeFile } from 'node:fs/promises';
+import { cp, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '../../lib/index.ts';
 import { buildRelease, setPackageVersion, stageFixture } from '../../lib/release.ts';
@@ -100,4 +100,85 @@ test('--upgrade-from reports a removed class as a warning, and a clean tarball a
       ].join('\n'),
     );
   }, BUILD_STEP);
+});
+
+// BT-6116 (uat gap G3 from BT-6049): the two ways `--upgrade-from` reads its previous release
+// that the tests above do not cover. Same file as them so they reuse its helpers.
+
+/** The report of a clean upgrade, header to tally. */
+const cleanReport = (from: string, to: string, tool: string, otp: string) =>
+  [
+    `Upgrade check: ${NAME} ${from} → ${to}`,
+    '',
+    '  Toolchain',
+    `    beamtalk ${tool} → ${tool}   ok`,
+    `    OTP      ${otp} → ${otp}   ok`,
+    '',
+    '0 errors, 0 warnings.',
+  ].join('\n');
+
+test('--upgrade-from a release directory without shapes.json extracts the shapes on the fly', { tag: '@max-otp' }, async ({ uat }) => {
+  const project = await stageFixture(NAME, join(uat.env.work, NAME));
+  const prev = join(uat.env.work, 'dist-1.0.0');
+
+  await uat.step('beamtalk release --output dist-1.0.0 (1.0.0)', async () => {
+    const { result } = await buildRelease(uat, project, ['--output', prev]);
+    expect(result.code, `beamtalk release\n${result.stdout}${result.stderr}`).toBe(0);
+  }, BUILD_STEP);
+
+  await uat.step('drop releases/1.0.0/shapes.json, as a release built before it existed has none', async () => {
+    const shapes = join(prev, 'releases', '1.0.0', 'shapes.json');
+    expect(await stat(shapes).then((s) => s.isFile(), () => false), `the 1.0.0 release has no ${shapes} to remove`).toBe(true);
+    await rm(shapes);
+  });
+
+  await setPackageVersion(project, '1.1.0');
+  const tool = (await uat.bt(['--version'])).stdout.trim().split(/\s+/)[1];
+  expect(tool, '`beamtalk --version` names no version').toBeTruthy();
+
+  await uat.step('1.1.0 against it: a real report, not "unknown"', async () => {
+    const r = await uat.bt(['release', '--output', join(uat.env.work, 'dist-1.1.0'), '--upgrade-from', prev], { cwd: project, timeoutMs: 150_000 });
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    const report = upgradeReport(r.stdout);
+    expect(report, `no upgrade report on stdout:\n${r.stdout}${r.stderr}`).toBeTruthy();
+    const otp = sameOtp(report!);
+    expect(otp, `the report names no OTP release carried over unchanged:\n${report}`).toBeTruthy();
+    expect(report).toBe(cleanReport('1.0.0', '1.1.0', tool!, otp!));
+  }, BUILD_STEP);
+});
+
+test('--upgrade-from may name the output being replaced', { tag: '@max-otp' }, async ({ uat }) => {
+  const project = await stageFixture(NAME, join(uat.env.work, NAME));
+  const dist = join(uat.env.work, 'dist');
+
+  await uat.step('beamtalk release --output dist (1.0.0)', async () => {
+    const { result } = await buildRelease(uat, project, ['--output', dist]);
+    expect(result.code, `beamtalk release\n${result.stdout}${result.stderr}`).toBe(0);
+  }, BUILD_STEP);
+
+  await setPackageVersion(project, '1.1.0');
+  const tool = (await uat.bt(['--version'])).stdout.trim().split(/\s+/)[1];
+  expect(tool, '`beamtalk --version` names no version').toBeTruthy();
+
+  await uat.step('1.1.0 into the same dist, --upgrade-from dist: the previous release is read from where it was parked', async () => {
+    const r = await uat.bt(['release', '--output', dist, '--upgrade-from', dist], { cwd: project, timeoutMs: 150_000 });
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    const report = upgradeReport(r.stdout);
+    expect(report, `no upgrade report on stdout:\n${r.stdout}${r.stderr}`).toBeTruthy();
+    const otp = sameOtp(report!);
+    expect(otp, `the report names no OTP release carried over unchanged:\n${report}`).toBeTruthy();
+    expect(report).toBe(cleanReport('1.0.0', '1.1.0', tool!, otp!));
+    const exists = (p: string) => stat(p).then(() => true, () => false);
+    expect(await exists(join(dist, 'releases', '1.1.0')), 'releases/1.1.0 is not in the rebuilt output').toBe(true);
+    expect(await exists(join(dist, 'releases', '1.0.0')), 'releases/1.0.0 is still in the rebuilt output').toBe(false);
+    expect(await exists(`${dist}.beamtalk-previous`), 'the parked previous output was left behind').toBe(false);
+  }, BUILD_STEP);
+
+  await uat.step('a typo is refused before any build', async () => {
+    const r = await uat.bt(['release', '--upgrade-from', join(uat.env.work, 'nope')], { cwd: project, timeoutMs: 60_000 });
+    expect(r.code, r.stdout + r.stderr).not.toBe(0);
+    const err = r.stderr.replace(/\s+/g, ' ');
+    expect(err).toContain('--upgrade-from');
+    expect(err).toContain('Pass a previous');
+  });
 });

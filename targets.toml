@@ -744,6 +744,22 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-6116 (G3): --upgrade-from a release with no shapes.json. Not @fast.
+[[test]]
+id = "journeys/j4-upgrade-report.test.ts::--upgrade-from a release directory without shapes.json extracts the shapes on the fly"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6116: no shapes.json on the previous release, extracted on the fly; in-repo cli_release.rs counterpart"]
+
+# BT-6116 (G3): --upgrade-from naming the output being replaced (BT-5134). Not @fast.
+[[test]]
+id = "journeys/j4-upgrade-report.test.ts::--upgrade-from may name the output being replaced"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6116: --upgrade-from names the output being replaced (BT-5134); in-repo cli_release.rs counterpart"]
+
 # Red on windows-x86_64 (incubating there) until BT-5381: the epmd the release started
 # runs from <deploy>\erts-*\bin and locks the directory, so the in-place 1.1 release fails.
 [[test]]
