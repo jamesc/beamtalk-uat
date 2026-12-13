@@ -20,6 +20,7 @@ const PARALLEL = 8;
 const ROUNDS = 3;
 
 test('workspace create --background plus logs, eight at once: each logs shows its workspace\'s startup lines (BT-6128)', { tag: ['@max-otp'] }, async ({ uat }) => {
+  test.setTimeout(15 * 60_000); // the test's own guards: 3 rounds x 240 s + 240 s cleanup; the 5-minute default cannot cover them
   await uat.privateEpmdForAll();
   const dir = await scaffold(uat, 'p');
   const env = await nodeEnv(uat);
