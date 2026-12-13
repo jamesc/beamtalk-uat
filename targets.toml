@@ -769,6 +769,14 @@ otp = ["min", "max"]
 notes = ["BT-5406 regression: an operator's start; until ping; rpc must not see Unknown class"]
 issues = ["BT-5695"]
 
+# BT-6114 (uat gap G1, BT-6049): the launcher's rpc and eval deliver the argument byte for byte.
+[[test]]
+id = "journeys/j4-launcher-args.test.ts::launcher rpc and eval deliver parentheses, percent sequences and non-ASCII text unchanged (BT-6114)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6114: eval/rpc argument arrives unchanged (parentheses, percent sequences, trailing %, non-ASCII on Windows); in-repo cli_release.rs counterpart"]
+
 # Permanent regression test for BT-5283 / BT-5290 with a fixture uat owns (J9 also
 # covers it on mint, but mint can move on).
 [[test]]
