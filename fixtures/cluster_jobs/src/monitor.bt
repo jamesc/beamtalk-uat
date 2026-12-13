@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A named actor (`#monitor`) on every node: it records this node's NodeUp / NodeDown
+/// announcements, oldest first. Announcement handlers run in transient processes, so they
+/// report into this actor.
+Actor subclass: Monitor
+  state: seen = #()
+
+  class current -> Monitor => (self named: #monitor) unwrap
+
+  initialize =>
+    SystemAnnouncer current when: NodeUp do: [:e |
+      self note: #(#up, e node name)
+    ]
+    SystemAnnouncer current when: NodeDown do: [:e |
+      self note: #(#down, e node name)
+    ]
+
+  note: anEvent => self.seen := self.seen add: anEvent
+
+  seen => self.seen

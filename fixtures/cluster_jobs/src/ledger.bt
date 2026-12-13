@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Collects results. Registered cluster-wide (`scope: #global`), so any node can find it.
+Actor subclass: Ledger
+  state: entries = #()
+
+  add: result => self.entries := self.entries add: result
+
+  size => self.entries size

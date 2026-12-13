@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// What a worker answers for a Job; carries the node that did the work.
+Value subclass: JobResult
+  field: jobId :: Integer = 0
+  field: value :: Integer = 0
+  field: node :: Symbol = #unknown

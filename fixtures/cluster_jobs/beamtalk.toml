@@ -1,0 +1,16 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The cluster fixture of J5's job-farm journey (BT-6126, ADR 0154 § 6; gap G13 of BT-6049): one
+# release, run as three nodes (a coordinator and two workers). The coordinator is driven with
+# the launcher's `rpc "Scenario <selector> <node> <node>"`; each `Scenario` entry point checks
+# one ADR 0126 behaviour and answers the facts the test asserts on.
+
+[package]
+name = "cluster_jobs"
+version = "1.0.0"
+
+[application]
+supervisor = "NodeSupervisor"
+
+[dependencies]

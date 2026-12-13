@@ -1,0 +1,37 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Does the work; spawned on the worker nodes by the coordinator. A remote spawn creates no
+/// link back to the coordinator (ADR 0126 § 3), so nothing restarts a worker that dies.
+Actor subclass: Worker
+  state: label :: String = "worker"
+  state: done :: Integer = 0
+  state: notes = #()
+
+  label => self.label
+
+  /// The node this worker runs on.
+  where => Node current name
+
+  done => self.done
+
+  process: job =>
+    self.done := self.done + 1
+    JobResult
+      jobId: job id
+      value: job square
+      node: Node current name
+
+  /// Take the whole node down while a call is in flight (`erlang:halt`: no shutdown, no reply).
+  dieMidCall: _job => System halt: 1
+
+  /// Cast target: remember a note.
+  note: text => self.notes := self.notes add: text
+
+  notes => self.notes
+
+  /// Look up the cluster-wide Ledger from THIS node and record a result there.
+  reportToLedger: result =>
+    ledger := (Ledger named: #ledger scope: #global) unwrap
+    ledger add: result
+    true
