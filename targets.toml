@@ -809,6 +809,14 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6114: eval/rpc argument arrives unchanged (parentheses, percent sequences, trailing %, non-ASCII on Windows); in-repo cli_release.rs counterpart"]
 
+# BT-6118 (uat gap G5, BT-6049): the release launcher's eval and foreground exit codes.
+[[test]]
+id = "journeys/j4-exit-codes.test.ts::release eval and foreground exit with Program exit: and System halt: codes (BT-6118)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6118: eval Program exit: N is the launcher's exit code (no root supervisor in the throwaway VM); foreground exits 3 on Program exit: 3 and 4 on System halt: 4; in-repo cli_release.rs counterpart"]
+
 # Permanent regression test for BT-5283 / BT-5290 with a fixture uat owns (J9 also
 # covers it on mint, but mint can move on).
 [[test]]
