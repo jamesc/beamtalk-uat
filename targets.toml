@@ -939,6 +939,16 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5667", "BT-5877"]
 
+# BT-6124 (gap G11, BT-6049; regression of BT-5381): Windows only, as J1's zip test is (it returns
+# elsewhere). J4's restart upgrade, with every epmd.exe taken off the launcher's PATH, so the
+# bundled per-user epmd copy is the only route. Not @fast.
+[[test]]
+id = "journeys/j8-upgrade.test.ts::J8: Windows in-place restart upgrade with no epmd.exe on PATH uses the bundled per-user epmd copy (BT-6124)"
+status = "incubating"
+targets = ["windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6124: in-place restart upgrade on Windows with no epmd.exe on PATH, using the bundled per-user epmd copy (BT-5381); cli_release.rs row 18 of BT-6049"]
+
 # ── J3 registry packages (BT-5317, ADR 0154 § 5, § 6) ─────────────────────
 # Run only in the isolated [[j3.leg]] jobs above (linux, min-major), never in a gate leg.
 
