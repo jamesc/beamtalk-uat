@@ -62,6 +62,29 @@ function render(cmd: string, args: string[]): string {
   return [cmd, ...args].map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' ');
 }
 
+/**
+ * Windows PowerShell serialises its streams as CLIXML (`#< CLIXML` then `<Objs>` records) when its
+ * output is redirected. Return the plain text of such a stream: the `<S S="Error">` (and other
+ * text) records with XML entities and `_xHHHH_` escapes (CR/LF included) decoded; progress and
+ * other records are dropped. Text that is not CLIXML is returned unchanged.
+ */
+export function decodeClixml(text: string): string {
+  if (!/^\s*#< CLIXML/.test(text)) return text;
+  const unescape = (s: string) =>
+    s
+      .replace(/_x([0-9a-fA-F]{4})_/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
+  const parts = [...text.matchAll(/<S S="(?:Error|Warning|Verbose|Debug)">([\s\S]*?)<\/S>/g)].map((m) => unescape(m[1]!));
+  // No record matched (truncated by a kill, or a shape not recognised): keep the raw text.
+  return parts.length ? parts.join('').replace(/\r\n/g, '\n') : text;
+}
+
+export const isPowerShell = (cmd: string) => /(^|[\\/])(powershell|pwsh)(\.exe)?$/i.test(cmd);
+
 /** Run a command to completion, recording it in the transcript. Never throws on a non-zero exit. */
 export async function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<RunResult> {
   const timeoutMs = opts.timeoutMs ?? 60_000;
@@ -96,6 +119,10 @@ export async function run(cmd: string, args: string[], opts: RunOptions = {}): P
     child.once('close', (code, signal) => resolve({ code, signal }));
   });
   clearTimeout(timer);
+  if (isPowerShell(cmd)) {
+    stdout = decodeClixml(stdout);
+    stderr = decodeClixml(stderr);
+  }
   const res: RunResult = { code, signal, stdout, stderr, durationMs: Date.now() - started, timedOut };
   await opts.transcript?.write(
     `${stdout ? `[stdout]\n${stdout.endsWith('\n') ? stdout : stdout + '\n'}` : ''}` +
