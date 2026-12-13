@@ -37,10 +37,12 @@ import { fetchExternalAsset } from '../../lib/classify.ts';
 import { annotateFailureClass, expect, listFiles, parseWorkspaceIds, plain, remainingWorkspaceProcs, runInPty, test, type RunResult, type Uat } from '../../lib/index.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { IS_WIN, bashExe, bashPath, exe, fetchAsset, installerFlags, loadCandidate, supersededInstall, verifiedArchive } from '../../lib/install.ts';
-import { FIXTURES } from '../../lib/release.ts';
+import { epmdPortEnv, waitForClient, waitForExit } from '../../lib/node.ts';
+import { FIXTURES, Release, buildRelease, setPackageVersion, stageFixture } from '../../lib/release.ts';
 import { hostTarget } from '../../lib/targets.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
 import { DOCUMENTED_INSTALLER, ReleaseLookupError, archiveName, assetUrl, buildSha, findPreviousRelease } from '../../lib/upgrade.ts';
+import { ReleaseInfo } from '../../schemas/index.ts';
 import { IDENT, fileUrl, git } from '../cli/git-support.ts';
 
 const SLOW = { timeoutMs: 240_000 };
@@ -341,4 +343,79 @@ test('J8: upgrade from the previous release: same project builds, tests and rele
     expect(procs, 'processes still running').toEqual([]);
     expect(names, 'epmd registrations still present').toEqual([]);
   });
+});
+
+// BT-6124 (gap G11 of BT-6049; the BT-5381 regression): on Windows an in-place restart upgrade
+// works with no epmd.exe on PATH. The launcher then starts epmd from a per-user copy of the
+// release's bundled one, %LOCALAPPDATA%\beamtalk\epmd\erts-<vsn>\, never from <deploy>\erts-*,
+// so the next `beamtalk release --output <deploy>` can move the directory aside. J4 has the same
+// sequence with whatever PATH the runner has; this one removes every epmd.exe from the PATH
+// the launcher runs with, so the per-user copy is the only route. It is not @fast and not
+// @max-otp. Listed for windows-x86_64 only (targets.toml), as J1's zip test is: elsewhere it returns.
+test('J8: Windows in-place restart upgrade with no epmd.exe on PATH uses the bundled per-user epmd copy (BT-6124)', async ({ uat }) => {
+  if (process.platform !== 'win32') return;
+  test.setTimeout(10 * 60_000);
+  const NAME = 'hello_release';
+  const project = await stageFixture(NAME, join(uat.env.work, NAME));
+  const deploy = join(uat.env.work, 'deploy'); // where the operator installs the service
+  const env: Record<string, string> = { RELEASE_NODE: uat.env.nodeName('j8epmd'), RELEASE_COOKIE: uat.env.cookie() };
+
+  // The launcher's PATH: the harness's, minus every directory holding an epmd.exe.
+  const base = uat.env.childEnv();
+  const pathKey = Object.keys(base).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  const dirs = (base[pathKey] ?? '').split(delimiter).filter(Boolean);
+  const withEpmd = dirs.filter((d) => existsSync(join(d, 'epmd.exe')));
+  env[pathKey] = dirs.filter((d) => !withEpmd.includes(d)).join(delimiter);
+
+  const build = async (args: string[]): Promise<Release> => {
+    const { result, built } = await buildRelease(uat, project, args);
+    expect(result.code, `beamtalk release ${args.join(' ')}\n${result.stdout}${result.stderr}`).toBe(0);
+    expect(built!.name).toBe(NAME);
+    return new Release(uat, built!, env);
+  };
+  const start = async (rel: Release) => {
+    const proc = await rel.foreground();
+    const pong = await waitForClient(() => rel.ping(), { proc, timeoutMs: 90_000, what: `${rel.built.name} ${rel.built.vsn}` });
+    expect(pong.stdout).toMatch(/is running \(pong\)/);
+    return proc;
+  };
+  const stop = async (rel: Release, proc: Awaited<ReturnType<typeof start>>) => {
+    const r = await rel.stop();
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    expect(await waitForExit(proc, 30_000), `${proc.label} exit code`).toBe(0);
+  };
+  const version = async (rel: Release) => {
+    const { result, value } = await rel.rpcTerm('Beamtalk releaseInfo');
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    return ReleaseInfo.parse(value).release_version;
+  };
+
+  await uat.step('no epmd.exe is on the PATH the launcher runs with', async () => {
+    await uat.transcript.write(`PATH directories with an epmd.exe, removed: ${withEpmd.join(', ') || '(none)'}\n`);
+    const left = (env[pathKey] ?? '').split(delimiter).filter((d) => d && existsSync(join(d, 'epmd.exe')));
+    expect(left, 'epmd.exe still on PATH').toEqual([]);
+  });
+
+  const v1 = await uat.step('beamtalk release --output <deploy> (1.0.0)', () => build(['--output', deploy]), { timeoutMs: 180_000 });
+  Object.assign(env, epmdPortEnv(await uat.privateEpmd()));
+  const node1 = await uat.step('start 1.0.0', () => start(v1), { timeoutMs: 120_000 });
+  await uat.step('1.0.0 answers', async () => expect(await version(v1)).toBe('1.0.0'));
+
+  await uat.step('epmd runs from a per-user copy under %LOCALAPPDATA%, not from <deploy>', async () => {
+    const local = uat.env.childEnv().LOCALAPPDATA!;
+    const copies = (await listFiles(join(local, 'beamtalk', 'epmd')).catch(() => [] as string[])).filter((f) => /^erts-[^/]+\/epmd\.exe$/i.test(f));
+    await uat.transcript.write(`per-user epmd copies under ${join(local, 'beamtalk', 'epmd')}: ${copies.join(', ') || '(none)'}\n`);
+    expect(copies, 'the launcher must put a per-user copy of the bundled epmd.exe in %LOCALAPPDATA%\\beamtalk\\epmd\\erts-<vsn>').not.toEqual([]);
+  });
+  await uat.step('stop 1.0.0', () => stop(v1, node1));
+
+  const v2 = await uat.step('beamtalk release --output <deploy> (1.1.0, same directory)', async () => {
+    await setPackageVersion(project, '1.1.0');
+    const rel = await build(['--output', deploy]);
+    expect(rel.launcher.path).toBe(v1.launcher.path);
+    return rel;
+  }, { timeoutMs: 180_000 });
+  const node2 = await uat.step('start 1.1.0 in place, under the same node name', () => start(v2), { timeoutMs: 120_000 });
+  await uat.step('1.1.0 answers', async () => expect(await version(v2)).toBe('1.1.0'));
+  await uat.step('stop 1.1.0', () => stop(v2, node2));
 });
