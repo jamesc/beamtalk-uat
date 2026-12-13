@@ -7,8 +7,8 @@
 // failing input exists, an error case: `isError`, naming what is wrong, and no raw Erlang term
 // (`{compile_error,...}`, `{file_not_found,...}`), which is what an agent would be left to parse.
 //
-// Four tests, one workspace each (a workspace boots in seconds, so one per tool would not fit):
-// read-only introspection; code mutation; tracing; and `interrupt` (an evaluation that never ends
+// Five tests, one workspace each (a workspace boots in seconds, so one per tool would not fit):
+// read-only introspection; code mutation; tracing; stats and profile; and `interrupt` (an evaluation that never ends
 // is stopped, and the session still answers). The last test lists the server's tools and fails on
 // one that lib/mcp-coverage.ts neither tests nor exempts.
 
@@ -18,6 +18,7 @@ import { expect, ownWorkspaceIds, remainingWorkspaceProcs, test, workspaceRegist
 import { McpAgent } from '../../lib/mcp.ts';
 import { EXEMPT_MCP_TOOLS, TESTED_MCP_TOOLS } from '../../lib/mcp-coverage.ts';
 import { stageFixture } from '../../lib/release.ts';
+import { McpProfile } from '../../schemas/mcp-profile.ts';
 import { McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
 
 const TAGS = ['@max-otp', '@j6'];
@@ -219,6 +220,50 @@ test('J6 MCP tools: tracing (enable, get, export, disable)', { tag: TAGS }, asyn
     });
     await uat.step('disable_tracing stops tracing', async () => {
       expect(okText(await a.call('disable_tracing', {}))).toMatch(/Tracing disabled/);
+    });
+  });
+});
+
+// ── stats and profile ──────────────────────────────────────────────────────────────
+
+test('J6 MCP tools: stats and profile (enable_stats, disable_stats, profile)', { tag: TAGS }, async ({ uat }) => {
+  await withAgent(uat, async (a) => {
+    const pid = okText(await a.call('evaluate', { code: 'c := Counter spawn. c pid printString' })).match(/<\d+\.\d+\.\d+>/)![0];
+    await uat.step('profile runs an expression once and answers its value and the methods it cost', async () => {
+      const r = await a.call('profile', { code: 'c increment. c increment. c count' });
+      okText(r);
+      const p = McpProfile.parse(toolJson(r));
+      expect(p.value, 'the value is what the expression answered').toBe(2);
+      expect(p.methods.find((m) => m.class === 'Counter' && m.selector === 'increment')?.calls, 'two increments were counted').toBe(2);
+      expect(p.methods.find((m) => m.class === 'Counter' && m.selector === 'count')?.calls, 'one count was counted').toBe(1);
+      expect(p.methods.every((m) => m.errors === 0), 'no call failed').toBe(true);
+      expect(McpProfile.parse(r.structuredContent), 'structuredContent is the same document').toEqual(p);
+    });
+    await uat.step('top limits the methods reported, and only the expression\'s own activity is counted', async () => {
+      const one = McpProfile.parse(toolJson(await a.call('profile', { code: 'c increment. c count', top: 1 })));
+      expect(one.methods, 'top: 1 reports one method').toHaveLength(1);
+      expect(one.value, 'the earlier increments are not part of this profile\'s value').toBe(3);
+      const quiet = McpProfile.parse(toolJson(await a.call('profile', { code: '1 + 1' })));
+      expect(quiet.methods, 'an expression with no actor send costs no methods').toEqual([]);
+      expect(quiet.value).toBe(2);
+    });
+    await uat.step('profile leaves stats off: actor_stats still says so', async () => {
+      expect(okText(await a.call('actor_stats', { actor: pid }))).toMatch(/stats are off/);
+    });
+    await uat.step('profile errors are messages naming what is wrong', async () => {
+      expectToolError(await a.call('profile', { code: 'c increment', top: 0 }), /'top' must be a positive integer/);
+      expectToolError(await a.call('profile', { code: '1 foo: 2 bar' }), /does not understand 'bar'/);
+      expectToolError(await a.call('profile', { code: '' }), /Empty expression/);
+      expectToolError(await a.call('profile', {}), /code/);
+    });
+    await uat.step('enable_stats records, actor_stats answers, disable_stats stops', async () => {
+      expect(okText(await a.call('enable_stats', {}))).toMatch(/Stats enabled/);
+      okText(await a.call('evaluate', { code: 'c increment. c increment' }));
+      const on = okText(await a.call('actor_stats', { actor: pid }));
+      expect(on, 'with stats on, actor_stats no longer says they are off').not.toMatch(/stats are off/);
+      expect(okText(await a.call('disable_stats', {}))).toMatch(/Stats disabled/);
+      expect(okText(await a.call('actor_stats', { actor: pid })), 'with stats off again, actor_stats says so').toMatch(/stats are off/);
+      expect(okText(await a.call('disable_stats', {})), 'disabling twice is not an error').toMatch(/Stats disabled/);
     });
   });
 });

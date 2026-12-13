@@ -14,7 +14,7 @@ export const TESTED_MCP_TOOLS: readonly string[] = [
   'supervision_tree', 'docs', 'search_examples', 'complete', 'nodes', 'diagnostic_summary', 'lint', 'show_codegen',
   'precheck_method', 'try_method', 'save_class', 'load_file', 'reload_class', 'rename_class', 'rename_method', 'remove_method',
   'remove_class', 'unload', 'list_changes', 'dirty_methods', 'recheck_image', 'interrupt',
-  'enable_tracing', 'disable_tracing', 'get_traces', 'export_traces',
+  'enable_tracing', 'disable_tracing', 'get_traces', 'export_traces', 'enable_stats', 'disable_stats', 'profile',
 ];
 
 /** Tools exempt from a test, each with the reason. Empty: every tool is tested. */
