@@ -847,6 +847,14 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6118: eval Program exit: N is the launcher's exit code (no root supervisor in the throwaway VM); foreground exits 3 on Program exit: 3 and 4 on System halt: 4; in-repo cli_release.rs counterpart"]
 
+# BT-6123 (uat gap G10, BT-6049): rpc to an unknown class on a release node.
+[[test]]
+id = "journeys/j4-rpc-unknown-class.test.ts::release rpc to an unknown class hints without pointing at a REPL (BT-6123)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6123: rpc \"Unknown Class\" on a running release gives a Hint that does not send the operator to a REPL or workspace (BT-5408); in-repo cli_release.rs row 17 counterpart"]
+
 # Permanent regression test for BT-5283 / BT-5290 with a fixture uat owns (J9 also
 # covers it on mint, but mint can move on).
 [[test]]
