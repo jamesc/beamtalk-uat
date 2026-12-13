@@ -2962,3 +2962,11 @@ status = "incubating"
 id = "SEC-L10"
 category = "leakage"
 status = "incubating"
+
+# BT-6121 (uat gap G8, BT-6049): a release stages no test-only app (test_support, ...).
+[[test]]
+id = "journeys/j4-no-test-app.test.ts::a release contains no test-only app in lib/, its .rel file or its tarball (BT-6121)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6121: BT-6049 gap G8, cli_release.rs row 27"]
