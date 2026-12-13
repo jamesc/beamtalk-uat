@@ -1454,6 +1454,13 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
+id = "cli/workspace/logs.test.ts::workspace create --background plus logs, eight at once: each logs shows its workspace's startup lines (BT-6128)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6128: 3 rounds of 8 parallel `workspace create --background` + `workspace logs` pairs; in-repo counterpart cli_logs::logs_after_create_background_see_startup_lines_under_parallel_load (BT-5507)"]
+
+[[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --follow streams until it is stopped, and --level rejects an unknown level"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]

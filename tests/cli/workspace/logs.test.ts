@@ -5,10 +5,70 @@
 // (JSON lines) on stdout. Read-only.
 
 import { existsSync } from 'node:fs';
-import { expect, test } from '../../../lib/index.ts';
-import { attachAndEval, nodeEnv, NODE_STEP, withRunningWorkspace, names } from '../support.ts';
+import { expect, scaffold, test } from '../../../lib/index.ts';
+import { attachAndEval, nodeEnv, NODE_STEP, SLOW, stopQuietly, withRunningWorkspace, names } from '../support.ts';
 
 const levels = (stdout: string) => stdout.split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { level: string }).level);
+
+/**
+ * BT-6128 (mirrors the in-repo `cli_logs::logs_after_create_background_see_startup_lines_under_parallel_load`,
+ * BT-5507): `workspace logs` straight after `workspace create --background` returned must show the
+ * workspace's startup lines (JSON, at least one `info`, nothing on stderr), even while seven other
+ * workspaces are starting. Odd-numbered pairs use `--log-format json --level info`, as the source does.
+ */
+const PARALLEL = 8;
+const ROUNDS = 3;
+
+test('workspace create --background plus logs, eight at once: each logs shows its workspace\'s startup lines (BT-6128)', { tag: ['@max-otp'] }, async ({ uat }) => {
+  await uat.privateEpmdForAll();
+  const dir = await scaffold(uat, 'p');
+  const env = await nodeEnv(uat);
+  const failures: string[] = [];
+  const started: string[] = [];
+  const createThenLogs = async (name: string, levelInfo: boolean): Promise<void> => {
+    const created = await uat.bt(['workspace', 'create', name, '--background'], { cwd: dir, env, ...SLOW });
+    started.push(name);
+    if (created.code !== 0) return void failures.push(`${name}: create --background failed (${created.code}): ${created.stdout}${created.stderr}`);
+    const args = ['workspace', 'logs', name, ...(levelInfo ? ['--log-format', 'json', '--level', 'info'] : [])];
+    const logs = await uat.bt(args, { cwd: dir, env, ...SLOW });
+    const where = `${name} (${args.join(' ')}): ${logs.stdout.length} bytes on stdout; stderr: ${logs.stderr}`;
+    if (logs.code !== 0) return void failures.push(`logs failed (${logs.code}): ${where}`);
+    const lines = logs.stdout.split('\n').filter(Boolean);
+    if (lines.length === 0) return void failures.push(`no log lines on stdout: ${where}`);
+    let sawInfo = false;
+    for (const l of lines) {
+      let level: unknown;
+      try {
+        level = (JSON.parse(l) as { level?: unknown }).level;
+      } catch (e) {
+        return void failures.push(`not JSON (${String(e)}): ${l}; ${where}`);
+      }
+      if (typeof level !== 'string') return void failures.push(`no level field: ${l}; ${where}`);
+      if (level === 'info') sawInfo = true;
+    }
+    if (!sawInfo) failures.push(`no info line on stdout: ${where}`);
+    if (logs.stderr !== '') failures.push(`stderr must be empty: ${where}`);
+  };
+  try {
+    for (let round = 0; round < ROUNDS; round++) {
+      await uat.step(`round ${round + 1}/${ROUNDS}: ${PARALLEL} x (workspace create --background, then workspace logs) in parallel`, async () => {
+        const batch = Array.from({ length: PARALLEL }, (_, i) => `logs-par-${uat.env.id}-${round}-${i}`);
+        try {
+          await Promise.all(batch.map((n, i) => createThenLogs(n, i % 2 === 1)));
+        } finally {
+          await Promise.all(batch.map((n) => stopQuietly(uat, n, dir, env)));
+        }
+      }, { timeoutMs: 240_000 });
+    }
+    expect(failures, `${failures.length} of ${PARALLEL * ROUNDS} create-then-logs runs missed startup lines:\n${failures.join('\n')}`).toEqual([]);
+    expect(started.length).toBe(PARALLEL * ROUNDS);
+  } finally {
+    // Anything a failed round left behind (stop is idempotent for a workspace that is gone).
+    await uat.step('cleanup: stop every workspace this test started', async () => {
+      await Promise.all(started.map((n) => stopQuietly(uat, n, dir, env)));
+    }, { timeoutMs: 240_000 });
+  }
+});
 
 test('workspace logs --path prints the log file path, and the file exists', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const { hot } = names(uat);
