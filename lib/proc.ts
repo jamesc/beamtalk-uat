@@ -82,7 +82,7 @@ export function decodeClixml(text: string): string {
   return parts.join('').replace(/\r\n/g, '\n');
 }
 
-const isPowerShell = (cmd: string) => /(^|[\\/])(powershell|pwsh)(\.exe)?$/i.test(cmd);
+export const isPowerShell = (cmd: string) => /(^|[\\/])(powershell|pwsh)(\.exe)?$/i.test(cmd);
 
 /** Run a command to completion, recording it in the transcript. Never throws on a non-zero exit. */
 export async function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<RunResult> {

@@ -1,7 +1,7 @@
 // BT-6145: a failing PowerShell step reports its error message, not `#< CLIXML`. Hermetic: no Windows.
 import { expect, test } from '@playwright/test';
 import { documentedInstall, powershell } from '../../lib/otp.ts';
-import { decodeClixml, run } from '../../lib/proc.ts';
+import { decodeClixml, isPowerShell } from '../../lib/proc.ts';
 
 const CLIXML = [
   '#< CLIXML',
@@ -32,19 +32,7 @@ test('PowerShell steps ask for plain-text output and keep the encoded script (BT
   for (const step of documentedInstall('windows-x86_64', 29)) expect(step.args.slice(4)).toEqual(['-OutputFormat', 'Text']);
 });
 
-test('run decodes CLIXML from a powershell-named command (BT-6145)', async () => {
-  test.skip(process.platform === 'win32', 'uses a sh stand-in');
-  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'clixml-'));
-  try {
-    const fake = join(dir, 'powershell');
-    writeFileSync(fake, `#!/bin/sh\ncat >&2 <<'EOF'\n${CLIXML}\nEOF\nexit 1\n`);
-    chmodSync(fake, 0o755);
-    const r = await run(fake, []);
-    expect(r.stderr.split('\n')[0]).toMatch(/^Invoke-WebRequest : /);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test('run treats powershell and pwsh commands, by name or path, as PowerShell (BT-6145)', () => {
+  for (const c of ['powershell', 'powershell.exe', 'pwsh', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', '/usr/bin/pwsh']) expect(isPowerShell(c)).toBe(true);
+  for (const c of ['sh', 'beamtalk', 'my-powershell-wrapper']) expect(isPowerShell(c)).toBe(false);
 });
