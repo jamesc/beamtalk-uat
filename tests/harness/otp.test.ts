@@ -175,7 +175,11 @@ test('J1 checks the erl on PATH is the documented install, classed docs, linked 
   const toml = readFileSync(join(import.meta.dirname, '..', '..', 'targets.toml'), 'utf8');
   const entry = /id = "journeys\/j1-install\.test\.ts::J1: the documented OTP install provides a supported erl"[\s\S]*?(?=\n\[\[)/.exec(toml)?.[0] ?? '';
   expect(entry).toMatch(/^status = "incubating"$/m);
-  expect(entry).toMatch(/^issues = \["BT-5654", "BT-5655", "BT-5876", "BT-5965", "BT-6024"\]$/m);
+  // The entry must keep linking these open Bugs. triage.yml's bot may link more (an added link never
+  // weakens the gate), so the list is checked to contain them, not to equal them.
+  const issues = /^issues = \[(.*)\]$/m.exec(entry)?.[1] ?? '';
+  const linked = [...issues.matchAll(/"(BT-\d+)"/g)].map((m) => m[1]);
+  expect(linked).toEqual(expect.arrayContaining(['BT-5654', 'BT-5655', 'BT-5876', 'BT-5965', 'BT-6024']));
 });
 
 // ── BT-5636: the documented install's PATH, as docs/beamtalk-installation.md gives it ──────
