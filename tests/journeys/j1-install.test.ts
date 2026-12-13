@@ -402,3 +402,100 @@ test('J1: OTP 27 on PATH gives a structured error from doctor and build', { tag:
     expect(plain(r.stderr)).toContain('beamtalk doctor');
   }, { timeoutMs: 140_000 });
 });
+
+// ── Installed layout (BT-6127, from `just test-install` in jamesc/beamtalk) ──────────────────
+// What a user's install.sh prefix must hold beyond the three binaries: the stdlib class beams
+// agree with beamtalk_stdlib.app, the runtime header native Erlang includes, and the share/
+// data the LSP and MCP server read.
+
+const LAYOUT_TAGS = { tag: ['@max-otp', '@install'] };
+
+/** install.sh into a fresh prefix of this test's work dir. */
+async function installForLayout(uat: Uat): Promise<{ prefix: string; env: Record<string, string> }> {
+  const { cand, installer } = await withInstaller(uat);
+  const prefix = join(uat.env.work, 'prefix');
+  await uat.step('install.sh installs the candidate', async () => {
+    const r = await runInstaller(uat, installer, cand.tag, prefix);
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+  }, INSTALL_STEP);
+  return { prefix, env: pathWith(uat, join(prefix, 'bin')) };
+}
+
+test('J1: the installed stdlib class beams match beamtalk_stdlib.app', LAYOUT_TAGS, async ({ uat }) => {
+  const { prefix } = await installForLayout(uat);
+  const ebin = join(prefix, 'lib', 'beamtalk', 'lib', 'beamtalk_stdlib', 'ebin');
+
+  await uat.step('the stdlib and runtime ebin directories are installed', async () => {
+    expect(existsSync(ebin), `${ebin} must exist`).toBe(true);
+    const runtime = join(prefix, 'lib', 'beamtalk', 'lib', 'beamtalk_runtime', 'ebin');
+    expect(existsSync(runtime), `${runtime} must exist`).toBe(true);
+  });
+
+  await uat.step('the bt@*.beam files are exactly the modules the installed .app activates and lists', async () => {
+    // A class beam missing from the classes/protocol_modules env is never activated; an env
+    // entry with no beam fails activation at startup; the modules list must match the beams.
+    const script = [
+      '[Ebin] = init:get_plain_arguments(),',
+      '{ok, [{application, beamtalk_stdlib, Props}]} = file:consult(filename:join(Ebin, "beamtalk_stdlib.app")),',
+      'Env = proplists:get_value(env, Props),',
+      'Activated = lists:usort([maps:get(module, C) || C <- proplists:get_value(classes, Env)] ++ proplists:get_value(protocol_modules, Env)),',
+      'Listed = lists:usort(proplists:get_value(modules, Props)),',
+      'Beams = lists:usort([list_to_atom(filename:basename(F, ".beam")) || F <- filelib:wildcard("*.beam", Ebin)]),',
+      'ClassBeams = [M || M <- Beams, lists:prefix("bt@", atom_to_list(M))],',
+      'Checks = [{"class beams missing from the classes/protocol_modules env", ClassBeams -- Activated},',
+      '          {"classes/protocol_modules env entries with no installed beam", Activated -- ClassBeams},',
+      '          {"installed beams missing from the modules list", Beams -- Listed},',
+      '          {"modules list entries with no installed beam", Listed -- Beams}],',
+      'Failed = [{What, Mods} || {What, Mods} <- Checks, Mods =/= []],',
+      '[io:format("MISMATCH ~s: ~p~n", [What, Mods]) || {What, Mods} <- Failed],',
+      'io:format("COUNT ~b~n", [length(ClassBeams)]),',
+      'halt(case Failed of [] -> 0; _ -> 1 end).',
+    ].join('\n');
+    const r = await uat.run('erl', ['-noshell', '-eval', script, '-extra', ebin], { env: uat.env.childEnv() });
+    expect(r.code, `installed beamtalk_stdlib.app and its class beams disagree:\n${r.stdout}${r.stderr}`).toBe(0);
+    const count = Number(/COUNT (\d+)/.exec(r.stdout)?.[1] ?? 0);
+    expect(count, 'no bt@*.beam installed: the stdlib beams are not where the installer puts them').toBeGreaterThan(0);
+  });
+});
+
+test('J1: the installed runtime header is present and native Erlang using it builds', LAYOUT_TAGS, async ({ uat }) => {
+  const { prefix, env } = await installForLayout(uat);
+  const bt = join(prefix, 'bin', exe('beamtalk'));
+  const hrl = join(prefix, 'lib', 'beamtalk', 'lib', 'beamtalk_runtime', 'include', 'beamtalk.hrl');
+
+  await uat.step('include/beamtalk.hrl is installed', async () => {
+    expect(existsSync(hrl), `${hrl} must exist`).toBe(true);
+  });
+
+  await uat.step('a native Erlang file with -include_lib builds from the installed bundle', async () => {
+    const n = await uat.run(bt, ['new', 'native_smoke'], { env });
+    expect(n.code, n.stdout + n.stderr).toBe(0);
+    const project = join(uat.env.work, 'native_smoke');
+    await mkdir(join(project, 'native'), { recursive: true });
+    await writeFile(join(project, 'native', 'smoke_native.erl'), [
+      '-module(smoke_native).',
+      '-include_lib("beamtalk_runtime/include/beamtalk.hrl").',
+      '-export([ok/0]).',
+      'ok() -> ok.',
+      '',
+    ].join('\n'));
+    const b = await uat.run(bt, ['build'], { env, cwd: project, timeoutMs: 180_000 });
+    expect(b.code, b.stdout + b.stderr).toBe(0);
+  }, { timeoutMs: 240_000 });
+});
+
+test('J1: the installed stdlib sources and example corpus are present', LAYOUT_TAGS, async ({ uat }) => {
+  const { prefix } = await installForLayout(uat);
+
+  await uat.step('share/beamtalk/corpus.json is installed and non-empty (beamtalk-mcp reads it)', async () => {
+    const f = join(prefix, 'share', 'beamtalk', 'corpus.json');
+    expect(existsSync(f), `${f} must exist`).toBe(true);
+    expect((await readFile(f)).length, `${f} is empty`).toBeGreaterThan(0);
+  });
+
+  await uat.step('share/beamtalk/stdlib/src holds the stdlib sources the LSP navigates into', async () => {
+    const f = join(prefix, 'share', 'beamtalk', 'stdlib', 'src', 'integer.bt');
+    expect(existsSync(f), `${f} must exist`).toBe(true);
+    expect((await readFile(f)).length, `${f} is empty`).toBeGreaterThan(0);
+  });
+});
