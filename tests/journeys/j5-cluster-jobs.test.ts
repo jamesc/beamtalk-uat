@@ -29,7 +29,7 @@ const START_STEP = { timeoutMs: 150_000 };
 /** How long an announcement may take to reach a monitor. Announcements are asynchronous. */
 const EVENT = { timeout: 20_000, intervals: [250, 500, 1_000] };
 
-interface Node {
+interface FarmNode {
   label: string;
   rel: Release;
   proc: Proc;
@@ -37,7 +37,7 @@ interface Node {
 }
 
 /** `rpc "Scenario <expr>"` on `node`; it must exit 0. Returns the printed result, parsed. */
-async function scenario(node: Pick<Node, 'rel' | 'label'>, expr: string): Promise<ErlValue> {
+async function scenario(node: Pick<FarmNode, 'rel' | 'label'>, expr: string): Promise<ErlValue> {
   const { result, value } = await node.rel.rpcTerm(`Scenario ${expr}`);
   expect(result.code, `${node.label}: rpc "Scenario ${expr}"\n${result.stdout}${result.stderr}`).toBe(0);
   return value as ErlValue;
@@ -51,7 +51,7 @@ async function deploy(uat: Uat, project: string, dir: string, env: Record<string
 }
 
 /** Start a node (`foreground`, as a service manager would) and wait until `Scenario whoami` answers. */
-async function start(label: string, rel: Release, started: Proc[]): Promise<Node> {
+async function start(label: string, rel: Release, started: Proc[]): Promise<FarmNode> {
   const proc = await rel.foreground(`${label} foreground`);
   started.push(proc);
   const pong = await waitForClient(() => rel.ping(), { proc, timeoutMs: 90_000, what: label });
@@ -76,7 +76,7 @@ test('J5: three cluster_jobs nodes: remote spawn, sync sends, casts, Values, no 
   const project = await stageFixture(NAME, join(uat.env.work, NAME));
   const cookie = uat.env.cookie();
   const envs = (['j5c', 'j5w1', 'j5w2'] as const).map((n) => ({ RELEASE_NODE: uat.env.nodeName(n), RELEASE_COOKIE: cookie }) as Record<string, string>);
-  
+
   const rels: Release[] = [];
   for (const [i, e] of envs.entries()) {
     rels.push(await uat.step(`beamtalk release --output <deploy ${i}>`, () => deploy(uat, project, join(uat.env.work, `deploy-${i}`), e), BUILD_STEP));
@@ -152,8 +152,8 @@ test('J5: three cluster_jobs nodes: remote spawn, sync sends, casts, Values, no 
       await expect.poll(events, EVENT).toContainEqual(['down', w2.name]);
       expect(await sc('connected')).not.toContain(w2.name);
       expect(await sc('connected'), 'the survivor stayed connected').toContain(w1.name);
-      w2.proc.stopped = true; // halted on purpose by the scenario: not a leak
       await waitForExit(w2.proc, 30_000);
+      w2.proc.stopped = true; // halted on purpose by the scenario and confirmed gone: not a leak
       const dead = await rel2.ping();
       expect(dead.code, dead.stdout + dead.stderr).not.toBe(0);
       expect((await rel1.ping()).code, 'worker 1 is still up').toBe(0);
