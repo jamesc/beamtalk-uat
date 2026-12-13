@@ -1554,6 +1554,24 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+[[test]]
+id = "journeys/j1-install.test.ts::J1: the installed stdlib class beams match beamtalk_stdlib.app"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: the installed runtime header is present and native Erlang using it builds"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j1-install.test.ts::J1: the installed stdlib sources and example corpus are present"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # ── J6 Live development (BT-5322, ADR 0154 § 6) ───────────────────────────
 # New tests land incubating (BT-5314). They will absorb journeys/j6-interim.test.ts, which
 # stays (blocking) until these graduate: owner decision, see the BT-5322 follow-up issue.
