@@ -736,6 +736,14 @@ blocking_set = "phase2"
 blocking_set_targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 status_by_target = { windows-x86_64 = "incubating" }
 
+# BT-6115 (uat gap G2): the report's removed-class warning and its whole text, verbatim, and
+# "0 errors, 0 warnings." for a clean tarball. Not @fast.
+[[test]]
+id = "journeys/j4-upgrade-report.test.ts::--upgrade-from reports a removed class as a warning, and a clean tarball as 0 errors, 0 warnings"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # Red on windows-x86_64 (incubating there) until BT-5381: the epmd the release started
 # runs from <deploy>\erts-*\bin and locks the directory, so the in-place 1.1 release fails.
 [[test]]
@@ -776,6 +784,14 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6117: BT-6049 gap G4, cli_release.rs row 22"]
+
+# BT-6114 (uat gap G1, BT-6049): the launcher's rpc and eval deliver the argument byte for byte.
+[[test]]
+id = "journeys/j4-launcher-args.test.ts::launcher rpc and eval deliver parentheses, percent sequences and non-ASCII text unchanged (BT-6114)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6114: eval/rpc argument arrives unchanged (parentheses, percent sequences, trailing %, non-ASCII on Windows); in-repo cli_release.rs counterpart"]
 
 # Permanent regression test for BT-5283 / BT-5290 with a fixture uat owns (J9 also
 # covers it on mint, but mint can move on).
