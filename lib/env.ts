@@ -30,6 +30,11 @@ const STRIP = [
   // (BT-5634, BT-5635, BT-5638). A test that wants colour passes it explicitly.
   /^FORCE_COLOR$/i,
   /^CLICOLOR_FORCE$/i,
+  // erlef/setup-beam exports INSTALL_DIR_FOR_OTP (its OTP dir) on the runner, and the erlang.org
+  // Windows installer takes its install directory from it: J1's documented install then lands in
+  // setup-beam's directory, not C:\Program Files\Erlang OTP, which a user following the docs
+  // gets (BT-6203). A user has no such variable.
+  /^INSTALL_DIR_FOR_OTP$/i,
 ];
 
 const usedPorts = new Set<number>();
