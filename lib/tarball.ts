@@ -8,7 +8,7 @@
  *
  * Pure Node (zlib), so it works the same on every target; no system tar, no Python.
  */
-import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
@@ -82,6 +82,15 @@ function endOfMembers(tar: Buffer): number {
     off += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
   }
   throw new Error('tar: no end-of-archive marker');
+}
+
+/**
+ * The member names of a `.tar.gz` on disk, as `tar -tzf` prints them, read in process. Never shells
+ * out to `tar`: GNU tar (Git for Windows, first on PATH in bash steps) reads `C:` in an absolute
+ * Windows path as a remote host (`tar (child): Cannot connect to C: resolve failed`, BT-6204).
+ */
+export async function listTarGzNames(path: string): Promise<string[]> {
+  return listTar(gunzipSync(await readFile(path))).map((e) => e.name);
 }
 
 /** Every member of a (decompressed) tar: GNU long names applied. */
