@@ -142,6 +142,25 @@ test.describe('env isolation', () => {
     }
   });
 
+  test("setup-beam's INSTALL_DIR_FOR_OTP never reaches a child: the documented OTP installer would install there (BT-6203)", async () => {
+    const saved = process.env.INSTALL_DIR_FOR_OTP;
+    process.env.INSTALL_DIR_FOR_OTP = 'D:\\a\\_temp\\.setup-beam\\otp'; // what erlef/setup-beam exports
+    const env = await UatEnv.create();
+    try {
+      expect(env.childEnv().INSTALL_DIR_FOR_OTP).toBeUndefined();
+      process.env.Install_Dir_For_Otp = 'x'; // Windows names are case-insensitive
+      try {
+        expect(Object.keys(env.childEnv()).filter((k) => /^install_dir_for_otp$/i.test(k))).toEqual([]);
+      } finally {
+        delete process.env.Install_Dir_For_Otp;
+      }
+    } finally {
+      if (saved === undefined) delete process.env.INSTALL_DIR_FOR_OTP;
+      else process.env.INSTALL_DIR_FOR_OTP = saved;
+      await env.dispose();
+    }
+  });
+
   test('a forced-colour setting from the runner never reaches the toolchain; NO_COLOR does (BT-5634)', async () => {
     const saved = { FORCE_COLOR: process.env.FORCE_COLOR, CLICOLOR_FORCE: process.env.CLICOLOR_FORCE };
     process.env.FORCE_COLOR = '1'; // what Playwright's worker sets
