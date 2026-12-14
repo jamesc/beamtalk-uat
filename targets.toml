@@ -701,7 +701,7 @@ id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a sup
 # asdf shims (or the brew keg) first on PATH (BT-5513, fixed); J1 follows them (BT-5636). The apt route
 # is not tested: BT-5374.
 status = "incubating"
-issues = ["BT-5654", "BT-5655", "BT-5876", "BT-5965", "BT-6024", "BT-6106"]
+issues = ["BT-5654", "BT-5655", "BT-5876", "BT-5965", "BT-6024", "BT-6106", "BT-6203"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # ── J4 Releases (BT-5311, ADR 0154 § 6) ──────────────────────────────────
@@ -976,7 +976,7 @@ otp = ["min"]
 notes = ["new --app, deps add buccaneer (real registry), lockfile pins the closure, build --warnings-as-errors, run . serves GET / on $PORT, stop leaves nothing, deps update, warm rebuild"]
 # Red on 0.6.0-edge+afff161: run . drops $PORT (BT-5389); deps add pins only the direct dep (BT-5390);
 # build after run . recompiles everything (BT-5391).
-issues = ["BT-5389", "BT-5390", "BT-5391"]
+issues = ["BT-5389", "BT-5390", "BT-5391", "BT-6201"]
 
 [[test]]
 id = "journeys/j3-packages.test.ts::J3: offline, a locked project builds from cache and an unlocked deps add fails clearly"
@@ -1632,7 +1632,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red until BT-5401 (a crashed workspace reads the same as a stopped one). BT-5397 was the
 # contract: shared bindings are `Workspace bind:as:`, `:=` is session-local (ADR 0081).
-issues = ["BT-5702", "BT-5752"]
+issues = ["BT-5702", "BT-5752", "BT-6202"]
 
 [[test]]
 id = "journeys/j10-workspaces.test.ts::J10: workspace create works straight after workspace stop"
@@ -3058,6 +3058,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6121: BT-6049 gap G8, cli_release.rs row 27"]
+issues = ["BT-6204"]
 
 # BT-6125 (uat gap G12, BT-6049): the release launcher scripts.
 [[test]]
