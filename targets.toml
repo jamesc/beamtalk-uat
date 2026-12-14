@@ -2710,6 +2710,24 @@ isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-6129 (uat gap G16, git half). Isolated: it fetches native git dependencies (local remotes).
+# The Hex half is not covered: a released binary has no user-facing way to use a local Hex repo.
+[[test]]
+id = "adversarial/native-deps.test.ts::native git dependencies follow beamtalk.lock: a pin holds, a changed branch re-resolves only that dependency, deps update moves it (BT-6129)"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6129: native git deps resolve to the commits in beamtalk.lock; the Hex half is not covered yet"]
+
+[[test]]
+id = "adversarial/native-deps.test.ts::a transitive native git dependency recorded in beamtalk.lock is pinned on a fresh _build (BT-6129)"
+status = "incubating"
+isolated = "adv"
+targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6129: a transitive native git dep stays on its locked commit after _build is removed"]
+
 # BT-5411's permanent regression test (rule 4): PATH precedence. Red on 0.6.0-edge+4ca00b3 when
 # another beamtalk is first on PATH (the test puts a decoy there).
 [[test]]
