@@ -14,6 +14,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '../../lib/index.ts';
 import { buildRelease, stageFixture } from '../../lib/release.ts';
+import { listTarGzNames } from '../../lib/tarball.ts';
 
 const BUILD_STEP = { timeoutMs: 180_000 };
 const NAME = 'hello_release';
@@ -51,9 +52,8 @@ test('a release contains no test-only app in lib/, its .rel file or its tarball 
   });
 
   await uat.step('the tarball has the application and no test-only app', async () => {
-    const r = await uat.run('tar', ['-tzf', built.tarball!], { cwd: uat.env.work });
-    expect(r.code, `tar -tzf ${built.tarball}\n${r.stderr}`).toBe(0);
-    const entries = r.stdout.split(/\r?\n/).map((l) => l.trim().replace(/^\.\//, '')).filter(Boolean);
+    // Read in process: GNU tar on Windows takes `C:\...` for a remote host (BT-6204).
+    const entries = (await listTarGzNames(built.tarball!)).map((l) => l.trim().replace(/^\.\//, '')).filter(Boolean);
     const apps = new Set(entries.filter((e) => e.startsWith('lib/')).map((e) => appOf(e.split('/')[1] ?? '')));
     expect(apps, 'applications under lib/ in the tarball').toContain(NAME);
     expect([...apps].filter((a) => TEST_ONLY.test(a)), 'test-only apps in the tarball').toEqual([]);
