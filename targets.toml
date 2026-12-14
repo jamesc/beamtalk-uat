@@ -2970,6 +2970,21 @@ category = "distribution"
 status = "incubating"
 
 [[security.test]]
+id = "SEC-D15"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-D16"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
+id = "SEC-D17"
+category = "distribution"
+status = "incubating"
+
+[[security.test]]
 id = "SEC-L01"
 category = "leakage"
 status = "incubating"

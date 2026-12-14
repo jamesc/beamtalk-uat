@@ -36,9 +36,9 @@ const entry = (id: string, category: string, extra = '') => `\n[[security.test]]
 
 test('targets.toml lists the security tests by ID only', () => {
   const t = loadTargets().security.test;
-  expect(t.length).toBe(24);
+  expect(t.length).toBe(27);
   for (const x of t) expect(Object.keys(x).sort(), x.id).toEqual(['category', 'id', 'issues', 'status']);
-  expect(t.filter((x) => x.category === 'distribution').length).toBe(14);
+  expect(t.filter((x) => x.category === 'distribution').length).toBe(17);
   expect(t.filter((x) => x.category === 'leakage').length).toBe(10);
 });
 
