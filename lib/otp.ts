@@ -184,6 +184,51 @@ function windowsDocumentedInstall(major: number): InstallStep[] {
   ];
 }
 
+/**
+ * The registry keys the erlang.org Windows installer reads its default install directory from
+ * (its NSIS `InstallDirRegKey`): `HKLM\\SOFTWARE\\Ericsson\\Erlang\\<erts>` in either view.
+ */
+export const WINDOWS_OTP_REGISTRY_KEYS = ['HKLM:\\SOFTWARE\\Ericsson\\Erlang', 'HKLM:\\SOFTWARE\\WOW6432Node\\Ericsson\\Erlang'] as const;
+
+/**
+ * Windows, before the documented install (BT-6271): forget the OTP that erlef/setup-beam installed
+ * on the runner. Its installer run registers its directory (`D:\\a\\_temp\\.setup-beam\\otp`) under
+ * {@link WINDOWS_OTP_REGISTRY_KEYS}, and the erlang.org installer takes that registered directory
+ * as its default for the same OTP, so a "defaults, silent" run reinstalls over setup-beam's copy
+ * and leaves `C:\\Program Files\\Erlang OTP` empty. A user following the docs has no such key.
+ * Prints each key it finds and removes it, so the transcript names what was there.
+ */
+export function windowsForgetRunnerOtp(): InstallStep {
+  const keys = WINDOWS_OTP_REGISTRY_KEYS.map(psQuote).join(', ');
+  return powershell(
+    [
+      "$ErrorActionPreference = 'Stop'",
+      `foreach ($key in @(${keys})) {`,
+      "  if (-not (Test-Path -LiteralPath $key)) { Write-Output ('no registered Erlang: ' + $key); continue }",
+      "  foreach ($k in Get-ChildItem -LiteralPath $key) { Write-Output ('registered: ' + $k.Name + ' = ' + $k.GetValue('')) }",
+      "  Remove-Item -LiteralPath $key -Recurse -Force",
+      "  Write-Output ('removed: ' + $key)",
+      '}',
+    ].join('\n'),
+    "forget the runner's setup-beam OTP, which a user does not have (registered install dirs)",
+  );
+}
+
+/** Windows, after the documented install: where it went (a diagnostic; it never fails). */
+export function windowsOtpInstallReport(env: NodeJS.ProcessEnv = {}): InstallStep {
+  const keys = WINDOWS_OTP_REGISTRY_KEYS.map(psQuote).join(', ');
+  const root = psQuote(windowsErlangRoot(env));
+  return powershell(
+    [
+      "$ErrorActionPreference = 'Continue'",
+      `Write-Output ('documented dir exists: ' + (Test-Path -LiteralPath ${root}) + ' (' + ${root} + ')')`,
+      `foreach ($key in @(${keys})) { if (Test-Path -LiteralPath $key) { foreach ($k in Get-ChildItem -LiteralPath $key) { Write-Output ('registered: ' + $k.Name + ' = ' + $k.GetValue('')) } } }`,
+      'exit 0',
+    ].join('\n'),
+    'where the installer put OTP',
+  );
+}
+
 /** A directory the documented install puts first on PATH: fixed, or a command's output + a suffix. */
 export type PathEntry = { dir: string } | { cmd: string; args: string[]; suffix: string; note: string };
 

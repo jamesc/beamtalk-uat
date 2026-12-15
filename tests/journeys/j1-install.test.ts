@@ -22,7 +22,7 @@
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedPath, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath, resolveDocumentedPath } from '../../lib/otp.ts';
+import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedPath, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath, resolveDocumentedPath, windowsForgetRunnerOtp, windowsOtpInstallReport } from '../../lib/otp.ts';
 import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
 import { bashExe, bashPath, exe, fetchReleaseAsset, installerFlags, IS_WIN, loadCandidate, pathWith, supersededInstall, supersededInstaller, verifiedArchive, candidateInstaller, type CandidateInstaller } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
@@ -156,6 +156,16 @@ test('J1: the Windows zip plus PATH is the documented install', { tag: ['@max-ot
 test('J1: the documented OTP install provides a supported erl', { tag: ['@max-otp', '@install'] }, async ({ uat }) => {
   const target = hostTarget();
   const major = uat.toolchain.otpMajor ?? (await detectOtpMajor());
+  // Windows: the runner's setup-beam OTP registered its install dir, which the erlang.org installer
+  // then takes as its default; a user has no such key (BT-6271).
+  if (target === 'windows-x86_64') {
+    const f = windowsForgetRunnerOtp();
+    await uat.step(f.note, async () => {
+      const r = await uat.run(f.cmd, f.args, { timeoutMs: 60_000 });
+      if (r.code !== 0) annotateFailureClass(test.info(), 'infra');
+      expect(r.code, r.stdout + r.stderr).toBe(0);
+    });
+  }
   for (const s of documentedInstall(target, major)) {
     await uat.step(s.note, async () => {
       const r = await uat.run(s.cmd, s.args, { timeoutMs: 1_500_000 });
@@ -163,6 +173,12 @@ test('J1: the documented OTP install provides a supported erl', { tag: ['@max-ot
       if (cls) annotateFailureClass(test.info(), cls);
       expect(r.code, r.stdout + r.stderr).toBe(0);
     }, { timeoutMs: 1_520_000 });
+  }
+  if (target === 'windows-x86_64') {
+    const r = windowsOtpInstallReport(uat.env.childEnv());
+    await uat.step(r.note, async () => {
+      await uat.run(r.cmd, r.args, { timeoutMs: 60_000 });
+    });
   }
   // The docs' shell-profile line: what the install puts first on PATH (BT-5636). Every later
   // child, the two checks below included, then sees the PATH a user following the docs has.

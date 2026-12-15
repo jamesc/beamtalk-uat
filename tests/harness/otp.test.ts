@@ -372,3 +372,29 @@ test('the Intel macOS install script picks the newest release of the major (nume
   expect(two.status).not.toBe(0);
   expect(two.stderr).toContain('expected one ~/.otp/otp-28.* directory');
 });
+
+// ── BT-6271: J1 on Windows must not inherit the runner's setup-beam install dir ───────────
+
+test("Windows J1 forgets the runner's registered setup-beam OTP before the documented install (BT-6271)", async () => {
+  const { readFileSync } = await import('node:fs');
+  const { WINDOWS_OTP_REGISTRY_KEYS, windowsForgetRunnerOtp, windowsOtpInstallReport } = await import('../../lib/otp.ts');
+  const script = (s: { args: string[] }) => Buffer.from(s.args[3]!, 'base64').toString('utf16le');
+  const forget = script(windowsForgetRunnerOtp());
+  // Both registry views the installer's default directory can come from are printed, then removed.
+  expect(WINDOWS_OTP_REGISTRY_KEYS).toHaveLength(2);
+  for (const k of WINDOWS_OTP_REGISTRY_KEYS) {
+    expect(k).toMatch(/^HKLM:\\SOFTWARE\\(WOW6432Node\\)?Ericsson\\Erlang$/);
+    expect(forget).toContain(`'${k}'`);
+  }
+  expect(forget).toContain('Remove-Item -LiteralPath $key -Recurse -Force');
+  expect(forget).toContain("Write-Output ('registered: '");
+  // The report never fails the test: it only says where the installer went.
+  const report = script(windowsOtpInstallReport({ ProgramFiles: 'C:\\Program Files' }));
+  expect(report).toContain('Erlang OTP');
+  expect(report).toContain('exit 0');
+  // The test runs the forget step first, on Windows only, ahead of every documented install step.
+  const src = readFileSync(new URL('../journeys/j1-install.test.ts', import.meta.url), 'utf8');
+  expect(src).toMatch(/if \(target === 'windows-x86_64'\) \{\n\s+const f = windowsForgetRunnerOtp\(\);[\s\S]*?\n  for \(const s of documentedInstall\(target, major\)\) \{/);
+  // The documented steps themselves are unchanged: the forget step is not part of the documented install.
+  expect(documentedInstall('windows-x86_64', 29).map((s) => s.note).join()).not.toMatch(/forget/);
+});
