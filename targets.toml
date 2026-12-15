@@ -940,7 +940,6 @@ id = "journeys/j5-cluster-jobs.test.ts::J5: three cluster_jobs nodes: remote spa
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-6258"]
 
 # ── J8 Upgrade path (BT-5324, ADR 0154 § 6) ───────────────────────────────
 # The previous release installed with the documented installer, a project (with a git
@@ -1813,7 +1812,6 @@ id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: every tool the server lists h
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-6092"]
 
 # BT-5722 (sessions and evals: stoppable evals, no leaked sessions, a lost workspace node. Every test lands incubating.)
 
@@ -1822,7 +1820,6 @@ id = "journeys/j6-sessions.test.ts::J6 sessions: an evaluation that never ends i
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5971"]
 
 [[test]]
 id = "journeys/j6-sessions.test.ts::J6 sessions: the workspace node killed under a connected MCP client and a connected REPL: each reports it or comes back, neither hangs"
@@ -2568,7 +2565,6 @@ id = "bench/perf.test.ts::repl.startup: from `beamtalk repl` to the first prompt
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5756"]
 
 [[test]]
 id = "bench/perf.test.ts::repl.eval_rtt: one evaluation in a REPL on a running workspace"
@@ -2576,7 +2572,6 @@ id = "bench/perf.test.ts::repl.eval_rtt: one evaluation in a REPL on a running w
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5757"]
 
 [[test]]
 id = "bench/perf.test.ts::release.start: from bin/<name> foreground to the first answered ping"
@@ -3041,7 +3036,7 @@ id = "adversarial/mcp-paths.test.ts::MCP started in a directory with no project 
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5893", "BT-5898"]
+issues = ["BT-5893"]
 
 [[security.test]]
 id = "SEC-L09"
