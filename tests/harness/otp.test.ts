@@ -165,7 +165,8 @@ test('documentedErlRoots / isUnderAny: the erl on PATH must be the documented in
 });
 
 // BT-5736: BT-5513 is Done and the test is still red, so the entry links the open Bugs triage filed
-// for that red (BT-5654, BT-5655) in its place.
+// for that red (BT-5654, BT-5655) in its place. Those and the later ones are Done or Canceled; the
+// open Bug that keeps it red is BT-6271 (the owner replaced the links, 2026-12-15).
 test('J1 checks the erl on PATH is the documented install, classed docs, linked to its open Bugs (BT-5450, BT-5736)', () => {
   const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
   const documented = /test\('J1: the documented OTP install provides a supported erl'[\s\S]*?\n\}\);/.exec(src)?.[0] ?? '';
@@ -179,7 +180,7 @@ test('J1 checks the erl on PATH is the documented install, classed docs, linked 
   // weakens the gate), so the list is checked to contain them, not to equal them.
   const issues = /^issues = \[(.*)\]$/m.exec(entry)?.[1] ?? '';
   const linked = [...issues.matchAll(/"(BT-\d+)"/g)].map((m) => m[1]);
-  expect(linked).toEqual(expect.arrayContaining(['BT-5654', 'BT-5655', 'BT-5876', 'BT-5965', 'BT-6024']));
+  expect(linked).toEqual(expect.arrayContaining(['BT-6271']));
 });
 
 // ── BT-5636: the documented install's PATH, as docs/beamtalk-installation.md gives it ──────
