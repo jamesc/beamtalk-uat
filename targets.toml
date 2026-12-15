@@ -3055,7 +3055,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6121: BT-6049 gap G8, cli_release.rs row 27"]
-issues = ["BT-6204"]
+issues = ["BT-6270"]
 
 # BT-6125 (uat gap G12, BT-6049): the release launcher scripts.
 [[test]]
