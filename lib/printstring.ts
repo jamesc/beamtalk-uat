@@ -12,7 +12,11 @@
  * string:
  *  - a String: `"..."` with the ADR 0138 escapes only (`""` is a quote, `\\`, `\{`, `\r`,
  *    `\n`, `\t`, `\0`); a raw `{`, or any other backslash escape, is not a print string;
- *  - a Symbol: `#name` (the name verbatim, up to a delimiter);
+ *  - a Symbol: `#name` (the name verbatim, up to a delimiter), or `#'...'` when the name is not
+ *    a lexer-readable spelling (a node name `#'name@host'`, `#'foo bar'`; BT-6247): the text
+ *    between the quotes, a doubled `''` being one `'`, and a delimiter inside it ordinary text. A
+ *    quote that is never closed is refused. The bare operator Symbols that contain a comma
+ *    (`#,`) are not read: `,` separates collection elements;
  *  - a List or Array: `#(a, b)`, `#[a, b]`; a tuple: `{a, b}`; a Dictionary: `#{k => v}`;
  *  - an Integer or a Float; `true`, `false`, `nil`;
  *  - a class or a kind-headed label: `Counter`, `Integer class`, `Block/2`,
@@ -170,9 +174,26 @@ class Reader {
     }
   }
 
-  /** `#name`: the Symbol's name, verbatim up to a delimiter. */
+  /** `#name` (verbatim up to a delimiter) or `#'quoted name'` (`''` is one `'`). */
   symbol(): string {
     this.expect('#');
+    if (this.peek() === "'") {
+      this.i++;
+      let out = '';
+      for (;;) {
+        if (this.eof()) this.fail('unterminated quoted Symbol');
+        const c = this.s[this.i++]!;
+        if (c !== "'") {
+          out += c;
+        } else if (this.peek() === "'") {
+          this.i++;
+          out += "'";
+        } else {
+          if (!this.eof() && !DELIM.test(this.peek())) this.fail('a quoted Symbol runs into other text');
+          return out;
+        }
+      }
+    }
     const start = this.i;
     while (!this.eof() && !DELIM.test(this.peek()) && this.peek() !== '"') this.i++;
     if (this.i === start) this.fail('expected a Symbol name after #');

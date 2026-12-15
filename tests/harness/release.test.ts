@@ -111,6 +111,55 @@ test('the print-string reader covers what rpc prints for a Beamtalk value', () =
   expect(parsePrintString('#(Block/2, Set(1, 2))')).toEqual(['Block/2', 'Set(1, 2)']);
 });
 
+test("the print-string reader reads a quoted Symbol, #'...' with a doubled quote (BT-6247, BT-6258, BT-6259)", () => {
+  // A node name has an @, so since beamtalk BT-6247 it prints quoted: j5-cluster's `rpc "Farm whoami"`.
+  expect(parsePrintString("#'name@host'")).toBe('name@host');
+  expect(parsePrintString("#'u3b1536_j5a1@localhost'")).toBe('u3b1536_j5a1@localhost');
+  expect(parseRpcResult("#'name@host'\n")).toBe('name@host');
+  expect(parsePrintString("#'it''s'")).toBe("it's"); // a doubled quote is one quote
+  expect(parsePrintString("#''''")).toBe("'");
+  expect(parsePrintString("#''")).toBe('');
+  expect(parsePrintString("#'a, b'")).toBe('a, b'); // a delimiter inside the quotes does not end it
+  expect(parsePrintString("#'a)b\"c'")).toBe('a)b"c');
+  expect(parsePrintString("#(#'a@h', #b)")).toEqual(['a@h', 'b']);
+  expect(parsePrintString("{#'x y', 1}")).toEqual({ tuple: ['x y', 1] });
+  expect(parsePrintString("#{#'k@h' => #'v w'}")).toEqual({ 'k@h': 'v w' });
+  // Strict: a quote that is not closed is not a Symbol.
+  for (const bad of ["#'abc", "#'abc''", "#'", "#(#'a@h, #b)", "#'abc'x"]) {
+    expect(() => parsePrintString(bad), bad).toThrow(PrintStringError);
+  }
+});
+
+test('the print-string reader reads every spelling of beamtalk symbol_spelling_conformance.json', () => {
+  // Copied by hand from runtime/apps/beamtalk_runtime/test/fixtures/symbol_spelling_conformance.json
+  // of jamesc/beamtalk (the rule is symbol_literal/1 in beamtalk_primitive.erl): [name, spelling].
+  // Inline so the harness test stays hermetic and uat vendors nothing from beamtalk. The two
+  // spellings with a comma are the known gap, next test.
+  const spellings: [string, string][] = [
+    ['foo', '#foo'], ['foo_bar1', '#foo_bar1'], ['Foo', '#Foo'], ['_x', '#_x'], ['at:put:', '#at:put:'],
+    ['setValue:', '#setValue:'], ['a:b', '#a:b'], ['+', '#+'], ['>=', '#>='],
+    ['foo bar', "#'foo bar'"], ['rename-class', "#'rename-class'"], ['w1@localhost', "#'w1@localhost'"],
+    ['Foo class', "#'Foo class'"], ['1abc', "#'1abc'"], ['a::b', "#'a::b'"], ['a:=', "#'a:='"],
+    ['café', "#'café'"], ["it's", "#'it''s'"], ['', "#''"],
+    ['-', '#-'], ['*', '#*'], ['/', '#/'], ['<', '#<'], ['>', '#>'], ['=', '#='], ['~', '#~'], ['%', '#%'],
+    ['&', '#&'], ['?', '#?'], ['\\', '#\\'],
+    ['|', "#'|'"], ['!', "#'!'"], ['^', "#'^'"], ['+a', "#'+a'"], ['a+', "#'a+'"], ['@', "#'@'"],
+    ['#', "#'#'"], ['$', "#'$'"], ['.', "#'.'"],
+  ];
+  for (const [name, spelling] of spellings) {
+    expect(parsePrintString(spelling), spelling).toBe(name);
+    expect(parsePrintString(`#(${spelling}, ${spelling})`), spelling).toEqual([name, name]);
+  }
+});
+
+test('known gap: a bare binary-operator Symbol that contains a comma is not read (#, and #+-*/<>=~%&?,\\)', () => {
+  // The fixture spells the comma operator bare (`#,`), but `,` separates collection elements, so
+  // reading it would turn `#(#+, 1)` into one Symbol `+,`. The J5 journeys never print one; the
+  // reader keeps refusing it rather than misread a collection.
+  for (const t of ['#,', '#+-*/<>=~%&?,\\']) expect(() => parsePrintString(t), t).toThrow(PrintStringError);
+  expect(parsePrintString('#(#+, 1)')).toEqual(['+', 1]);
+});
+
 test('every hostile injection argument survives its String print string', () => {
   // The arguments of injection.test.ts's rpc step, and the characters the runtime escapes.
   const args = ['$(node${IFS}/t/l.js)', '`node${IFS}/t/l.js`', "a'b\"c\\d", '%PATH%!PATH!%COMSPEC%', '^&node;/t/l.js"&node;/t/l.js&"', 'x>/t/m.redirect', '{}}{', 'a\r\n\t\0b', 'zoë/λ'];
