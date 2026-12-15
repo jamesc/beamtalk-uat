@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkPr, report, type PrCheck } from '../../scripts/governance/diff.ts';
+import { collectNightlies, NIGHTLIES_WANTED, type RunRow } from '../../scripts/governance/nightlies.ts';
 import { latestNightlyFrom, linkedIssueProblems, nightlyOutcomes, nightlyTargets, type LinkedIssue, type Nightly, type NightlyRow } from '../../scripts/governance/linked-issues.ts';
 import type { GateResult } from '../../lib/gate-result.ts';
 import { BOT_BRANCHES, botKind } from '../../scripts/governance/targets-diff.ts';
@@ -337,7 +338,7 @@ test('linked-issues.yml runs on main and on a schedule only, with LINEAR_API_KEY
 test('nightlies.ts reads the gate results as graduation does: trusted names, regular files, Zod-checked', () => {
   const g = readFileSync(join(ROOT, 'scripts', 'governance', 'nightlies.ts'), 'utf8');
   expect(g).toContain('if (!art.isDirectory() || !isGraduationArtifact(art.name, row.attempt)) continue;');
-  expect(g).toContain("'databaseId,displayTitle,conclusion,event,attempt'");
+  expect(g).toContain('display_title');
   expect(g).toContain("r.event === 'repository_dispatch'");
   expect(g).toContain('const res = parseGateResultFile(readFileSync(f, ');
   expect(g).not.toMatch(/as GateResult\)/);
@@ -363,4 +364,28 @@ test('README "Governance" says what is enforced and what is advisory', () => {
   expect(gov).toContain('**Enforced**');
   expect(gov).toContain('**Advisory**');
   for (const s of ['test.fail', 'test.describe.fail', 'expect.soft', 'bot/graduation', 'bot/triage-links', 'linked-issues.yml', 'package*.json', 'fixtures/**']) expect(gov, s).toContain(s);
+});
+
+test('BT-6280: nightlies are found past the edge traffic, however many edge runs sit between them', () => {
+  // Newest first: 40 edge runs per day between nightlies (~20 min cadence is 72/day; 40 is conservative),
+  // 20 nights back. The old helper read the newest 200 rows, so it saw 5 nightlies at most.
+  const rows: RunRow[] = [];
+  let id = 1000;
+  for (let day = 0; day < 20; day++) {
+    for (let i = 0; i < 40; i++) rows.push({ databaseId: id--, displayTitle: `Gate · edge ${day}.${i}`, conclusion: 'success', event: 'repository_dispatch', attempt: 1 });
+    rows.push({ databaseId: 5000 - day, displayTitle: `Gate · nightly 0.9.${day}`, conclusion: 'success', event: 'repository_dispatch', attempt: 1 });
+    // Not nightlies: a manual run, a cancelled one, and a security-results run.
+    rows.push({ databaseId: 9000 - day, displayTitle: `Gate · nightly manual ${day}`, conclusion: 'success', event: 'workflow_dispatch', attempt: 1 });
+    rows.push({ databaseId: 8000 - day, displayTitle: `Gate · nightly 0.9.${day}`, conclusion: 'cancelled', event: 'repository_dispatch', attempt: 1 });
+    rows.push({ databaseId: 7000 - day, displayTitle: 'Gate · security results', conclusion: 'success', event: 'repository_dispatch', attempt: 1 });
+  }
+  const perPage = 100;
+  const pages: number[] = [];
+  const found = collectNightlies((n) => (pages.push(n), rows.slice((n - 1) * perPage, n * perPage)), NIGHTLIES_WANTED, perPage);
+  expect(found.map((r) => r.databaseId)).toEqual(Array.from({ length: NIGHTLIES_WANTED }, (_, d) => 5000 - d));
+  expect(NIGHTLIES_WANTED).toBeGreaterThanOrEqual(15);
+  // The fixed-window helper this replaced: the newest 200 rows hold only a few nightlies.
+  expect(collectNightlies((n) => (n === 1 ? rows.slice(0, 200) : []), NIGHTLIES_WANTED, 200).length).toBeLessThan(10);
+  // It stops paging when the runs run out.
+  expect(collectNightlies((n) => (n === 1 ? rows.slice(0, 10) : (() => { throw new Error('read past the end'); })()), 99, perPage).length).toBe(0);
 });

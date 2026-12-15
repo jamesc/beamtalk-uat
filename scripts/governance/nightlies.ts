@@ -14,7 +14,7 @@ import { lstatSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GateResult } from '../../lib/gate-result.ts';
-import { isGraduationArtifact, parseGateResultFile } from '../../lib/graduation.ts';
+import { GRADUATION_STREAK, isGraduationArtifact, parseGateResultFile } from '../../lib/graduation.ts';
 import { latestNightlyFrom, type Nightly, type NightlyRow } from './linked-issues.ts';
 import { ghRecordsApi, readRecords, type RecordsApi } from '../../lib/provenance.ts';
 
@@ -37,16 +37,43 @@ function* walk(dir: string): Generator<string> {
 /** The largest gate-result file read: one leg's results are a few hundred KiB at most. */
 const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 
+/** Nightlies wanted: graduation's streak plus margin for skipped, cancelled and non-dispatch runs. */
+export const NIGHTLIES_WANTED = GRADUATION_STREAK + 5;
+const RUNS_PER_PAGE = 100;
+/** A hard stop for the paging (4000 runs), so a listing that never fills cannot loop for ever. */
+const MAX_RUN_PAGES = 40;
+
+const isCompletedNightly = (r: RunRow) => /^Gate · nightly\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion);
+
+/**
+ * Pages through gate.yml's completed runs, newest first, until `wanted` nightlies are found or the
+ * runs run out. Edge runs fire about every 20 minutes, so a fixed window of the newest runs (BT-6280)
+ * reaches back only days; paging by what is found keeps the window on the nightlies whatever the
+ * edge traffic. `page` is 1-based and returns one page of raw rows.
+ */
+export function collectNightlies(page: (n: number) => RunRow[], wanted: number = NIGHTLIES_WANTED, perPage: number = RUNS_PER_PAGE, maxPages: number = MAX_RUN_PAGES): RunRow[] {
+  const found: RunRow[] = [];
+  for (let n = 1; n <= maxPages && found.length < wanted; n++) {
+    const rows = page(n);
+    found.push(...rows.filter(isCompletedNightly));
+    if (rows.length < perPage) break;
+  }
+  return found;
+}
+
 /**
  * Completed nightly runs, newest first. Only runs the nightly dispatch started count (a
  * manual re-run is not another night), and cancelled (superseded) runs are not nightlies.
+ * Each page is requested by number (`per_page=100&page=N`): `--paginate` can stop silently.
  */
-export function completedNightlies(): RunRow[] {
-  const rows = JSON.parse(
-    // 200: each nightly and release also adds a `Gate · security results` run (BT-5320).
-    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '200', '--json', 'databaseId,displayTitle,conclusion,event,attempt']),
-  ) as RunRow[];
-  return rows.filter((r) => /^Gate · nightly\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion));
+export function completedNightlies(repo: string = process.env.GITHUB_REPOSITORY || 'jamesc/beamtalk-uat'): RunRow[] {
+  return collectNightlies((n) => {
+    const q = `status=completed&event=repository_dispatch&per_page=${RUNS_PER_PAGE}&page=${n}`;
+    const body = JSON.parse(gh(['api', `repos/${repo}/actions/workflows/gate.yml/runs?${q}`])) as {
+      workflow_runs: Array<{ id: number; display_title: string; conclusion: string | null; event: string; run_attempt: number }>;
+    };
+    return body.workflow_runs.map((r) => ({ databaseId: r.id, displayTitle: r.display_title, conclusion: r.conclusion ?? '', event: r.event, attempt: r.run_attempt }));
+  });
 }
 
 /**
