@@ -68,19 +68,22 @@ channels = ["edge", "nightly", "release"]
 shards = 1
 
 # macos-x86_64: min-major.
-# BT-6285: five shards. As one shard (2 workers) this leg hit the 1500 s globalTimeout on nightly
+# BT-6285: eight shards. As one shard (2 workers) this leg hit the 1500 s globalTimeout on nightly
 # run 49512889479 (340 of 343 tests done, 0 red) and its wall time kept growing: 30 min
 # (12-12), 34 min (12-14), 36 min (12-15). That run's leg report holds 2,699 test-seconds over
-# 343 tests (about 22.5 min on 2 workers, plus install); Playwright shards by contiguous test
-# ranges, and the five ranges come to 197, 157, 335, 905 and 1,105 test-seconds, i.e. about 1.6,
-# 1.3, 2.8, 7.5 and 9.2 min on 2 workers. Four shards left the last at about 11.4 min, too close
-# to the ~15 min target once install and growth are counted. Sharded legs are not `complete`
-# (gate.yml), like Windows; the result job's expected-tests check still covers every shard.
+# 343 tests (about 22.5 min on 2 workers, plus install). Playwright shards by contiguous test
+# ranges, so the heavy journeys and adversarial tests (J8, J4, concurrency, exhaustion, locks)
+# land in the last ranges. A first try with five shards (gate run 49531765207) measured
+# 1.8 / 1.5 / 5.2 / 8.5 / 16.4 min of Playwright time, the last over the ~15 min target; the same
+# model (greedy over 2 workers, per-test times from that run) gives the worst shard 18.8 min for
+# 4, 16.3 for 5, 14.9 for 6, 11.9 for 7, 9.9 for 8 and 9.4 for 9. Eight puts the worst shard
+# under 10 min with room for growth. Sharded legs are not `complete` (gate.yml), like Windows;
+# the result job's expected-tests check still covers every shard.
 [[leg]]
 target = "macos-x86_64"
 otp = "min"
 channels = ["nightly", "release"]
-shards = 5
+shards = 8
 
 # windows: the erlang.org installer offers the newest -> max-major.
 # BT-5424: twelve shards (8 was not enough: run 46534732643, shard 6/8 held 31 cli/workspace/*
