@@ -712,7 +712,7 @@ id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a sup
 # asdf shims (or the brew keg) first on PATH (BT-5513, fixed); J1 follows them (BT-5636). The apt route
 # is not tested: BT-5374.
 status = "incubating"
-issues = ["BT-6271", "BT-6283"]
+issues = ["BT-6271", "BT-6283", "BT-6380"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # ── J4 Releases (BT-5311, ADR 0154 § 6) ──────────────────────────────────
@@ -987,7 +987,7 @@ otp = ["min"]
 notes = ["new --app, deps add buccaneer (real registry), lockfile pins the closure, build --warnings-as-errors, run . serves GET / on $PORT, stop leaves nothing, deps update, warm rebuild"]
 # Red on 0.6.0-edge+afff161: run . drops $PORT (BT-5389); deps add pins only the direct dep (BT-5390);
 # build after run . recompiles everything (BT-5391).
-issues = ["BT-5389", "BT-5390", "BT-5391", "BT-6201"]
+issues = ["BT-5389", "BT-5390", "BT-5391", "BT-6201", "BT-6373"]
 
 [[test]]
 id = "journeys/j3-packages.test.ts::J3: offline, a locked project builds from cache and an unlocked deps add fails clearly"
@@ -2671,7 +2671,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red (intermittently: it depends where the SIGTERM lands) on 0.6.0-edge+4ca00b3: an interrupted
 # flush can leave <file>.bt-staging.*.tmp in src/ (BT-5409).
-issues = ["BT-5409", "BT-5878", "BT-6026", "BT-6282", "BT-6348"]
+issues = ["BT-5409", "BT-5878", "BT-6026", "BT-6282", "BT-6348", "BT-6379"]
 
 [[test]]
 id = "adversarial/locks.test.ts::a SIGKILLed build lock holder: the next build proceeds within 5 s"
