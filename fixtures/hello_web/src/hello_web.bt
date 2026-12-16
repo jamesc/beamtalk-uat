@@ -9,12 +9,8 @@ Object subclass: HelloWeb
   class serve =>
     (Buccaneer
       start: #{#port => self port}
-      handler: [:ex |
-        ex
-          sendResp: 200
-          headers: #()
-          body: "hello from beamtalk"
-      ]) unwrap
+      handler: [:ex | ex sendResp: 200 headers: #() body: "hello from beamtalk"]
+    ) unwrap
 
   /// The port to listen on: `$PORT`, else 4000.
   class port -> Integer =>
