@@ -65,22 +65,40 @@ export function documentedInstall(target: TargetName, major: number): InstallSte
       return [otpBuildsMacosInstall(major)];
     case 'linux-x86_64':
       // `apt install erlang` is older than the supported window on ubuntu-24.04
-      // (ADR 0154 § 1), so J1 uses the asdf method and files the apt docs Bug.
-      return asdfInstall(major);
+      // (ADR 0154 § 1). The docs lead with a prebuilt OTP from builds.hex.pm (BT-6428, jamesc/beamtalk
+      // PR #6693); asdf is their slower alternative (a 30+ minute source build that cannot finish
+      // inside the test's cap), so it is no longer the route under test.
+      return [otpBuildsLinuxInstall(major)];
   }
 }
 
+/** Where docs/beamtalk-installation.md puts a prebuilt Ubuntu 24.04 OTP: `$HOME/.otp/otp-<version>/OTP-<version>`. */
+export const HEX_OTP_BUILDS_URL = 'https://builds.hex.pm/builds/otp/ubuntu-24.04';
+
 /**
- * The documented asdf route (Linux). From
- * docs/beamtalk-installation.md (asdf >= 0.16): "Installing is not enough: select the
- * version and put the asdf shims on PATH". The shims are {@link documentedPath}.
+ * The documented Ubuntu 24.04 route (BT-6428), as docs/beamtalk-installation.md gives it: pick the
+ * newest `OTP-<major>.x` release from builds.hex.pm's `builds.txt` (the docs' "pick a supported
+ * OTP-<version> from the builds.txt list"; release candidates are skipped), then
+ * `mkdir -p "$HOME/.otp/otp-$OTP_VERSION"`,
+ * `curl -fsSL .../OTP-$OTP_VERSION.tar.gz | tar xz -C "$HOME/.otp/otp-$OTP_VERSION"` and
+ * `"$HOME/.otp/otp-$OTP_VERSION/OTP-$OTP_VERSION/Install" -minimal "$HOME/.otp/otp-$OTP_VERSION/OTP-$OTP_VERSION"`
+ * (the archive has no `bin/` until `Install -minimal` runs). The PATH line is {@link documentedPath}.
  */
-function asdfInstall(major: number): InstallStep[] {
-  return [
-    { cmd: 'asdf', args: ['plugin', 'add', 'erlang'], note: 'asdf plugin add erlang' },
-    { cmd: 'asdf', args: ['install', 'erlang', `latest:${major}`], note: `asdf install erlang latest:${major}` },
-    { cmd: 'asdf', args: ['set', '-u', 'erlang', `latest:${major}`], note: `asdf set -u erlang latest:${major}` },
-  ];
+function otpBuildsLinuxInstall(major: number): InstallStep {
+  const script = [
+    'set -eu',
+    // Fetched first, on its own: a failed curl (network) then stops the script with its own message.
+    `list=$(curl -fsSL ${HEX_OTP_BUILDS_URL}/builds.txt) || { echo "could not fetch builds.hex.pm builds.txt" >&2; exit 1; }`,
+    `v=$(printf '%s\\n' "$list" | sed -n 's|^OTP-\\(${major}\\(\\.[0-9][0-9]*\\)*\\)[[:space:]].*|\\1|p' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n -k5,5n | tail -n 1)`,
+    `[ -n "$v" ] || { echo "no OTP ${major} release in builds.hex.pm builds.txt" >&2; exit 1; }`,
+    'echo "OTP_VERSION=$v"',
+    `d="$HOME/${OTP_BUILDS_DIR}/otp-$v"`,
+    'mkdir -p "$d"',
+    `curl -fsSL "${HEX_OTP_BUILDS_URL}/OTP-$v.tar.gz" | tar xz -C "$d"`,
+    '"$d/OTP-$v/Install" -minimal "$d/OTP-$v"',
+    '[ -x "$d/OTP-$v/bin/erl" ] || { echo "no bin/erl in $d/OTP-$v after Install -minimal" >&2; exit 1; }',
+  ].join('\n');
+  return { cmd: 'sh', args: ['-c', script], note: `prebuilt OTP ${major} (newest) from builds.hex.pm into ~/${OTP_BUILDS_DIR}/otp-<version>/OTP-<version>` };
 }
 
 /** Where docs/beamtalk-installation.md puts a prebuilt Intel macOS OTP: `$HOME/.otp/otp-<version>`. */
@@ -235,7 +253,7 @@ export type PathEntry = { dir: string } | { cmd: string; args: string[]; suffix:
 /**
  * What docs/beamtalk-installation.md puts first on PATH after {@link documentedInstall}, in
  * order (the user's shell-profile `export PATH=...` line), as data:
- *  - Linux (asdf): `export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"`;
+ *  - Linux (builds.hex.pm, BT-6428): `export PATH="$HOME/.otp/otp-$OTP_VERSION/OTP-$OTP_VERSION/bin:$PATH"`;
  *  - Intel macOS (erlef/otp_builds): `export PATH="$HOME/.otp/otp-$OTP_VERSION/bin:$PATH"`, the one
  *    `otp-<major>.*` directory the install made;
  *  - Apple Silicon macOS: the versioned formula is keg-only: `export PATH="$(brew --prefix erlang@N)/bin:$PATH"`;
@@ -244,7 +262,15 @@ export type PathEntry = { dir: string } | { cmd: string; args: string[]; suffix:
 export function documentedPath(target: TargetName, major: number, home: string, env: NodeJS.ProcessEnv = {}): PathEntry[] {
   switch (target) {
     case 'linux-x86_64':
-      return [{ dir: join(env.ASDF_DATA_DIR || join(home, '.asdf'), 'shims') }];
+      // $OTP_VERSION is the version the install step chose: the one directory of this major.
+      return [
+        {
+          cmd: 'sh',
+          args: ['-c', `set -- "$HOME"/${OTP_BUILDS_DIR}/otp-${major}.*/OTP-${major}.*; [ $# -eq 1 ] && [ -d "$1" ] || { echo "expected one ~/${OTP_BUILDS_DIR}/otp-${major}.*/OTP-${major}.* directory, found: $*" >&2; exit 1; }; echo "$1"`],
+          suffix: 'bin',
+          note: `$HOME/${OTP_BUILDS_DIR}/otp-$OTP_VERSION/OTP-$OTP_VERSION/bin`,
+        },
+      ];
     case 'macos-x86_64':
       // $OTP_VERSION is the version the install step chose: the one directory of this major.
       return [
@@ -308,7 +334,7 @@ export function documentedStepClass(r: { code: number | null; stderr: string; ti
 
 /**
  * Where the documented OTP install for a target puts the `erl` a user then runs (J1,
- * BT-5450): asdf's data dir in `home` on Linux (its shims or installs), `~/.otp` on Intel macOS, Homebrew's
+ * BT-5450): `~/.otp` on Linux and Intel macOS, Homebrew's
  * prefixes on Apple Silicon macOS, and the erlang.org installer's default directory on Windows. setup-beam's OTP
  * (the runner's) is under none of them, so an `erl` found there proves the documented
  * install is the one in use.
@@ -316,7 +342,6 @@ export function documentedStepClass(r: { code: number | null; stderr: string; ti
 export function documentedErlRoots(target: TargetName, home: string, env: NodeJS.ProcessEnv = {}): string[] {
   switch (target) {
     case 'linux-x86_64':
-      return [env.ASDF_DATA_DIR || join(home, '.asdf')];
     case 'macos-x86_64':
       return [join(home, OTP_BUILDS_DIR)];
     case 'macos-arm64':

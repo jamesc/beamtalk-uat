@@ -17,7 +17,8 @@ test('documented OTP install per target (J1 helper; ADR 0154 § 1)', () => {
   expect(line('macos-x86_64')).toContain('erlef/otp_builds'); // BT-5876: no brew bottles on Intel; BT-5965: the docs' prebuilt archive
   expect(line('macos-x86_64')).not.toContain('brew');
   expect(line('macos-x86_64')).not.toContain('asdf');
-  expect(line('linux-x86_64')).toContain('asdf install erlang latest:28');
+  expect(line('linux-x86_64')).toContain('builds.hex.pm'); // BT-6428: the docs' prebuilt archive, not the asdf source build
+  expect(line('linux-x86_64')).not.toContain('asdf');
   expect(line('linux-x86_64')).not.toContain('apt'); // apt gives an OTP older than the window
   expect(line('windows-x86_64')).toContain('erlang.org installer');
 });
@@ -140,8 +141,8 @@ test('documentedErlRoots / isUnderAny: the erl on PATH must be the documented in
   const { documentedErlRoots, isUnderAny } = await import('../../lib/otp.ts');
   const { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
-  expect(documentedErlRoots('linux-x86_64', '/h')).toEqual([join('/h', '.asdf')]);
-  expect(documentedErlRoots('linux-x86_64', '/h', { ASDF_DATA_DIR: '/d' })).toEqual(['/d']);
+  expect(documentedErlRoots('linux-x86_64', '/h')).toEqual([join('/h', '.otp')]); // BT-6428: builds.hex.pm into ~/.otp
+  expect(documentedErlRoots('linux-x86_64', '/h', { ASDF_DATA_DIR: '/d' })).toEqual([join('/h', '.otp')]);
   expect(documentedErlRoots('macos-arm64', '/h')).toEqual(['/opt/homebrew', '/usr/local']);
   expect(documentedErlRoots('windows-x86_64', 'C:\\h', { ProgramFiles: 'C:\\Program Files' })[0]).toMatch(/Program Files[\\/]Erlang OTP$/);
 
@@ -185,18 +186,21 @@ test('J1 checks the erl on PATH is the documented install, classed docs, linked 
 
 // ── BT-5636: the documented install's PATH, as docs/beamtalk-installation.md gives it ──────
 
-test('documented install mirrors the docs: asdf selects the version (asdf set -u) after installing (BT-5636)', () => {
-  expect(documentedInstall('linux-x86_64', 28).map((s) => [s.cmd, ...s.args].join(' '))).toEqual([
-    'asdf plugin add erlang',
-    'asdf install erlang latest:28',
-    'asdf set -u erlang latest:28',
-  ]);
+test('documented install mirrors the docs: Ubuntu 24.04 extracts the builds.hex.pm archive, then Install -minimal (BT-6428)', () => {
+  const steps = documentedInstall('linux-x86_64', 28);
+  expect(steps).toHaveLength(1);
+  const [cmd, flag, script] = [steps[0]!.cmd, ...steps[0]!.args];
+  expect([cmd, flag]).toEqual(['sh', '-c']);
+  expect(script).toContain('curl -fsSL https://builds.hex.pm/builds/otp/ubuntu-24.04/builds.txt');
+  expect(script).toContain('curl -fsSL "https://builds.hex.pm/builds/otp/ubuntu-24.04/OTP-$v.tar.gz" | tar xz -C "$d"');
+  expect(script).toContain('"$d/OTP-$v/Install" -minimal "$d/OTP-$v"');
+  expect(script).toContain('d="$HOME/.otp/otp-$v"');
+  expect(script).not.toMatch(/\bapt\b|\basdf\b/);
 });
 
-test('documentedPath: asdf shims on Linux, the keg-only formula prefix on macOS, the installer bin on Windows (BT-5636, BT-5738)', async () => {
+test('documentedPath: the builds.hex.pm OTP bin on Linux, the keg-only formula prefix on macOS, the installer bin on Windows (BT-5636, BT-5738)', async () => {
   const { documentedPath } = await import('../../lib/otp.ts');
-  expect(documentedPath('linux-x86_64', 28, '/h')).toEqual([{ dir: join('/h', '.asdf', 'shims') }]);
-  expect(documentedPath('linux-x86_64', 28, '/h', { ASDF_DATA_DIR: '/data' })).toEqual([{ dir: join('/data', 'shims') }]);
+  expect(documentedPath('linux-x86_64', 28, '/h')).toEqual([expect.objectContaining({ cmd: 'sh', suffix: 'bin', note: '$HOME/.otp/otp-$OTP_VERSION/OTP-$OTP_VERSION/bin' })]); // BT-6428
   expect(documentedPath('macos-x86_64', 28, '/h')).toEqual([expect.objectContaining({ cmd: 'sh', suffix: 'bin', note: '$HOME/.otp/otp-$OTP_VERSION/bin' })]); // BT-5965
   expect(documentedPath('macos-arm64', 28, '/h')).toEqual([expect.objectContaining({ cmd: 'brew', args: ['--prefix', 'erlang@28'], suffix: 'bin' })]);
   // Windows (BT-5738): the installer leaves PATH alone and the docs add its bin. It goes FIRST, so the
@@ -313,9 +317,9 @@ test('macos-x86_64 installs the newest prebuilt OTP of the major from erlef/otp_
   expect(script).not.toMatch(/\bbrew\b|\basdf\b/);
   expect(documentedPath('macos-x86_64', 28, '/h', { ASDF_DATA_DIR: '/d' })).toHaveLength(1);
   expect(documentedErlRoots('macos-x86_64', '/h')).toEqual([join('/h', '.otp')]);
-  // Apple Silicon keeps Homebrew, which does have bottles there; Linux keeps asdf.
+  // Apple Silicon keeps Homebrew, which does have bottles there; Linux uses builds.hex.pm (BT-6428).
   expect(documentedInstall('macos-arm64', 28).map((s) => [s.cmd, ...s.args].join(' '))).toEqual(['brew install erlang@28']);
-  expect(documentedInstall('linux-x86_64', 28).map((s) => s.note)).toEqual(['asdf plugin add erlang', 'asdf install erlang latest:28', 'asdf set -u erlang latest:28']);
+  expect(documentedInstall('linux-x86_64', 28).map((s) => s.note)).toEqual(['prebuilt OTP 28 (newest) from builds.hex.pm into ~/.otp/otp-<version>/OTP-<version>']);
 });
 
 test('the Intel macOS install script picks the newest release of the major (numerically, no rc), lays it out where the PATH step finds it (BT-5965)', async () => {
@@ -397,4 +401,60 @@ test("Windows J1 forgets the runner's registered setup-beam OTP before the docum
   expect(src).toMatch(/if \(target === 'windows-x86_64'\) \{\n\s+const f = windowsForgetRunnerOtp\(\);[\s\S]*?\n  for \(const s of documentedInstall\(target, major\)\) \{/);
   // The documented steps themselves are unchanged: the forget step is not part of the documented install.
   expect(documentedInstall('windows-x86_64', 29).map((s) => s.note).join()).not.toMatch(/forget/);
+});
+
+// ── BT-6428: Ubuntu 24.04 follows the documented prebuilt route (builds.hex.pm) ─────────
+
+test('the Linux install script picks the newest release of the major (numerically, no rc), runs Install -minimal, lays it out where the PATH step finds it (BT-6428)', async () => {
+  if (process.platform === 'win32') return; // a sh script with a fake curl
+  const { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, readFileSync: read } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { execFileSync, spawnSync } = await import('node:child_process');
+  const { documentedPath, otpBinCandidates } = await import('../../lib/otp.ts');
+  const root = mkdtempSync(join(tmpdir(), 'btuat-hexotp-'));
+  const bin = join(root, 'fakebin');
+  const home = join(root, 'home');
+  mkdirSync(bin);
+  mkdirSync(home);
+  // The archive: OTP-<v>/Install, which makes bin/erl as the real one does (no bin/ before it).
+  const payload = join(root, 'payload', 'OTP-28.10');
+  mkdirSync(payload, { recursive: true });
+  writeFileSync(join(payload, 'Install'), '#!/bin/sh\n[ "$1" = "-minimal" ] || exit 2\nmkdir -p "$2/bin" && printf "#!/bin/sh\\n" > "$2/bin/erl" && chmod +x "$2/bin/erl"\n');
+  chmodSync(join(payload, 'Install'), 0o755);
+  const tgz = join(root, 'otp.tar.gz');
+  execFileSync('tar', ['czf', tgz, '-C', join(root, 'payload'), 'OTP-28.10']);
+  const builds = ['OTP-28.0-rc1 a 1', 'OTP-28.0 a 1', 'OTP-28.9 a 1', 'OTP-28.10.1-rc2 a 1', 'OTP-28.10 a 1', 'OTP-280.1 a 1', 'OTP-29.0 a 1', 'master a 1'].join('\n');
+  const log = join(root, 'curl.log');
+  writeFileSync(join(root, 'builds.txt'), builds + '\n');
+  writeFileSync(join(bin, 'curl'), `#!/bin/sh\nfor a; do u=$a; done\necho "$u" >> '${log}'\ncase "$u" in */builds.txt) cat '${join(root, 'builds.txt')}';; *) cat '${tgz}';; esac\n`);
+  chmodSync(join(bin, 'curl'), 0o755);
+  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
+  const [step] = documentedInstall('linux-x86_64', 28);
+  const r = spawnSync(step!.cmd, step!.args, { env, encoding: 'utf8' });
+  expect(r.status, r.stdout + r.stderr).toBe(0);
+  expect(r.stdout).toContain('OTP_VERSION=28.10');
+  expect(read(log, 'utf8').trim().split('\n')).toEqual([
+    'https://builds.hex.pm/builds/otp/ubuntu-24.04/builds.txt',
+    'https://builds.hex.pm/builds/otp/ubuntu-24.04/OTP-28.10.tar.gz',
+  ]);
+  const erl = join(home, '.otp', 'otp-28.10', 'OTP-28.10', 'bin', 'erl');
+  expect(existsSync(erl)).toBe(true);
+  // The PATH step finds that one directory.
+  const [entry] = documentedPath('linux-x86_64', 28, home);
+  if (!entry || 'dir' in entry) throw new Error('expected a command PATH entry');
+  const p = spawnSync(entry.cmd, entry.args, { env, encoding: 'utf8' });
+  expect(p.status, p.stderr).toBe(0);
+  expect(join(p.stdout.trim(), entry.suffix)).toBe(join(home, '.otp', 'otp-28.10', 'OTP-28.10', 'bin'));
+  // No release of the major: the step fails, saying so, and downloads no archive.
+  writeFileSync(join(root, 'builds.txt'), 'OTP-27.3 a 1\n');
+  writeFileSync(log, '');
+  const none = spawnSync(step!.cmd, step!.args, { env: { ...env, HOME: join(root, 'home2') }, encoding: 'utf8' });
+  expect(none.status).not.toBe(0);
+  expect(none.stderr).toContain('no OTP 28 release');
+  expect(read(log, 'utf8').trim().split('\n')).toEqual(['https://builds.hex.pm/builds/otp/ubuntu-24.04/builds.txt']);
+  // A failed list download stops the script with its own message.
+  writeFileSync(join(bin, 'curl'), '#!/bin/sh\nexit 22\n');
+  const down = spawnSync(step!.cmd, step!.args, { env, encoding: 'utf8' });
+  expect(down.status).not.toBe(0);
+  expect(down.stderr).toContain('could not fetch builds.hex.pm builds.txt');
 });
