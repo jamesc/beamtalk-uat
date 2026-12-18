@@ -706,11 +706,12 @@ blocking_set = "phase2"
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a supported erl"
-# Incubating: the documented OTP install (brew / erlang.org installer / asdf) cannot be verified from the
-# development sandbox. gate.yml installs asdf on Linux as asdf-vm.com documents it (BT-5450). The test
-# also checks the erl on PATH is the documented install's. The docs now select the version and put the
-# asdf shims (or the brew keg) first on PATH (BT-5513, fixed); J1 follows them (BT-5636). The apt route
-# is not tested: BT-5374.
+# Incubating: the documented OTP install (builds.hex.pm prebuilt on Linux, BT-6428 / brew / erlang.org
+# installer / asdf on Intel macOS) cannot be verified from the development sandbox. gate.yml installs asdf
+# on Intel macOS as asdf-vm.com documents it (BT-5450, BT-5876). The test also checks the erl on PATH is
+# the documented install's. The docs now select the version and put the install's bin (the prebuilt
+# directory, the asdf shims or the brew keg) first on PATH (BT-5513, fixed); J1 follows them (BT-5636).
+# The apt route is not tested: BT-5374.
 status = "incubating"
 issues = ["BT-6271", "BT-6283", "BT-6380", "BT-6428"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]

@@ -149,7 +149,8 @@ test('J1: the Windows zip plus PATH is the documented install', { tag: ['@max-ot
 });
 
 // The documented OTP install per target (ADR § 1); incubating in targets.toml. The Linux
-// route needs asdf, which gate.yml installs the way asdf-vm.com documents (BT-5450). No
+// route is a prebuilt OTP from builds.hex.pm (BT-6428); Intel macOS needs asdf, which gate.yml
+// installs the way asdf-vm.com documents (BT-5450). No
 // beamtalk runs here, so a red is never `toolchain`: a runner without the installer is
 // `infra`, a documented step that runs and fails is `docs` (lib/otp.ts documentedStepClass).
 // The apt route is not tested because it cannot give a supported OTP: BT-5374.
