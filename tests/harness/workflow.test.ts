@@ -247,30 +247,25 @@ test.describe('pr-gate.yml (called from a beamtalk PR labelled ci:uat)', () => {
 
 // ── J1's OTP edge cases: runner provisioning (BT-5450) ─────────────────────
 
-test('gate.yml provisions J1 a second OTP off PATH and asdf on Linux, before the tests, never failing the leg (BT-5450)', () => {
+test('gate.yml provisions J1 a second OTP off PATH before the tests, never failing the leg, and installs no asdf on Linux (BT-5450, BT-6428)', () => {
   const steps = yml.split(/\n(?=      - )/);
   const at = (re: RegExp) => steps.findIndex((s) => re.test(s));
   const otp27 = at(/provision-otp\.ts 27 "\$RUNNER_TEMP\/otp27"/);
-  const asdf = at(/asdf-vm\/asdf\/releases\/download/);
   const run = at(/name: Run the tests/);
   expect(otp27, 'OTP 27 provisioning step').toBeGreaterThan(0);
-  expect(asdf, 'asdf install step').toBeGreaterThan(0);
   expect(otp27).toBeLessThan(run);
-  expect(asdf).toBeLessThan(run);
-  for (const i of [otp27, asdf]) expect(steps[i], steps[i]).toMatch(/continue-on-error: true/);
-  // asdf only where it is the documented route, pinned and checked, and put on PATH for the tests.
-  expect(steps[asdf]).toMatch(/if: runner\.os == 'Linux'/);
-  expect(steps[asdf]).toMatch(/ASDF_SHA256: [0-9a-f]{64}\n/);
-  expect(steps[asdf]).toContain('sha256sum -c -');
-  expect(steps[asdf]).toContain('>> "$GITHUB_PATH"');
+  expect(steps[otp27], steps[otp27]).toMatch(/continue-on-error: true/);
   // The second OTP never goes on PATH: the leg's own OTP stays the one in use.
   expect(steps[otp27]).not.toContain('GITHUB_PATH');
-  // ci.yml's unsharded suite vs edge runs J1 too: the same provisioning, the same pins.
+  // Linux's documented OTP install is the builds.hex.pm prebuilt (BT-6428): no asdf, and no
+  // source-build dependencies, on a Linux leg. A user following the docs has neither.
+  expect(yml).not.toMatch(/asdf-\$\{ASDF_VERSION\}-linux-amd64/);
+  expect(yml).not.toMatch(/apt-get install[^\n]*build-essential/);
+  // ci.yml's unsharded suite vs edge runs J1 too: the same provisioning, and no asdf either.
   const ci = wf('ci.yml');
   expect(ci).toContain('provision-otp.ts 27 "$RUNNER_TEMP/otp27"');
-  for (const pin of [/ASDF_VERSION: (v[\d.]+)/, /ASDF_SHA256: ([0-9a-f]{64})/]) {
-    expect(ci.match(pin)?.[1], String(pin)).toBe(steps[asdf]!.match(pin)?.[1]);
-  }
+  expect(ci).not.toMatch(/asdf/i);
+  expect(ci).not.toMatch(/apt-get install[^\n]*build-essential/);
 });
 
 test('gate.yml installs asdf on Intel macOS for J1\'s documented route, pinned and checked, before the tests (BT-5876)', () => {
@@ -285,9 +280,8 @@ test('gate.yml installs asdf on Intel macOS for J1\'s documented route, pinned a
   expect(steps[mac]).toMatch(/ASDF_SHA256: [0-9a-f]{64}\n/);
   expect(steps[mac]).toContain('shasum -a 256 -c -');
   expect(steps[mac]).toContain('>> "$GITHUB_PATH"');
-  // The same asdf release as the Linux step.
-  const linux = at(/linux-amd64\.tar\.gz/);
-  expect(steps[mac]!.match(/ASDF_VERSION: (v[\d.]+)/)?.[1]).toBe(steps[linux]!.match(/ASDF_VERSION: (v[\d.]+)/)?.[1]);
+  // It is the only asdf install: Intel macOS is the one target the docs route to asdf.
+  expect(steps.filter((s) => /asdf-vm\/asdf\/releases\/download/.test(s))).toEqual([steps[mac]]);
 });
 
 test('provision-otp.ts checks the pinned sha256 and the major, exports BEAMTALK_UAT_OTP<major>_BIN, and never touches PATH (BT-5450)', () => {

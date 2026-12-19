@@ -362,28 +362,9 @@ jobs:
         shell: bash
         run: npx tsx scripts/provision-otp.ts 27 "$RUNNER_TEMP/otp27"
 
-      # J1's documented OTP install on Linux is asdf (docs/beamtalk-installation.md), which a
-      # stock runner does not have. Install it as asdf-vm.com documents (the release binary,
-      # pinned and hash-checked), with the asdf-erlang plugin's build dependencies (BT-5450).
-      - name: Install asdf, for J1's documented OTP install (Linux)
-        if: runner.os == 'Linux'
-        continue-on-error: true
-        shell: bash
-        env:
-          ASDF_VERSION: v0.19.0
-          ASDF_SHA256: f6aa14de1348c9a85f3095f79792a5cd04305c466e6458c69a36a1621cd729ef
-        run: |
-          set -euo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -y -q build-essential autoconf m4 libncurses-dev libssl-dev
-          curl -fsSL -o "$RUNNER_TEMP/asdf.tar.gz" "https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-amd64.tar.gz"
-          echo "${ASDF_SHA256}  $RUNNER_TEMP/asdf.tar.gz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/asdf-bin"
-          tar xzf "$RUNNER_TEMP/asdf.tar.gz" -C "$RUNNER_TEMP/asdf-bin" asdf
-          "$RUNNER_TEMP/asdf-bin/asdf" version
-          echo "$RUNNER_TEMP/asdf-bin" >> "$GITHUB_PATH"
-
-      # Intel macOS: Homebrew has no erlang bottles there, so the docs route it to asdf too
+      # J1's documented OTP install on Linux is a prebuilt OTP from builds.hex.pm (BT-6428), which
+      # needs only curl and tar, so Linux installs nothing here.
+      # Intel macOS: Homebrew has no erlang bottles there, so the docs route it to asdf
       # (BT-5876). Same release binary, pinned and hash-checked (darwin-amd64), plus the
       # asdf-erlang plugin's build dependencies from Homebrew.
       - name: Install asdf, for J1's documented OTP install (Intel macOS)
