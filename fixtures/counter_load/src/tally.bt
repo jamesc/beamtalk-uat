@@ -8,11 +8,14 @@ Actor subclass: Tally
   state: other = 0
   state: senders = 0
 
-  /// One sender's totals.
+  /// What a sender saw since its last report (BT-6529: progress while the load runs, not only at the end).
   addV1: a v2: b other: o =>
     self.v1 := self.v1 + a
     self.v2 := self.v2 + b
     self.other := self.other + o
+
+  /// A sender has sent everything and reported its last counts.
+  finished =>
     self.senders := self.senders + 1
 
   /// [v1, v2, other, senders finished]
