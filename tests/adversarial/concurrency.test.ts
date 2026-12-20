@@ -80,7 +80,9 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
         await sleep(25);
         report = numbers(await ev('t report'));
       }
-      test.info().annotations.push({ type: 'load', description: `edit landed with ${report[0]! + report[1]!} of ${TOTAL} replies tallied (${UNDER_WAY} wanted)` });
+      const tallied = report[0]! + report[1]!;
+      const how = tallied >= UNDER_WAY ? 'load under way' : 'FALLBACK: the 1.5 s deadline passed first';
+      test.info().annotations.push({ type: 'load', description: `edit landed with ${tallied} of ${TOTAL} replies tallied (${UNDER_WAY} wanted): ${how}` });
       // The load must still be running when the edit lands, or this tests nothing (a harness miss).
       const [, , , done] = report;
       if ((done ?? 0) >= SENDERS) {

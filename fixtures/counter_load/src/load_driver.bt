@@ -5,7 +5,8 @@
 Object subclass: LoadDriver
 
   /// Fork `k` senders. Each sends `batches` batches of `size` bump messages to `counter`, with
-  /// a `pauseMs` pause after each batch, then reports what it saw to `tally`.
+  /// a `pauseMs` pause after each batch, reporting what it saw to `tally` every 10 batches (so the test can see the load is under
+  /// way, BT-6529) and once more, with `finished`, at the end.
   class start: counter senders: k batches: batches size: size pauseMs: pauseMs tally: tally =>
     1
       to: k
@@ -31,6 +32,7 @@ Object subclass: LoadDriver
     a := 0
     b := 0
     o := 0
+    reportEvery := 10
     start := Time monotonic: #millisecond
     1
       to: batches
@@ -45,8 +47,18 @@ Object subclass: LoadDriver
           ]
         wait := start + (j * pauseMs) - (Time monotonic: #millisecond)
         wait > 0 ifTrue: [Timer sleep: wait]
+        j % reportEvery =:= 0 ifTrue: [
+          tally
+            addV1: a
+            v2: b
+            other: o
+          a := 0
+          b := 0
+          o := 0
+        ]
       ]
     tally
       addV1: a
       v2: b
       other: o
+    tally finished
