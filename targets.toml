@@ -695,7 +695,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
-issues = ["BT-5375"]
+issues = ["BT-5375", "BT-6562"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: the Windows zip plus PATH is the documented install"
