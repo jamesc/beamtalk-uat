@@ -305,6 +305,79 @@ test('fetchReleaseAsset: a transient failure on a rolling tag is infra; a persis
   }
 });
 
+test('fetchReleaseAsset retries a 403/404/429/5xx on a rolling tag, bounded and logged; a version tag is not retried (BT-6562)', async () => {
+  const { fetchReleaseAsset, RELEASES, RELEASE_FETCH, retryableStatus } = await import('../../lib/install.ts');
+  const { mkdtempSync, rmSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'btuat-retry-'));
+  const realFetch = globalThis.fetch;
+  const realErr = console.error;
+  const logs: string[] = [];
+  console.error = (...a: unknown[]) => void logs.push(a.join(' '));
+  const limits = { fetchMs: 500, probeDelayMs: 10, probeMs: 500, retryDelaysMs: [5, 5], retryBudgetMs: 1_000 };
+  const url = (tag: string) => `${RELEASES}/download/${tag}/install.sh`;
+  const info = () => ({ annotations: [] as { type: string; description?: string }[] });
+  let gets = 0;
+  const serve = (answers: (() => Response)[]) => {
+    gets = 0;
+    globalThis.fetch = (async (_u: string, init?: RequestInit) => {
+      if (init?.method === 'HEAD') return new Response('', { status: 404 });
+      return answers[Math.min(gets++, answers.length - 1)]!();
+    }) as typeof fetch;
+  };
+  try {
+    for (const s of [403, 404, 429, 500, 503]) expect(retryableStatus(s)).toBe(true);
+    for (const s of [200, 301, 400, 401, 410]) expect(retryableStatus(s)).toBe(false);
+
+    // 403 twice, then the asset: written, no class, each retry logged.
+    serve([() => new Response('', { status: 403 }), () => new Response('', { status: 403 }), () => new Response('#!/bin/sh\n')]);
+    const ok = info();
+    await fetchReleaseAsset(ok, 'edge', url('edge'), join(dir, 'a'), limits);
+    expect(gets).toBe(3);
+    expect(ok.annotations).toEqual([]);
+    expect(readFileSync(join(dir, 'a'), 'utf8')).toBe('#!/bin/sh\n');
+    expect(logs.filter((l) => /answered 403; retrying/.test(l))).toHaveLength(2);
+
+    // A persistent 403: three GETs, then the unchanged error; the status, retry-after,
+    // x-ratelimit-* and the first 200 bytes of the body are logged.
+    logs.length = 0;
+    serve([() => new Response('x'.repeat(500), { status: 403, headers: { 'retry-after': '60', 'x-ratelimit-remaining': '0', 'x-other': 'no' } })]);
+    await expect(fetchReleaseAsset(info(), 'edge', url('edge'), join(dir, 'b'), limits)).rejects.toThrow(/install\.sh: 403$/);
+    expect(gets).toBe(3);
+    const failed = logs.find((l) => /failed: status=403/.test(l)) ?? '';
+    expect(failed).toContain('retry-after=60');
+    expect(failed).toContain('x-ratelimit-remaining=0');
+    expect(failed).not.toContain('x-other');
+    expect(failed).toContain('x'.repeat(200));
+    expect(failed).not.toContain('x'.repeat(201));
+
+    // The budget bounds the retries: a wait that would end past it is not started.
+    serve([() => new Response('', { status: 403 })]);
+    await expect(fetchReleaseAsset(info(), 'edge', url('edge'), join(dir, 'c'), { ...limits, retryBudgetMs: 7 })).rejects.toThrow(/403/);
+    expect(gets).toBe(2);
+
+    // Not retried: a version tag, a 401/410, and a limits object with no retry delays.
+    serve([() => new Response('', { status: 403 })]);
+    await expect(fetchReleaseAsset(info(), 'v0.6.0', url('v0.6.0'), join(dir, 'd'), limits)).rejects.toThrow(/403/);
+    expect(gets).toBe(1);
+    serve([() => new Response('', { status: 410 })]);
+    await expect(fetchReleaseAsset(info(), 'edge', url('edge'), join(dir, 'e'), limits)).rejects.toThrow(/410/);
+    expect(gets).toBe(1);
+
+    // At the default bounds, J1's two fetches (a slow success, then a retried and probed
+    // failure) end inside the step's 60 s hang guard; nothing here widens it.
+    const d = RELEASE_FETCH;
+    const second = d.fetchMs + d.retryDelaysMs[0] + d.fetchMs + d.probeDelayMs + d.probeMs;
+    expect(d.retryDelaysMs.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(20_000);
+    expect(d.fetchMs + second).toBeLessThanOrEqual(55_000);
+  } finally {
+    globalThis.fetch = realFetch;
+    console.error = realErr;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('J1 fetches install.sh and its .sha256 through fetchReleaseAsset with the candidate tag (BT-5586)', async () => {
   const { readFileSync } = await import('node:fs');
   const { join } = await import('node:path');

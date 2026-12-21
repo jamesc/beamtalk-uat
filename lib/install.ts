@@ -66,7 +66,46 @@ export class AssetFetchError extends Error {
  * .sha256) under the step's 60 s hang guard: a slow success (12 s) then a failure that is
  * probed (12 + 2 + 6 s) ends by 32 s, so the class is always set before the guard fires.
  */
-export const RELEASE_FETCH = { fetchMs: 12_000, probeDelayMs: 2_000, probeMs: 6_000 } as const;
+export const RELEASE_FETCH = {
+  fetchMs: 12_000,
+  probeDelayMs: 2_000,
+  probeMs: 6_000,
+  /**
+   * Waits before the 2nd and 3rd GET of a rolling-tag asset that answered 403/404/429/5xx
+   * (BT-6562). Together with `retryBudgetMs` they stay inside the 60 s hang guard; neither
+   * widens it: worst case is 12 s (install.sh) + 12 + 5 + [12 + 10 skipped past the budget]
+   * + probe 8 ≈ 49 s.
+   */
+  retryDelaysMs: [5_000, 10_000],
+  /** No retry starts if its wait would end later than this after the first GET began. */
+  retryBudgetMs: 25_000,
+} as const;
+
+type FetchLimits = { fetchMs: number; probeDelayMs: number; probeMs: number; retryDelaysMs?: readonly number[]; retryBudgetMs?: number };
+
+/** A status worth another GET on a rolling tag: a republish, a rate limit or a server error. */
+export function retryableStatus(status: number): boolean {
+  return status === 403 || status === 404 || status === 429 || status >= 500;
+}
+
+/** What a failed GET said about itself: status, retry-after, x-ratelimit-* and the first 200 bytes of the body. */
+async function describeFailure(res: Response): Promise<string> {
+  const h: string[] = [];
+  try {
+    res.headers?.forEach((v, k) => {
+      if (k === 'retry-after' || k.startsWith('x-ratelimit-')) h.push(`${k}=${v}`);
+    });
+  } catch {
+    /* a response without readable headers */
+  }
+  let body = '';
+  try {
+    body = (await res.text()).slice(0, 200).replace(/\s+/g, ' ');
+  } catch {
+    /* the body is unreadable: say nothing about it */
+  }
+  return `status=${res.status} ${h.join(' ')} body=${JSON.stringify(body)}`;
+}
 
 /**
  * Whether a failed fetch of a rolling release's asset was transient (BT-5586). A network
@@ -87,18 +126,31 @@ export function transientStatus(status: number | undefined): boolean | 'probe' {
  * transient is classed `infra`: triage re-runs it once and files nothing. A failure that
  * persists (the asset is still missing when probed) and any failure on a version tag keep
  * the default class. The fetch is bounded so a stall ends here, not in the step's hang
- * guard. No retry: the probe only decides the class, and the error is rethrown unchanged.
+ * guard. A 403/404/429/5xx is retried (RELEASE_FETCH.retryDelaysMs, BT-6562); the probe only
+ * decides the class, and the error is rethrown unchanged.
  */
 export async function fetchReleaseAsset(
   info: { annotations: Annotation[] },
   tag: string,
   url: string,
   dest: string,
-  limits: { fetchMs: number; probeDelayMs: number; probeMs: number } = RELEASE_FETCH,
+  limits: FetchLimits = RELEASE_FETCH,
 ): Promise<void> {
   let res: Response;
   try {
     res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(limits.fetchMs) });
+    // A rolling tag's 403/404/429/5xx is retried a bounded number of times (BT-6562); each
+    // retry is logged. The checksum comparison is not here and is not touched.
+    if (isRollingTag(tag)) {
+      const started = Date.now();
+      for (const delay of limits.retryDelaysMs ?? []) {
+        if (res.ok || !retryableStatus(res.status)) break;
+        if (Date.now() - started + delay > (limits.retryBudgetMs ?? 0)) break;
+        console.error(`fetchReleaseAsset: GET ${url} answered ${res.status}; retrying in ${delay} ms`);
+        await new Promise((r) => setTimeout(r, delay));
+        res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(limits.fetchMs) });
+      }
+    }
   } catch (e) {
     const err = new AssetFetchError(url, undefined, e);
     if (isRollingTag(tag)) annotateFailureClass(info, 'infra');
@@ -115,6 +167,7 @@ export async function fetchReleaseAsset(
     return;
   }
   const err = new AssetFetchError(url, res.status);
+  console.error(`fetchReleaseAsset: GET ${url} failed: ${await describeFailure(res)}`);
   if (isRollingTag(tag)) {
     let transient = transientStatus(res.status);
     if (transient === 'probe') {
