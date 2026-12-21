@@ -12,7 +12,19 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { canaryRecord, evaluateCanary, firstDiagnostic, GIT_SAFE, withLock, type CanaryContext, type CanaryExec } from '../../lib/canary.ts';
+import {
+  canaryRecord,
+  evaluateCanary,
+  evaluateRepoCanary,
+  firstDiagnostic,
+  GIT_SAFE,
+  parseReposOverride,
+  repoCheckout,
+  repoPackageDirs,
+  withLock,
+  type CanaryContext,
+  type CanaryExec,
+} from '../../lib/canary.ts';
 import { buildJ9Report, legArtifact, statusFor, triageLegs, J9_CONSUMER_TAG, type LegInput } from '../../lib/j9-report.ts';
 import type { RunResult } from '../../lib/proc.ts';
 import {
@@ -278,6 +290,20 @@ function j9Report(results: Record<string, 'expected' | 'unexpected'>): string {
                 tests: [{ status: results[`${ref}/${t.split(':')[0]}`] ?? 'expected' }],
               })),
             })),
+          },
+          // The [[j9.repo]] canaries (BT-6584) run in every J9 leg too.
+          {
+            title: 'J9 canary repos',
+            suites: [
+              {
+                title: 'default branch',
+                specs: ['consumer: build and test', 'new warnings: build and test --warnings-as-errors'].map((t) => ({
+                  title: t,
+                  file: 'journeys/j9-canaries.test.ts',
+                  tests: [{ status: results[`repos/${t.split(':')[0]}`] ?? 'expected' }],
+                })),
+              },
+            ],
           },
         ],
       },
@@ -806,4 +832,128 @@ test('graduation reads only the gate-result names trusted jobs upload, each Zod-
   expect(g).toContain('const res = parseGateResultFile(readFileSync(f, ');
   expect(g).not.toMatch(/as GateResult\)/);
   expect(g).toContain('else if (e.isFile()) yield p;');
+});
+
+// ── [[j9.repo]]: extra canary repositories (BT-6584) ──────────────────────
+
+const REPO_TOML = (repos: string) => readFileSync(join(ROOT, 'targets.toml'), 'utf8') + repos;
+
+test('[[j9.repo]] parses; a duplicate name, a non-https URL, a bad name or an unknown key is refused', () => {
+  const t = loadTargets();
+  // The large examples are a canary repository.
+  expect(t.j9.repo).toContainEqual({ name: 'beamtalk-examples', git: 'https://github.com/jamesc/beamtalk-examples.git' });
+  const extra = (body: string) => () => parseTargets(REPO_TOML(`\n[[j9.repo]]\n${body}\n`));
+  expect(extra('name = "other"\ngit = "https://github.com/x/other.git"')().j9.repo.map((r) => r.name)).toContain('other');
+  expect(extra('name = "beamtalk-examples"\ngit = "https://github.com/x/y.git"')).toThrow(/duplicate \[\[j9.repo\]\] name/);
+  expect(extra('name = "x"\ngit = "ssh://github.com/x/y.git"')).toThrow(/plain https URL/);
+  expect(extra('name = "x"\ngit = "file:///tmp/y"')).toThrow(/plain https URL/);
+  expect(extra('name = "../x"\ngit = "https://github.com/x/y.git"')).toThrow(/package name/);
+  expect(extra('name = "x"\ngit = "https://github.com/x/y.git"\nbranch = "main"')).toThrow(/branch/);
+});
+
+test('every [[j9.repo]] package is tested by the two "J9 canary repos" tests, which are listed and isolated', () => {
+  const t = loadTargets();
+  const ids = t.test.map((x) => x.id);
+  const consumer = 'journeys/j9-canaries.test.ts::J9 canary repos › default branch › consumer: build and test';
+  const werror = 'journeys/j9-canaries.test.ts::J9 canary repos › default branch › new warnings: build and test --warnings-as-errors';
+  expect(ids).toContain(consumer);
+  expect(ids).toContain(werror);
+  // A new-warning red never blocks (ADR 0154 § 10); the consumer test can graduate.
+  expect(t.test.find((x) => x.id === werror)!.status).toBe('advisory');
+  expect(t.test.find((x) => x.id === consumer)!.status).not.toBe('advisory');
+  // They run third-party code, so they carry the J9 tags and run only in j9.yml.
+  const src = readFileSync(join(ROOT, 'tests', 'journeys', 'j9-canaries.test.ts'), 'utf8');
+  const block = src.slice(src.indexOf("test.describe('J9 canary repos'"));
+  expect(block).toContain("tag: ['@j9', '@thirdparty']");
+  expect(ISOLATED_SUITES.j9.file).toBe('journeys/j9-canaries.test.ts');
+});
+
+test('a canary repository\'s packages are its top-level directories with a beamtalk.toml; an unusable name is reported', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'btuat-repo-'));
+  for (const d of ['mal', 'benchmarks-game', 'conduit', 'bad name', '.git', 'docs']) await mkdir(join(dir, d), { recursive: true });
+  for (const d of ['mal', 'benchmarks-game', 'conduit', 'bad name', '.git']) await writeFile(join(dir, d, 'beamtalk.toml'), '[package]\n');
+  await mkdir(join(dir, 'mal', 'nested'), { recursive: true });
+  await writeFile(join(dir, 'mal', 'nested', 'beamtalk.toml'), '[package]\n');
+  await writeFile(join(dir, 'beamtalk.toml'), '[package]\n');
+  expect(await repoPackageDirs('ex', dir)).toEqual({ dirs: ['benchmarks-game', 'conduit', 'mal'], invalid: ['bad name'] });
+});
+
+test('BEAMTALK_UAT_J9_REPOS (local runs) is checked as strictly as targets.toml, and may name a branch', () => {
+  expect(parseReposOverride('ex=https://github.com/x/ex.git#broken-check, other=https://github.com/x/o.git')).toEqual([
+    { name: 'ex', git: 'https://github.com/x/ex.git', branch: 'broken-check' },
+    { name: 'other', git: 'https://github.com/x/o.git' },
+  ]);
+  expect(() => parseReposOverride('ex=file:///tmp/ex')).toThrow(/plain https URL/);
+  expect(() => parseReposOverride('ex=https://github.com/x/ex.git#--upload-pack=x')).toThrow(/plain ref name/);
+  expect(() => parseReposOverride('https://github.com/x/ex.git')).toThrow(/expected name=/);
+});
+
+/** {@link fakeExec}, whose clone of a canary repository lays out three packages. */
+function fakeRepoExec(behaviour: Parameters<typeof fakeExec>[0], calls: string[]): CanaryExec {
+  const base = fakeExec(behaviour, calls);
+  return {
+    ...base,
+    async git(args, cwd) {
+      const r = await base.git(args, cwd);
+      const a = args.slice(GIT_SAFE.length);
+      if (a[0] === 'clone') {
+        calls.push(`clone ${a.includes('--branch') ? a[a.indexOf('--branch') + 1] : 'default'}`);
+        for (const d of ['mal', 'conduit', 'benchmarks-game']) {
+          await mkdir(join(a.at(-1)!, d, 'test'), { recursive: true });
+          await writeFile(join(a.at(-1)!, d, 'beamtalk.toml'), '[package]\n');
+        }
+      }
+      return r;
+    },
+  };
+}
+
+test('a canary repository: one clone, every package and pass tested and classified like a registry package', async () => {
+  const calls: string[] = [];
+  const ctx = await ctxFor(fakeRepoExec({ 'ex--conduit-default': { consumer: 'build', werror: 'build' }, 'ex--benchmarks-game-default': { werror: 'build' } }, calls));
+  const repo = { name: 'ex', git: 'https://github.com/x/ex.git' };
+  const co = await repoCheckout(ctx, repo);
+  const { dirs } = await repoPackageDirs(repo.name, co.dir);
+  expect(dirs).toEqual(['benchmarks-game', 'conduit', 'mal']);
+  const finding = async (d: string, pass: 'consumer' | 'werror') => (await evaluateRepoCanary(ctx, repo, co, d, pass)).finding;
+
+  expect(await finding('mal', 'consumer')).toBeUndefined();
+  expect(await finding('mal', 'werror')).toBeUndefined();
+  // A broken example is a consumer finding that names (package dir, file, diagnostic).
+  expect(await finding('conduit', 'consumer')).toBe(
+    "ex--conduit@HEAD (aaaaaaaaaaaa): beamtalk build: src/mint_h2frame.bt:72: `^` returns #more, but method 'parse:maxFrame:' in MintH2Frame declares return type Tuple",
+  );
+  expect(await finding('conduit', 'werror')).toBeUndefined(); // the consumer test reports it
+  expect(await finding('benchmarks-game', 'consumer')).toBeUndefined();
+  expect(await finding('benchmarks-game', 'werror')).toMatch(/^new warning: ex--benchmarks-game@HEAD .*--warnings-as-errors: src\/mint_h2frame\.bt:72:/);
+
+  // One clone of the repository serves every package and pass, and a second checkout reuses it.
+  expect((await repoCheckout(ctx, repo)).dir).toBe(co.dir);
+  expect(calls.filter((c) => c === 'git clone')).toHaveLength(1);
+  expect(calls).toContain('clone default');
+  // Each package is built in its own fresh copy, from its own directory.
+  expect(calls).toContain('bt build @ex--mal-default-consumer');
+  expect(calls).toContain('bt build --warnings-as-errors @ex--conduit-default-werror');
+  // The records are default-branch records the report job reads like any other.
+  const rec = JSON.parse(readFileSync(join(ctx.recordsDir, 'ex--conduit-default.json'), 'utf8')) as CanaryRecord;
+  expect(rec).toMatchObject({ package: 'ex--conduit', ref: 'default', refName: 'HEAD', git: repo.git, commit: 'a'.repeat(40) });
+  expect(rec.consumer).toMatchObject({ ok: false, build: 1, test: null });
+  const report = buildJ9Report(
+    [{ leg: legs()[0]!, report: j9Report({ 'repos/consumer': 'unexpected' }), records: { 'ex--conduit-default.json': JSON.stringify(rec) } }],
+    loadTargets(),
+  );
+  expect(report.complete).toBe(true);
+  expect(report.defaultBranch).toEqual([expect.stringMatching(/^\[linux-x86_64\] ex--conduit@HEAD .*src\/mint_h2frame\.bt:72/)]);
+  // The repos' consumer test is red on the leg (incubating today: reported and filed by triage).
+  expect(report.legs[0]!.incubating_failures).toEqual(['journeys/j9-canaries.test.ts::J9 canary repos › default branch › consumer: build and test']);
+});
+
+test('a local run\'s branch override is the ref cloned and recorded', async () => {
+  const calls: string[] = [];
+  const ctx = await ctxFor(fakeRepoExec({}, calls));
+  const repo = { name: 'ex', git: 'https://github.com/x/ex.git', branch: 'broken-check' };
+  const co = await repoCheckout(ctx, repo);
+  expect(calls).toContain('clone broken-check');
+  const { rec } = await evaluateRepoCanary(ctx, repo, co, 'mal', 'consumer');
+  expect(rec.refName).toBe('broken-check');
 });

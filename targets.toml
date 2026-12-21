@@ -133,6 +133,18 @@ otp = "max"
 cadences = ["weekly"]
 shards = 4
 
+# Extra J9 canary repositories (BT-6584): repositories of several packages that are not in the
+# registry index. J9 tests each at its default branch (they have no tags) and builds and tests
+# every top-level directory with a beamtalk.toml as it does a registry package, both passes
+# ("J9 canary repos" below), in the same isolated legs, sharded with them by repository.
+# Removing one is weakening.
+
+# The large Beamtalk examples (MAL, Conduit, the Benchmarks Game), moved out of
+# jamesc/beamtalk/examples so a regression in them still turns J9 red.
+[[j9.repo]]
+name = "beamtalk-examples"
+git = "https://github.com/jamesc/beamtalk-examples.git"
+
 # ── J3 registry packages (ADR 0154 § 5, § 6; BT-5317) ──────────────────────
 # J3 builds and runs registry packages (buccaneer, catalina, hpack): THIRD-PARTY code, so it
 # runs in j9.yml's isolated jobs like J9 (ADR § 7), one job per leg, never in a gate leg.
@@ -926,6 +938,23 @@ advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking, an
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-6104", "BT-6357", "BT-6361"]
+
+# J9 canary repos (BT-6584): the [[j9.repo]] repositories, at their default branch, every
+# package directory. Unlike a registry package's default branch, this is the only ref these
+# repositories have, so the consumer test is the one that can graduate to blocking.
+[[test]]
+id = "journeys/j9-canaries.test.ts::J9 canary repos › default branch › consumer: build and test"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+notes = ["BT-6584: the large examples (MAL, Conduit, the Benchmarks Game) in jamesc/beamtalk-examples"]
+
+[[test]]
+id = "journeys/j9-canaries.test.ts::J9 canary repos › default branch › new warnings: build and test --warnings-as-errors"
+status = "advisory"
+advisory = "ADR 0154 § 10, owner decision 1 (amended): a red only under --warnings-as-errors is a new-warning finding, filed and never blocking"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
 
 # ── J5 Two-node cluster (BT-5324, ADR 0154 § 6) ───────────────────────────
 # Two deploys of fixtures/farm_cluster: connect, named send, a class reference over the wire,

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'smol-toml';
 import { z } from 'zod';
-import { Channel, TargetName } from '../schemas/index.ts';
+import { Channel, GitUrl, PackageName, TargetName } from '../schemas/index.ts';
 
 export const Status = z.enum(['incubating', 'blocking', 'advisory']);
 export type Status = z.infer<typeof Status>;
@@ -96,21 +96,43 @@ export type SecurityTestEntry = z.infer<typeof SecurityTestEntry>;
 export const Cadence = z.enum(['edge-hourly', 'nightly', 'release', 'weekly']);
 export type Cadence = z.infer<typeof Cadence>;
 
+/** One leg of a suite that runs THIRD-PARTY code. */
+const IsolatedLeg = z.object({
+  target: TargetName,
+  otp: z.enum(['min', 'max']),
+  cadences: z.array(Cadence).min(1),
+  shards: z.number().int().min(1).default(1),
+});
+
 /** Legs of a suite that runs THIRD-PARTY code: they run in j9.yml's isolated jobs, never in a gate leg. */
 const IsolatedLegs = z
   .object({
-    leg: z
-      .array(
-        z.object({
-          target: TargetName,
-          otp: z.enum(['min', 'max']),
-          cadences: z.array(Cadence).min(1),
-          shards: z.number().int().min(1).default(1),
-        }),
-      )
-      .default([]),
+    leg: z.array(IsolatedLeg).default([]),
   })
   .default({ leg: [] });
+
+/**
+ * An extra J9 canary repository (`[[j9.repo]]`): a repository of several packages that is not
+ * in the registry index, such as github.com/jamesc/beamtalk-examples. J9 tests it at its
+ * default branch, and builds and tests every top-level directory that holds a `beamtalk.toml`
+ * the way it builds and tests a registry package (tests/journeys/j9-canaries.test.ts,
+ * "J9 canary repos"). Removing one is weakening, like removing a leg.
+ */
+export const CanaryRepo = z
+  .object({
+    name: PackageName,
+    git: GitUrl,
+  })
+  .strict();
+export type CanaryRepo = z.infer<typeof CanaryRepo>;
+
+/** J9's legs, and the extra canary repositories it tests besides the registry index. */
+const J9Section = z
+  .object({
+    leg: z.array(IsolatedLeg).default([]),
+    repo: z.array(CanaryRepo).default([]),
+  })
+  .default({ leg: [], repo: [] });
 
 const TargetsFile = z.object({
   targets: z.partialRecord(
@@ -138,7 +160,8 @@ const TargetsFile = z.object({
   test: z.array(TestEntry).default([]),
   // J9 (downstream canaries) legs: they run in isolated jobs (j9.yml), so they are not
   // [[leg]]s of the gate job. `cadences` says which runs include the leg (ADR § 10, § 12).
-  j9: IsolatedLegs,
+  // `[[j9.repo]]`: extra canary repositories, tested besides the registry index.
+  j9: J9Section,
   // J3 (registry packages, BT-5317) legs: J3 builds and runs registry packages, so it runs
   // in the same isolated jobs as J9 (ADR § 7), one job per leg.
   j3: IsolatedLegs,
@@ -164,6 +187,11 @@ const TargetsFile = z.object({
   for (const l of f.perf.leg) {
     if (l.cadences.includes('edge-hourly')) ctx.addIssue({ code: 'custom', message: `perf leg ${l.target}: edge runs skip perf (no edge-hourly cadence)` });
     if (l.shards !== 1) ctx.addIssue({ code: 'custom', message: `perf leg ${l.target}: one dedicated job per target (shards = 1)` });
+  }
+  const repoNames = new Set<string>();
+  for (const r of f.j9.repo) {
+    if (repoNames.has(r.name)) ctx.addIssue({ code: 'custom', message: `duplicate [[j9.repo]] name: ${r.name}` });
+    repoNames.add(r.name);
   }
   const seen = new Set<string>();
   for (const t of f.test) {

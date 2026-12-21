@@ -19,18 +19,22 @@
  * permissions (§ 7); see .github/workflows/j9.yml.
  */
 import { existsSync } from 'node:fs';
-import { cp, link, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   CanaryRecord,
   type Diagnostic,
+  GitTag,
+  GitUrl,
   type IndexPackage,
+  PackageName,
   type PassKind,
   type PassResult,
   type RefKind,
 } from '../schemas/index.ts';
 import type { RunResult } from './proc.ts';
 import { latestVersion, minBeamtalkSkip } from './registry.ts';
+import type { CanaryRepo } from './targets.ts';
 
 export const BUILD_TIMEOUT_MS = 10 * 60_000;
 export const TEST_TIMEOUT_MS = 15 * 60_000;
@@ -264,27 +268,56 @@ async function writeRecord(path: string, rec: CanaryRecord): Promise<void> {
  * persisting) whatever is missing. A skipped ref computes nothing.
  */
 export async function canaryRecord(ctx: CanaryContext, pkg: IndexPackage, ref: RefKind, needed: PassKind[]): Promise<CanaryRecord> {
+  const latest = latestVersion(pkg);
+  return unitRecord(ctx, {
+    name: pkg.name,
+    ref,
+    git: latest.git,
+    tag: ref === 'tag' ? latest.tag : undefined,
+    version: ref === 'tag' ? latest.version : undefined,
+    skipped: ref === 'tag' ? minBeamtalkSkip(latest, ctx.candidate) : undefined,
+  }, needed);
+}
+
+/**
+ * What one record is about: a registry package at a ref, or one package directory of a
+ * `[[j9.repo]]` checkout (`checkout`: the repository is already cloned; `subdir`: the package).
+ */
+interface CanaryUnit {
+  /** The record's `package`: the registry name, or `<repo>--<dir>`. */
+  name: string;
+  ref: RefKind;
+  git: string;
+  /** The tag to clone (tag records); none for the default branch. */
+  tag?: string;
+  version?: string;
+  skipped?: string;
+  /** A checkout made by {@link repoCheckout}: the package is `subdir` of `dir`, at `commit`. */
+  checkout?: { dir: string; commit: string; subdir: string };
+}
+
+async function unitRecord(ctx: CanaryContext, unit: CanaryUnit, needed: PassKind[]): Promise<CanaryRecord> {
   await mkdir(ctx.recordsDir, { recursive: true });
   // One caller at a time per (package, ref): the record and the checkout are shared, so a
   // concurrent caller (another worker, another test) waits, then re-reads what was done.
-  return withLock(join(ctx.recordsDir, `.${pkg.name}-${ref}.lock`), () => recordLocked(ctx, pkg, ref, needed));
+  return withLock(join(ctx.recordsDir, `.${unit.name}-${unit.ref}.lock`), () => recordLocked(ctx, unit, needed));
 }
 
-async function recordLocked(ctx: CanaryContext, pkg: IndexPackage, ref: RefKind, needed: PassKind[]): Promise<CanaryRecord> {
-  const path = recordPath(ctx.recordsDir, pkg.name, ref);
-  const latest = latestVersion(pkg);
+async function recordLocked(ctx: CanaryContext, unit: CanaryUnit, needed: PassKind[]): Promise<CanaryRecord> {
+  const { name, ref } = unit;
+  const path = recordPath(ctx.recordsDir, name, ref);
   let rec = await readRecord(path);
   if (!rec) {
     rec = {
       schemaVersion: 1,
-      package: pkg.name,
+      package: name,
       ref,
-      git: latest.git,
-      version: ref === 'tag' ? latest.version : undefined,
-      refName: ref === 'tag' ? latest.tag : 'HEAD',
+      git: unit.git,
+      version: unit.version,
+      refName: unit.tag ?? 'HEAD',
       indexCommit: ctx.indexCommit,
       toolchain: ctx.toolchain,
-      skipped: ref === 'tag' ? minBeamtalkSkip(latest, ctx.candidate) : undefined,
+      skipped: unit.skipped,
     };
     await writeRecord(path, rec);
   }
@@ -293,15 +326,24 @@ async function recordLocked(ctx: CanaryContext, pkg: IndexPackage, ref: RefKind,
   // A clone or pass that cannot run is recorded on the record (and reported), never
   // retried by the next test, and never silently dropped.
   try {
-    const src = join(ctx.cacheDir, 'src', `${pkg.name}-${ref}`);
-    if (!rec.commit || !existsSync(src)) {
-      await mkdir(join(ctx.cacheDir, 'src'), { recursive: true });
-      rec.commit = await checkout(ctx.exec, latest.git, ref === 'tag' ? latest.tag : undefined, src, ctx.cacheDir);
-      await writeRecord(path, rec);
+    let src: string;
+    if (unit.checkout) {
+      src = join(unit.checkout.dir, unit.checkout.subdir);
+      if (rec.commit !== unit.checkout.commit) {
+        rec.commit = unit.checkout.commit;
+        await writeRecord(path, rec);
+      }
+    } else {
+      src = join(ctx.cacheDir, 'src', `${name}-${ref}`);
+      if (!rec.commit || !existsSync(src)) {
+        await mkdir(join(ctx.cacheDir, 'src'), { recursive: true });
+        rec.commit = await checkout(ctx.exec, unit.git, unit.tag, src, ctx.cacheDir);
+        await writeRecord(path, rec);
+      }
     }
     for (const pass of needed) {
       if (rec[pass]) continue;
-      rec[pass] = await runPass(ctx.exec, src, join(ctx.workDir, `${pkg.name}-${ref}-${pass}`), pass);
+      rec[pass] = await runPass(ctx.exec, src, join(ctx.workDir, `${name}-${ref}-${pass}`), pass);
       await writeRecord(path, rec);
     }
   } catch (e) {
@@ -309,6 +351,79 @@ async function recordLocked(ctx: CanaryContext, pkg: IndexPackage, ref: RefKind,
     await writeRecord(path, rec);
   }
   return rec;
+}
+
+// ── [[j9.repo]]: extra canary repositories, several packages each ────────
+
+/** The record name of package directory `dir` of canary repository `repo`. */
+export const repoPackageName = (repo: string, dir: string): string => `${repo}--${dir}`;
+
+/**
+ * The package directories of a canary repository checkout: every top-level directory with a
+ * `beamtalk.toml`, sorted. A directory whose record name would not be a valid package name
+ * (it becomes a file name) is returned in `invalid` instead, to be reported, never tested.
+ */
+export async function repoPackageDirs(repo: string, dir: string): Promise<{ dirs: string[]; invalid: string[] }> {
+  const out = { dirs: [] as string[], invalid: [] as string[] };
+  const entries = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory() && e.name !== '.git').map((e) => e.name).sort();
+  for (const d of entries) {
+    if (!existsSync(join(dir, d, 'beamtalk.toml'))) continue;
+    (PackageName.safeParse(repoPackageName(repo, d)).success ? out.dirs : out.invalid).push(d);
+  }
+  return out;
+}
+
+/** A canary repository, and the branch to test: `branch` comes only from a local run's override. */
+export type RepoUnderTest = CanaryRepo & { branch?: string };
+
+/**
+ * `BEAMTALK_UAT_J9_REPOS=name=<https URL>[#branch],...`: local runs only, in place of
+ * targets.toml's `[[j9.repo]]` list (e.g. a branch with a deliberately broken example). The
+ * name, URL and branch are checked as strictly as a registry index entry's.
+ */
+export function parseReposOverride(spec: string): RepoUnderTest[] {
+  return spec
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((item) => {
+      const m = /^([^=]+)=([^#]+)(?:#(.+))?$/.exec(item);
+      if (!m) throw new Error(`BEAMTALK_UAT_J9_REPOS: expected name=<https URL>[#branch], got ${JSON.stringify(item)}`);
+      return { name: PackageName.parse(m[1]), git: GitUrl.parse(m[2]), ...(m[3] === undefined ? {} : { branch: GitTag.parse(m[3]) }) };
+    });
+}
+
+/**
+ * Clone `repo` at its default branch (or a local run's `branch`) once per run, cached beside
+ * the registry checkouts under a lock, so the two J9 tests and every package share it.
+ * Returns the checkout and its commit.
+ */
+export async function repoCheckout(ctx: CanaryContext, repo: RepoUnderTest): Promise<{ dir: string; commit: string }> {
+  const root = join(ctx.cacheDir, 'repos');
+  await mkdir(root, { recursive: true });
+  const dir = join(root, repo.name);
+  const marker = join(root, `${repo.name}.commit`);
+  return withLock(join(root, `.${repo.name}.lock`), async () => {
+    if (existsSync(marker) && existsSync(dir)) return { dir, commit: (await readFile(marker, 'utf8')).trim() };
+    await rm(dir, { recursive: true, force: true });
+    const commit = await checkout(ctx.exec, repo.git, repo.branch, dir, root);
+    await writeFile(marker, commit);
+    return { dir, commit };
+  });
+}
+
+/** {@link evaluateCanary} for package directory `subdir` of a canary repository checkout. */
+export async function evaluateRepoCanary(
+  ctx: CanaryContext,
+  repo: RepoUnderTest,
+  co: { dir: string; commit: string },
+  subdir: string,
+  pass: PassKind,
+): Promise<{ rec: CanaryRecord; finding?: string }> {
+  const unit: CanaryUnit = { name: repoPackageName(repo.name, subdir), ref: 'default', git: repo.git, tag: repo.branch, checkout: { ...co, subdir } };
+  let rec = await unitRecord(ctx, unit, [pass]);
+  if (pass === 'werror' && rec.werror && !rec.werror.ok) rec = await unitRecord(ctx, unit, ['consumer']);
+  return { rec, finding: findingFor(rec, pass) };
 }
 
 /**
