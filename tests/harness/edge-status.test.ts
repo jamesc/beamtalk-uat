@@ -31,37 +31,27 @@ function stepScript(yml: string, name: string): string {
   return m![2]!.replace(new RegExp(`^ {${indent}}`, 'gm'), '');
 }
 
-test('edge-hourly counts attempt markers in a listing far larger than one argument (BT-5773)', () => {
+test('edge-hourly counts attempt markers by name, whatever the size of the repo\'s artifact listing (BT-6600)', () => {
   test.skip(process.platform === 'win32' || !hasTools, 'drives the step script with bash 4, jq and a POSIX fake gh');
   const script = stepScript(wf('edge-hourly.yml'), 'Did edge move since the last complete run?');
   const dir = mkdtempSync(join(tmpdir(), 'edge-status-'));
   try {
     const marker = 'edge-hourly-tested-0.7.0-edge_4077b19';
     const art = (name: string, run: number) => ({ id: run * 10, name, expired: false, size_in_bytes: 1024, workflow_run: { id: run, head_branch: 'main' } });
-    // 40 full pages of realistically named artifacts (~350 KiB once compacted: well past the
-    // 128 KiB a single argument may hold), then a last page holding this edge's 3 attempts.
-    const PAGES = 40;
-    mkdirSync(join(dir, 'pages'));
-    for (let p = 1; p <= PAGES; p++) {
-      const arts = Array.from({ length: 100 }, (_, i) => art(`leg-report-linux-x86_64-otp28-min-shard-${p}-${i}-of-4-attempt-1-run-47447096029`, 47_000_000_000 + p * 100 + i));
-      writeFileSync(join(dir, 'pages', `${p}.json`), JSON.stringify({ total_count: PAGES * 100 + 3, artifacts: arts }));
-    }
-    // Attempt 3 is listed on two pages (an upload while paging shifts every later page by one):
-    // it is still one attempt, so 2 + 1 = 3 distinct attempts.
-    const last = [1, 2, 3].map((n) => art(`${marker}-attempt-${n}`, n));
-    const page40 = JSON.parse(readFileSync(join(dir, 'pages', `${PAGES}.json`), 'utf8')) as { artifacts: unknown[] };
-    page40.artifacts[99] = last[2];
-    writeFileSync(join(dir, 'pages', `${PAGES}.json`), JSON.stringify(page40));
-    writeFileSync(join(dir, 'pages', `${PAGES + 1}.json`), JSON.stringify({ artifacts: last }));
+    // The repo holds 20,594+ artifacts, but only the name-filtered query may be asked: this edge's
+    // 3 attempts (the same name in 3 runs).
+    const attempts = [1, 2, 3].map((n) => art(`${marker}-attempt`, n));
+    writeFileSync(join(dir, 'attempts.json'), JSON.stringify({ total_count: 3, artifacts: attempts }));
     const gh = [
       '#!/usr/bin/env bash',
       'path="$2"; jqexpr=""; [ "${3:-}" = "--jq" ] && jqexpr="$4"',
+      'echo "$path" >> "$GH_LOG"',
       'case "$path" in',
       '  */actions/workflows/edge-hourly.yml) body=\'{"id": 42}\' ;;',
       '  */actions/runs/*) body=\'{"workflow_id": 42, "head_branch": "main"}\' ;;',
+      `  *"artifacts?name=${marker}-attempt&"*) body="$(cat '${dir}/attempts.json')" ;;`,
       '  *"artifacts?name="*) body=\'{"artifacts": []}\' ;;',
-      `  *"&page="*) p="\${path##*page=}"; f='${dir}/pages/'"$p"'.json'; if [ -f "$f" ]; then body="$(cat "$f")"; else body='{"artifacts": []}'; fi ;;`,
-      '  *) body=\'{"artifacts": []}\' ;;',
+      '  *) echo "unexpected call: $path" >&2; exit 1 ;;',
       'esac',
       'if [ -n "$jqexpr" ]; then jq -r "$jqexpr" <<<"$body"; else printf "%s\\n" "$body"; fi',
     ].join('\n');
@@ -69,25 +59,24 @@ test('edge-hourly counts attempt markers in a listing far larger than one argume
     writeFileSync(join(dir, 'bin', 'gh'), gh, { mode: 0o755 });
     writeFileSync(join(dir, 'step.sh'), script);
     const out = join(dir, 'out');
+    const log = join(dir, 'gh.log');
     writeFileSync(out, '');
-    mkdirSync(join(dir, 'tmp'));
+    writeFileSync(log, '');
     const run = (maxAttempts: string) => spawnSync('bash', [...BASH, join(dir, 'step.sh')], {
       encoding: 'utf8',
-      env: { ...process.env, TMPDIR: join(dir, 'tmp'), PATH: `${join(dir, 'bin')}:${process.env.PATH}`, GITHUB_OUTPUT: out, GITHUB_REPOSITORY: 'jamesc/beamtalk-uat', SKIPPED: 'false', SUPERSEDED: 'false', MARKER: marker, VERSION: '0.7.0-edge+4077b19', FORCE: 'false', MAX_ATTEMPTS: maxAttempts, MAX_PAGES: '200' },
+      env: { ...process.env, GH_LOG: log, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, GITHUB_OUTPUT: out, GITHUB_REPOSITORY: 'jamesc/beamtalk-uat', SKIPPED: 'false', SUPERSEDED: 'false', MARKER: marker, VERSION: '0.7.0-edge+4077b19', FORCE: 'false', MAX_ATTEMPTS: maxAttempts },
     });
     const r = run('3');
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
-    expect(r.stderr).not.toContain('Argument list too long');
-    // All three attempts were found past the 40 full pages: the edge is given up on.
     expect(r.stdout).toContain('did not report cleanly in 3 attempts');
     expect(readFileSync(out, 'utf8')).toContain('run=false');
-    // The duplicate is not a fourth attempt: with 4 allowed, this edge is tested again.
+    // With 4 allowed and 3 made, this edge is tested again.
     writeFileSync(out, '');
     const again = run('4');
     expect(again.status, `${again.stdout}\n${again.stderr}`).toBe(0);
     expect(readFileSync(out, 'utf8')).toContain('run=true');
-    // The pages are written to a temporary directory and removed.
-    expect(readdirSync(join(dir, 'tmp'))).toEqual([]);
+    // Never a listing of every artifact, and never a page parameter.
+    expect(readFileSync(log, 'utf8')).not.toMatch(/&page=|artifacts\?per_page/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
