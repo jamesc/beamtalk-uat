@@ -65,7 +65,7 @@ export interface J9Report {
   blockingClass: string[];
   /** Red only under --warnings-as-errors, on the latest tag. */
   newWarnings: string[];
-  /** Default-branch reds (either pass). */
+  /** Default-branch reds (either pass): a registry package's never block; a `[[j9.repo]]` package's follow its test's status. */
   defaultBranch: string[];
   /** Refs that could not be tested at all (clone failed, a guard fired). */
   untested: string[];
@@ -174,7 +174,7 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
     '',
     `- blocking-class (latest tag, build/test): **${blockingClass.length}**`,
     `- new warnings (latest tag, only under --warnings-as-errors; never blocking): **${newWarnings.length}**`,
-    `- default branch (never blocking): **${defaultBranch.length}**`,
+    `- default branch (never blocking for a registry package; a [[j9.repo]] package blocks once its test graduates): **${defaultBranch.length}**`,
     `- could not be tested: **${untested.length}**`,
     `- skipped (min-beamtalk): **${skipped.length}**`,
     '',

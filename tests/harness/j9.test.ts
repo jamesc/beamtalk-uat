@@ -849,6 +849,8 @@ test('[[j9.repo]] parses; a duplicate name, a non-https URL, a bad name or an un
   expect(extra('name = "x"\ngit = "file:///tmp/y"')).toThrow(/plain https URL/);
   expect(extra('name = "../x"\ngit = "https://github.com/x/y.git"')).toThrow(/package name/);
   expect(extra('name = "x"\ngit = "https://github.com/x/y.git"\nbranch = "main"')).toThrow(/branch/);
+  // `<repo>--<dir>` must split one way only.
+  expect(extra('name = "foo--bar"\ngit = "https://github.com/x/y.git"')).toThrow(/must not contain --/);
 });
 
 test('every [[j9.repo]] package is tested by the two "J9 canary repos" tests, which are listed and isolated', () => {
@@ -886,6 +888,7 @@ test('BEAMTALK_UAT_J9_REPOS (local runs) is checked as strictly as targets.toml,
   expect(() => parseReposOverride('ex=file:///tmp/ex')).toThrow(/plain https URL/);
   expect(() => parseReposOverride('ex=https://github.com/x/ex.git#--upload-pack=x')).toThrow(/plain ref name/);
   expect(() => parseReposOverride('https://github.com/x/ex.git')).toThrow(/expected name=/);
+  expect(() => parseReposOverride('foo--bar=https://github.com/x/ex.git')).toThrow(/must not contain --/);
 });
 
 /** {@link fakeExec}, whose clone of a canary repository lays out three packages. */
@@ -910,7 +913,7 @@ function fakeRepoExec(behaviour: Parameters<typeof fakeExec>[0], calls: string[]
 
 test('a canary repository: one clone, every package and pass tested and classified like a registry package', async () => {
   const calls: string[] = [];
-  const ctx = await ctxFor(fakeRepoExec({ 'ex--conduit-default': { consumer: 'build', werror: 'build' }, 'ex--benchmarks-game-default': { werror: 'build' } }, calls));
+  const ctx = await ctxFor(fakeRepoExec({ 'repo.ex.conduit': { consumer: 'build', werror: 'build' }, 'repo.ex.benchmarks-game': { werror: 'build' } }, calls));
   const repo = { name: 'ex', git: 'https://github.com/x/ex.git' };
   const co = await repoCheckout(ctx, repo);
   const { dirs } = await repoPackageDirs(repo.name, co.dir);
@@ -932,14 +935,14 @@ test('a canary repository: one clone, every package and pass tested and classifi
   expect(calls.filter((c) => c === 'git clone')).toHaveLength(1);
   expect(calls).toContain('clone default');
   // Each package is built in its own fresh copy, from its own directory.
-  expect(calls).toContain('bt build @ex--mal-default-consumer');
-  expect(calls).toContain('bt build --warnings-as-errors @ex--conduit-default-werror');
+  expect(calls).toContain('bt build @repo.ex.mal-consumer');
+  expect(calls).toContain('bt build --warnings-as-errors @repo.ex.conduit-werror');
   // The records are default-branch records the report job reads like any other.
-  const rec = JSON.parse(readFileSync(join(ctx.recordsDir, 'ex--conduit-default.json'), 'utf8')) as CanaryRecord;
+  const rec = JSON.parse(readFileSync(join(ctx.recordsDir, 'repo.ex.conduit.json'), 'utf8')) as CanaryRecord;
   expect(rec).toMatchObject({ package: 'ex--conduit', ref: 'default', refName: 'HEAD', git: repo.git, commit: 'a'.repeat(40) });
   expect(rec.consumer).toMatchObject({ ok: false, build: 1, test: null });
   const report = buildJ9Report(
-    [{ leg: legs()[0]!, report: j9Report({ 'repos/consumer': 'unexpected' }), records: { 'ex--conduit-default.json': JSON.stringify(rec) } }],
+    [{ leg: legs()[0]!, report: j9Report({ 'repos/consumer': 'unexpected' }), records: { 'repo.ex.conduit.json': JSON.stringify(rec) } }],
     loadTargets(),
   );
   expect(report.complete).toBe(true);
@@ -956,4 +959,23 @@ test('a local run\'s branch override is the ref cloned and recorded', async () =
   expect(calls).toContain('clone broken-check');
   const { rec } = await evaluateRepoCanary(ctx, repo, co, 'mal', 'consumer');
   expect(rec.refName).toBe('broken-check');
+});
+
+test('a registry package named like a canary-repository package never shares its record, lock or result', async () => {
+  // A registry package `ex--mal` (a legal registry name) and package `mal` of canary repository
+  // `ex` are both `ex--mal` at the default branch: their records must still be separate, so a
+  // clean one can never donate its green to a broken one (or the reverse), in either order.
+  const calls: string[] = [];
+  const ctx = await ctxFor(fakeRepoExec({ 'repo.ex.mal': { consumer: 'test' } }, calls));
+  const repo = { name: 'ex', git: 'https://github.com/x/ex.git' };
+  const reg = await evaluateCanary(ctx, pkg('ex--mal'), 'default', 'consumer');
+  expect(reg.finding).toBeUndefined();
+  const co = await repoCheckout(ctx, repo);
+  const fromRepo = await evaluateRepoCanary(ctx, repo, co, 'mal', 'consumer');
+  expect(fromRepo.finding).toMatch(/^ex--mal@HEAD .*beamtalk test:/);
+  // ...and the registry package's record is still its own, still green.
+  expect((await evaluateCanary(ctx, pkg('ex--mal'), 'default', 'consumer')).finding).toBeUndefined();
+  expect(readdirSync(ctx.recordsDir).filter((f) => f.endsWith('.json')).sort()).toEqual(['ex--mal-default.json', 'repo.ex.mal.json']);
+  // Both records are uploaded: the leg's result-file pattern takes them.
+  for (const f of ['ex--mal-default.json', 'repo.ex.mal.json']) expect(isResultFile(`j9/${f}`)).toBe(true);
 });

@@ -271,6 +271,7 @@ export async function canaryRecord(ctx: CanaryContext, pkg: IndexPackage, ref: R
   const latest = latestVersion(pkg);
   return unitRecord(ctx, {
     name: pkg.name,
+    key: `${pkg.name}-${ref}`,
     ref,
     git: latest.git,
     tag: ref === 'tag' ? latest.tag : undefined,
@@ -286,6 +287,13 @@ export async function canaryRecord(ctx: CanaryContext, pkg: IndexPackage, ref: R
 interface CanaryUnit {
   /** The record's `package`: the registry name, or `<repo>--<dir>`. */
   name: string;
+  /**
+   * Names the record file (`<key>.json`), its lock and the pass directories: `<name>-<ref>` for a
+   * registry package, {@link repoRecordKey} for a canary-repository package. The two keyspaces
+   * are disjoint (a registry name has no `.`), so no registry package can share a record, a lock
+   * or a result with a canary-repository package, whatever it is named.
+   */
+  key: string;
   ref: RefKind;
   git: string;
   /** The tag to clone (tag records); none for the default branch. */
@@ -300,12 +308,12 @@ async function unitRecord(ctx: CanaryContext, unit: CanaryUnit, needed: PassKind
   await mkdir(ctx.recordsDir, { recursive: true });
   // One caller at a time per (package, ref): the record and the checkout are shared, so a
   // concurrent caller (another worker, another test) waits, then re-reads what was done.
-  return withLock(join(ctx.recordsDir, `.${unit.name}-${unit.ref}.lock`), () => recordLocked(ctx, unit, needed));
+  return withLock(join(ctx.recordsDir, `.${unit.key}.lock`), () => recordLocked(ctx, unit, needed));
 }
 
 async function recordLocked(ctx: CanaryContext, unit: CanaryUnit, needed: PassKind[]): Promise<CanaryRecord> {
-  const { name, ref } = unit;
-  const path = recordPath(ctx.recordsDir, name, ref);
+  const { name, ref, key } = unit;
+  const path = join(ctx.recordsDir, `${key}.json`);
   let rec = await readRecord(path);
   if (!rec) {
     rec = {
@@ -334,7 +342,7 @@ async function recordLocked(ctx: CanaryContext, unit: CanaryUnit, needed: PassKi
         await writeRecord(path, rec);
       }
     } else {
-      src = join(ctx.cacheDir, 'src', `${name}-${ref}`);
+      src = join(ctx.cacheDir, 'src', key);
       if (!rec.commit || !existsSync(src)) {
         await mkdir(join(ctx.cacheDir, 'src'), { recursive: true });
         rec.commit = await checkout(ctx.exec, unit.git, unit.tag, src, ctx.cacheDir);
@@ -343,7 +351,7 @@ async function recordLocked(ctx: CanaryContext, unit: CanaryUnit, needed: PassKi
     }
     for (const pass of needed) {
       if (rec[pass]) continue;
-      rec[pass] = await runPass(ctx.exec, src, join(ctx.workDir, `${name}-${ref}-${pass}`), pass);
+      rec[pass] = await runPass(ctx.exec, src, join(ctx.workDir, `${key}-${pass}`), pass);
       await writeRecord(path, rec);
     }
   } catch (e) {
@@ -355,8 +363,18 @@ async function recordLocked(ctx: CanaryContext, unit: CanaryUnit, needed: PassKi
 
 // ── [[j9.repo]]: extra canary repositories, several packages each ────────
 
-/** The record name of package directory `dir` of canary repository `repo`. */
+/**
+ * The record's `package` for package directory `dir` of canary repository `repo`. Unambiguous:
+ * a `[[j9.repo]]` name has no `--` (lib/targets.ts), so the first `--` splits it.
+ */
 export const repoPackageName = (repo: string, dir: string): string => `${repo}--${dir}`;
+
+/**
+ * The record key (file `j9/<key>.json`, lock, pass directories) of package directory `dir` of
+ * canary repository `repo`. It contains `.`, which no registry package name can, so it never
+ * equals a registry record's `<name>-<ref>`.
+ */
+export const repoRecordKey = (repo: string, dir: string): string => `repo.${repo}.${dir}`;
 
 /**
  * The package directories of a canary repository checkout: every top-level directory with a
@@ -389,6 +407,7 @@ export function parseReposOverride(spec: string): RepoUnderTest[] {
     .map((item) => {
       const m = /^([^=]+)=([^#]+)(?:#(.+))?$/.exec(item);
       if (!m) throw new Error(`BEAMTALK_UAT_J9_REPOS: expected name=<https URL>[#branch], got ${JSON.stringify(item)}`);
+      if (m[1]!.includes('--')) throw new Error(`BEAMTALK_UAT_J9_REPOS: a canary repository name must not contain --: ${JSON.stringify(m[1])}`);
       return { name: PackageName.parse(m[1]), git: GitUrl.parse(m[2]), ...(m[3] === undefined ? {} : { branch: GitTag.parse(m[3]) }) };
     });
 }
@@ -420,7 +439,14 @@ export async function evaluateRepoCanary(
   subdir: string,
   pass: PassKind,
 ): Promise<{ rec: CanaryRecord; finding?: string }> {
-  const unit: CanaryUnit = { name: repoPackageName(repo.name, subdir), ref: 'default', git: repo.git, tag: repo.branch, checkout: { ...co, subdir } };
+  const unit: CanaryUnit = {
+    name: repoPackageName(repo.name, subdir),
+    key: repoRecordKey(repo.name, subdir),
+    ref: 'default',
+    git: repo.git,
+    tag: repo.branch,
+    checkout: { ...co, subdir },
+  };
   let rec = await unitRecord(ctx, unit, [pass]);
   if (pass === 'werror' && rec.werror && !rec.werror.ok) rec = await unitRecord(ctx, unit, ['consumer']);
   return { rec, finding: findingFor(rec, pass) };

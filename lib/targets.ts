@@ -120,7 +120,8 @@ const IsolatedLegs = z
  */
 export const CanaryRepo = z
   .object({
-    name: PackageName,
+    // No `--`: a package's record is `<repo>--<dir>`, which must split one way only.
+    name: PackageName.refine((n) => !n.includes('--'), { message: 'a [[j9.repo]] name must not contain --' }),
     git: GitUrl,
   })
   .strict();

@@ -298,8 +298,9 @@ resolved to, and runs two passes on fresh copies of the checkout:
 not in the registry index is listed in `targets.toml` as a `[[j9.repo]]` (`name`, an https
 `git` URL), e.g. [beamtalk-examples](https://github.com/jamesc/beamtalk-examples). The
 `J9 canary repos › default branch` tests clone it at its default branch (it has no tags) and run
-both passes, as above, on every top-level directory with a `beamtalk.toml`; a record is named
-`<repo>--<dir>`. They run in the same isolated J9 legs, sharded by repository. The consumer
+both passes, as above, on every top-level directory with a `beamtalk.toml`; its record is
+`j9/repo.<repo>.<dir>.json` (package `<repo>--<dir>`), a key no registry package's record can
+have (a registry name has no `.`), and a `[[j9.repo]]` name may not contain `--`. They run in the same isolated J9 legs, sharded by repository. The consumer
 test is `incubating` (it can graduate to blocking: the default branch is the only ref these
 repositories have); the new-warnings test is `advisory`. A repository with no packages, or a
 package directory whose name cannot be a record name, is a red. Removing a `[[j9.repo]]` is
