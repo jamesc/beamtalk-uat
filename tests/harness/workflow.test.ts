@@ -331,7 +331,9 @@ test('edge-hourly counts only markers uploaded by its own runs on main (BT-5380)
   expect(y).toContain('edge_wf="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/edge-hourly.yml" --jq .id)"');
   expect(y).toContain(`--jq '"\\(.workflow_id) \\(.head_branch)"')" = "\${edge_wf} main" ]`);
   expect(y).toContain("--jq '[.artifacts[] | select(.expired | not) | .workflow_run.id]' | from_edge_hourly)\"");
-  expect(y).toMatch(/startswith\(\\"\$\{MARKER\}-attempt-\\"\)\)\) \| \.workflow_run\.id\]" \| from_edge_hourly\)"/);
+  // BT-6600: the attempts are one name per edge, counted by a name-filtered query, never a listing.
+  expect(y).toContain('artifacts?name=${MARKER}-attempt&per_page=100');
+  expect(y).not.toContain('MAX_PAGES');
   expect(y).not.toMatch(/\| length'\)"\n\s+if \[ "\$n" != "0" \]/);
   // One run lookup per distinct run id, not one per artifact.
   expect(y).toContain('for id in $(sort -u <<<"$ids"); do');
@@ -383,9 +385,9 @@ test('the gate verdict ignores a leg result named for a later attempt than the r
   }
 });
 
-// BT-5650: edge-hourly counts an edge's attempt markers among EVERY page of the repo's artifacts.
-// This runs the real `moved` step script against a fake `gh` whose markers sit on page 2.
-test('edge-hourly counts attempt markers past the first page of artifacts, and fails closed on a listing error (BT-5650)', () => {
+// BT-6600: edge-hourly counts an edge's attempt markers with ONE name-filtered query, never a listing of
+// the repo's artifacts. This runs the real `moved` step script against a fake `gh`.
+test('edge-hourly counts an edge\'s attempt markers by name, stops at MAX_ATTEMPTS and fails closed on a listing error (BT-6600)', () => {
   test.skip(process.platform === 'win32', 'drives the step script with bash and a POSIX fake gh');
   const y = wf('edge-hourly.yml');
   const step = /- name: Did edge move since the last complete run\?[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/.exec(y);
@@ -395,10 +397,10 @@ test('edge-hourly counts attempt markers past the first page of artifacts, and f
   try {
     const marker = 'edge-tested-0.9.1-edge.7';
     const art = (name: string, run: number) => ({ name, expired: false, workflow_run: { id: run } });
-    const page1 = { artifacts: Array.from({ length: 100 }, (_, i) => art(`report-x-${i}`, 900 + i)) };
-    const page2 = { artifacts: [art(`${marker}-attempt-1`, 1), art(`${marker}-attempt-2`, 2), art(`${marker}-attempt-3`, 3)] };
-    writeFileSync(join(dir, 'page1.json'), JSON.stringify(page1));
-    writeFileSync(join(dir, 'page2.json'), JSON.stringify(page2));
+    const three = { artifacts: [art(`${marker}-attempt`, 1), art(`${marker}-attempt`, 2), art(`${marker}-attempt`, 3)] };
+    const one = { artifacts: [art(`${marker}-attempt`, 1)] };
+    writeFileSync(join(dir, 'three.json'), JSON.stringify(three));
+    writeFileSync(join(dir, 'one.json'), JSON.stringify(one));
     writeFileSync(join(dir, 'empty.json'), JSON.stringify({ artifacts: [] }));
     // A fake `gh api <path> [--jq <expr>]`: the workflow id, each run (an Edge hourly run on main),
     // the exact-name lookup (none: not tested yet) and the paged listing.
@@ -408,9 +410,9 @@ test('edge-hourly counts attempt markers past the first page of artifacts, and f
       'case "$path" in',
       '  */actions/workflows/edge-hourly.yml) body=\'{"id": 42}\' ;;',
       '  */actions/runs/*) body=\'{"workflow_id": 42, "head_branch": "main"}\' ;;',
-      `  *"artifacts?name="*) body="$(cat '${dir}/empty.json')" ;;`,
-      `  *"page=1") [ -n "\${FAIL_LISTING:-}" ] && exit 1; body="$(cat '${dir}/page1.json')" ;;`,
-      `  *"page=2") body="$(cat '${dir}/page2.json')" ;;`,
+      `  *"artifacts?name=${marker}-attempt&"*) [ -n "\${FAIL_LISTING:-}" ] && exit 1; body="$(cat '${dir}/'"\${ATTEMPTS:-three}"'.json')" ;;`,
+      `  *"artifacts?name="*) body="$(cat '${dir}/'"\${TESTED:-empty}"'.json')" ;;`,
+      '  *artifacts*) echo "unfiltered artifact listing: $path" >&2; exit 1 ;;',
       `  *) body="$(cat '${dir}/empty.json')" ;;`,
       'esac',
       'if [ -n "$jqexpr" ]; then jq -r "$jqexpr" <<<"$body"; else echo "$body"; fi',
@@ -423,23 +425,28 @@ test('edge-hourly counts attempt markers past the first page of artifacts, and f
       writeFileSync(out, '');
       const r = spawnSync('bash', ['-e', join(dir, 'step.sh')], {
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, GITHUB_OUTPUT: out, GITHUB_REPOSITORY: 'jamesc/beamtalk-uat', SKIPPED: 'false', SUPERSEDED: 'false', MARKER: marker, VERSION: '0.9.1-edge.7', FORCE: 'false', MAX_ATTEMPTS: '3', MAX_PAGES: '200', ...extra },
+        env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, GITHUB_OUTPUT: out, GITHUB_REPOSITORY: 'jamesc/beamtalk-uat', SKIPPED: 'false', SUPERSEDED: 'false', MARKER: marker, VERSION: '0.9.1-edge.7', FORCE: 'false', MAX_ATTEMPTS: '3', ...extra },
       });
       return { code: r.status, stdout: r.stdout, output: readFileSync(out, 'utf8') };
     };
-    // Three attempts already, all on page 2: give up on this edge.
+    // Three attempts already: give up on this edge.
     const r = run();
     expect(r.code, r.stdout).toBe(0);
     expect(r.output).toContain('run=false');
     expect(r.stdout).toContain('did not report cleanly in 3 attempts');
+    // Fewer than MAX_ATTEMPTS: test it again.
+    const again = run({ ATTEMPTS: 'one' });
+    expect(again.code, again.stdout).toBe(0);
+    expect(again.output).toContain('run=true');
+    // Already tested (the "tested" marker exists): nothing to do.
+    const done = run({ TESTED: 'one' });
+    expect(done.code, done.stdout).toBe(0);
+    expect(done.output).toContain('run=false');
+    expect(done.stdout).toContain('was already tested');
     // A listing that cannot be read is not "no attempts": the step fails.
     const bad = run({ FAIL_LISTING: '1' });
     expect(bad.code).not.toBe(0);
     expect(bad.output).not.toContain('run=true');
-    // More pages than the cap: fails closed too.
-    const capped = run({ MAX_PAGES: '1' });
-    expect(capped.code).not.toBe(0);
-    expect(capped.output).not.toContain('run=true');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
