@@ -239,7 +239,7 @@ jobs:
           npx tsx scripts/triage/analysis.ts --prompt analysis-in/analysis-input.json
       - name: Agent (one tool, Write into analysis-out/; no Read, no shell, no network)
         if: steps.prompt.outputs.reds != '0'
-        uses: anthropics/claude-code-action@c96dd0a84e0232ab86947fca5fe34f1caae8792f # v1
+        uses: anthropics/claude-code-action@92108e372b32161ccd627db3f850fe4b36e58a10 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # This job's own token, with no permission (`permissions: {}`).
