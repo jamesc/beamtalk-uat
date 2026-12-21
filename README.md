@@ -294,6 +294,18 @@ resolved to, and runs two passes on fresh copies of the checkout:
 | `latest tag › new warnings` | the same with `--warnings-as-errors`; red only if the consumer pass was green | never (`advisory`) |
 | `default branch › consumer` / `› new warnings` | as above | never (`advisory`) |
 
+**Canary repositories (`[[j9.repo]]`, BT-6584).** A repository of several packages that is
+not in the registry index is listed in `targets.toml` as a `[[j9.repo]]` (`name`, an https
+`git` URL), e.g. [beamtalk-examples](https://github.com/jamesc/beamtalk-examples). The
+`J9 canary repos › default branch` tests clone it at its default branch (it has no tags) and run
+both passes, as above, on every top-level directory with a `beamtalk.toml`; its record is
+`j9/repo.<repo>.<dir>.json` (package `<repo>--<dir>`), a key no registry package's record can
+have (a registry name has no `.`), and a `[[j9.repo]]` name may not contain `--`. They run in the same isolated J9 legs, sharded by repository. The consumer
+test is `incubating` (it can graduate to blocking: the default branch is the only ref these
+repositories have); the new-warnings test is `advisory`. A repository with no packages, or a
+package directory whose name cannot be a record name, is a red. Removing a `[[j9.repo]]` is
+weakening.
+
 A tag whose index entry has `min-beamtalk` newer than the candidate (from
 `beamtalk --version`) is skipped with a note. A red names its first
 `(package, file, diagnostic)`. mint's latest tag carries the BT-5283/BT-5290
@@ -350,7 +362,9 @@ edge version), linux, 4 shards, posting `uat/edge/<version>` on the merged commi
 
 Local run: `BEAMTALK_UAT_J9_PACKAGES=mint,hpack npx playwright test --project=journeys`
 (`BEAMTALK_UAT_J9_SHARD=i/n` for one shard, `BEAMTALK_UAT_REGISTRY=<url|dir>` for
-another index).
+another index; `BEAMTALK_UAT_J9_PACKAGES` also selects canary repositories by name, and
+`BEAMTALK_UAT_J9_REPOS=name=<https URL>[#branch],...` tests those canary repositories in place of
+`targets.toml`'s, e.g. a branch with a deliberately broken example).
 
 **Secret the owner adds:** `BEAMTALK_STATUS_TOKEN` (already used by `uat.yml`): a
 fine-grained token on `jamesc/beamtalk` with *Commit statuses: write*. `edge-hourly`'s

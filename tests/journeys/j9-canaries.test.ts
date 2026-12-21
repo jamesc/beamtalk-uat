@@ -25,18 +25,38 @@
 // THIS RUNS THIRD-PARTY CODE. In CI it runs only in .github/workflows/j9.yml, whose jobs
 // have `permissions: {}` and no secrets (ADR § 7). Never add it to a job that has either.
 //
-// Env: BEAMTALK_UAT_J9_SHARD=i/n (this job's slice of the index),
-//      BEAMTALK_UAT_J9_PACKAGES=a,b (local runs: only these packages),
-//      BEAMTALK_UAT_REGISTRY=<git URL | local dir> (default: the public index).
+// "J9 canary repos" does the same for the extra canary repositories in targets.toml
+// (`[[j9.repo]]`, e.g. github.com/jamesc/beamtalk-examples): repositories of several
+// packages that are not in the registry index. Each is tested at its DEFAULT BRANCH (they
+// have no tags), and every top-level directory with a beamtalk.toml is built and tested,
+// both passes, exactly as a registry package is.
+//
+// Env: BEAMTALK_UAT_J9_SHARD=i/n (this job's slice of the index, and of the canary repos),
+//      BEAMTALK_UAT_J9_PACKAGES=a,b (local runs: only these packages / canary repos),
+//      BEAMTALK_UAT_REGISTRY=<git URL | local dir> (default: the public index),
+//      BEAMTALK_UAT_J9_REPOS=name=<https URL>[#branch],... (local runs: these canary repos
+//      instead of targets.toml's, e.g. a branch with a deliberately broken example).
 
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TestInfo } from '@playwright/test';
-import { evaluateCanary, GIT_SAFE, GIT_TIMEOUT_MS, type CanaryContext } from '../../lib/canary.ts';
+import {
+  evaluateCanary,
+  evaluateRepoCanary,
+  GIT_SAFE,
+  GIT_TIMEOUT_MS,
+  parseReposOverride,
+  repoCheckout,
+  repoPackageDirs,
+  repoPackageName,
+  type CanaryContext,
+  type RepoUnderTest,
+} from '../../lib/canary.ts';
 import { externalGitFailure } from '../../lib/classify.ts';
 import { expect, test, type Uat } from '../../lib/index.ts';
 import { candidateVersion, loadIndex, parseShard, registryRef, registrySource, shardPackages } from '../../lib/registry.ts';
+import { loadTargets } from '../../lib/targets.ts';
 import type { IndexPackage, PassKind, RefKind } from '../../schemas/index.ts';
 
 // The four tests share per-(package, ref) records on disk and run in order in one worker.
@@ -99,21 +119,26 @@ async function context(uat: Uat, testInfo: TestInfo): Promise<J9Run> {
       type: 'j9-index',
       description: `${registrySource()}${index.commit ? ` @ ${index.commit}` : ''}; this shard: ${packages.map((p) => p.name).join(', ') || '(none)'}`,
     });
-    const env = { GIT_TERMINAL_PROMPT: '0' };
-    const ctx: CanaryContext = {
-      exec: {
-        git: (args, cwd) => uat.run('git', args, { cwd, timeoutMs: GIT_TIMEOUT_MS, env }),
-        bt: (args, cwd, timeoutMs) => uat.bt(args, { cwd, timeoutMs }),
-      },
-      toolchain: uat.toolchain.version,
-      candidate: candidateVersion(uat.toolchain.version),
-      indexCommit: index.commit,
-      recordsDir,
-      cacheDir,
-      workDir: uat.env.work,
-    };
+    const ctx = canaryContext(uat, { cacheDir, recordsDir, indexCommit: index.commit });
     return { ctx, packages, invalid };
   }, { timeoutMs: 5 * 60_000 }); // the index clone alone may take GIT_TIMEOUT_MS
+}
+
+/** How the canaries reach git and the toolchain, and where they keep records and checkouts. */
+function canaryContext(uat: Uat, dirs: { cacheDir: string; recordsDir: string; indexCommit?: string }): CanaryContext {
+  const env = { GIT_TERMINAL_PROMPT: '0' };
+  return {
+    exec: {
+      git: (args, cwd) => uat.run('git', args, { cwd, timeoutMs: GIT_TIMEOUT_MS, env }),
+      bt: (args, cwd, timeoutMs) => uat.bt(args, { cwd, timeoutMs }),
+    },
+    toolchain: uat.toolchain.version,
+    candidate: candidateVersion(uat.toolchain.version),
+    indexCommit: dirs.indexCommit,
+    recordsDir: dirs.recordsDir,
+    cacheDir: dirs.cacheDir,
+    workDir: uat.env.work,
+  };
 }
 
 const REF_LABEL: Record<RefKind, string> = { tag: 'latest tag', default: 'default branch' };
@@ -170,4 +195,72 @@ test.describe('J9 canaries', () => {
       }
     });
   }
+});
+
+// ── [[j9.repo]]: extra canary repositories (several packages each, default branch) ──
+
+async function repoCanaries(uat: Uat, testInfo: TestInfo, pass: PassKind): Promise<void> {
+  const override = process.env.BEAMTALK_UAT_J9_REPOS?.trim();
+  let repos: RepoUnderTest[] = override ? parseReposOverride(override) : loadTargets().j9.repo;
+  const only = process.env.BEAMTALK_UAT_J9_PACKAGES?.split(',').map((s) => s.trim()).filter(Boolean);
+  if (only?.length) repos = repos.filter((r) => only.includes(r.name));
+  repos = shardPackages(repos, process.env.BEAMTALK_UAT_J9_SHARD);
+  testInfo.annotations.push({ type: 'j9-repos', description: `this shard: ${repos.map((r) => `${r.name} (${r.git}${r.branch ? ` #${r.branch}` : ''})`).join(', ') || '(none)'}` });
+  const cacheDir = join(testInfo.project.outputDir, '.j9-cache');
+  const recordsDir = join(testInfo.project.outputDir, 'j9');
+  await mkdir(cacheDir, { recursive: true });
+  const ctx = canaryContext(uat, { cacheDir, recordsDir });
+
+  for (const repo of repos) {
+    let co: { dir: string; commit: string };
+    let dirs: string[];
+    try {
+      co = await uat.step(`clone ${repo.name}`, async () => {
+        // A branch comes only from a local run's override (never from targets.toml).
+        const c = await repoCheckout(ctx, repo);
+        testInfo.annotations.push({ type: 'j9-commit', description: `${repo.name}@${repo.branch ?? 'HEAD'} = ${c.commit}` });
+        return c;
+      }, { timeoutMs: GIT_TIMEOUT_MS + 60_000 });
+      const found = await repoPackageDirs(repo.name, co.dir);
+      for (const d of found.invalid) {
+        expect.soft(`${repo.name}/${d}`, `a package directory whose name J9 cannot use as a record name`).toBeUndefined();
+      }
+      dirs = found.dirs;
+      // A canary repository with no packages tests nothing: that is a finding, not a green.
+      expect.soft(dirs.length, `${repo.name} (${co.commit}): no top-level directory with a beamtalk.toml`).toBeGreaterThan(0);
+    } catch (e) {
+      expect.soft(`${repo.name}: could not be tested: ${(e as Error).message}`, 'the canary repository could not be cloned').toBeUndefined();
+      continue;
+    }
+    for (const dir of dirs) {
+      try {
+        await uat.step(
+          `${repoPackageName(repo.name, dir)} @ default branch`,
+          async () => {
+            const { rec, finding } = await evaluateRepoCanary(ctx, repo, co, dir, pass);
+            const at = `${rec.package}@${rec.refName}${rec.commit ? ` = ${rec.commit}` : ''}`;
+            if (pass === 'werror' && rec.werror && !rec.werror.ok && !finding) {
+              testInfo.annotations.push({ type: 'j9-note', description: `${at}: also red without --warnings-as-errors (the consumer test reports it)` });
+            }
+            // Soft: one package's red must not hide the others'.
+            expect.soft(finding, finding).toBeUndefined();
+          },
+          // As for a registry package: the passes are bounded in lib/canary.ts.
+          { timeoutMs: 60 * 60_000 },
+        );
+      } catch (e) {
+        expect.soft(`${repoPackageName(repo.name, dir)} @ default branch: ${(e as Error).message}`, 'the package step failed').toBeUndefined();
+      }
+    }
+  }
+}
+
+test.describe('J9 canary repos', () => {
+  test.describe(REF_LABEL.default, () => {
+    for (const pass of ['consumer', 'werror'] as const) {
+      test(PASS_TITLE[pass], { tag: ['@j9', '@thirdparty'] }, async ({ uat }, testInfo) => {
+        await repoCanaries(uat, testInfo, pass);
+      });
+    }
+  });
 });
