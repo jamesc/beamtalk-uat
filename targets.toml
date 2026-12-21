@@ -939,7 +939,7 @@ otp = ["min", "max"]
 # Red until BT-5406 (BT-5408 is the same window): `rpc` to the release's own class answers
 # "Unknown class" for about 0.7 s after the first pong. It is a soft check after each node
 # starts, so the cluster steps still run and report.
-issues = ["BT-5696", "BT-6259"]
+issues = ["BT-5696", "BT-6259", "BT-6593"]
 
 # ── J5 job farm (BT-6126, gap G13 of BT-6049) ─────────────────────────────
 # fixtures/cluster_jobs on three release nodes (a coordinator and two workers): the behaviour the
@@ -952,6 +952,7 @@ id = "journeys/j5-cluster-jobs.test.ts::J5: three cluster_jobs nodes: remote spa
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-6592"]
 
 # ── J8 Upgrade path (BT-5324, ADR 0154 § 6) ───────────────────────────────
 # The previous release installed with the documented installer, a project (with a git
