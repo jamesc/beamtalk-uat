@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /// The coordinator's entry points, for the launcher's `rpc "Scenario <selector> <node> <node>"`.
-/// `rpc` hands a keyword selector its arguments as one list of binaries (`argv`): the first two
+/// `rpc` hands a keyword selector its arguments as one list of Strings (`argv`, BT-6569): the first two
 /// are the full names of worker 1 and worker 2. Each entry point checks one behaviour of
 /// ADR 0126 and answers the facts the journey asserts on.
 Object subclass: Scenario
 
-  class nodeAt: argv index: i => (Node named: (argv at: i) asString unwrap asAtom) unwrap
+  class nodeAt: argv index: i => (Node named: (argv at: i) asString asAtom) unwrap
 
   /// The `#crunch` worker on worker `i`.
   class crunch: argv index: i => (Worker named: #crunch on: (self nodeAt: argv index: i)) unwrap
