@@ -72,14 +72,21 @@ export const RELEASE_FETCH = {
   probeMs: 6_000,
   /**
    * Waits before the 2nd and 3rd GET of a rolling-tag asset that answered 403/404/429/5xx
-   * (BT-6562). Together with `retryBudgetMs` they stay inside the 60 s hang guard; neither
-   * widens it: worst case is 12 s (install.sh) + 12 + 5 + [12 + 10 skipped past the budget]
-   * + probe 8 ≈ 49 s.
+   * (BT-6562).
    */
-  retryDelaysMs: [5_000, 10_000],
-  /** No retry starts if its wait would end later than this after the first GET began. */
-  retryBudgetMs: 25_000,
+  retryDelaysMs: [4_000, 8_000],
+  /**
+   * One retry budget per TEST (J1 fetches install.sh and its .sha256 in one step): no retry's
+   * wait may end later than this after the test's first retried fetch began. The last retry
+   * GET therefore ends by `retryBudgetMs + fetchMs` = 32 s; then the step adds at most one
+   * more 12 s GET and supersededInstaller's 12 s GET (56 s), or a failed GET and its 8 s
+   * probe (52 s): inside the 60 s hang guard, which nothing here widens.
+   */
+  retryBudgetMs: 20_000,
 } as const;
+
+/** The instant after which a test makes no more retries, set by its first fetchReleaseAsset call. */
+const retryDeadlines = new WeakMap<object, number>();
 
 type FetchLimits = { fetchMs: number; probeDelayMs: number; probeMs: number; retryDelaysMs?: readonly number[]; retryBudgetMs?: number };
 
@@ -142,10 +149,11 @@ export async function fetchReleaseAsset(
     // A rolling tag's 403/404/429/5xx is retried a bounded number of times (BT-6562); each
     // retry is logged. The checksum comparison is not here and is not touched.
     if (isRollingTag(tag)) {
-      const started = Date.now();
+      if (!retryDeadlines.has(info)) retryDeadlines.set(info, Date.now() + (limits.retryBudgetMs ?? 0));
+      const deadline = retryDeadlines.get(info)!;
       for (const delay of limits.retryDelaysMs ?? []) {
         if (res.ok || !retryableStatus(res.status)) break;
-        if (Date.now() - started + delay > (limits.retryBudgetMs ?? 0)) break;
+        if (Date.now() + delay > deadline) break;
         console.error(`fetchReleaseAsset: GET ${url} answered ${res.status}; retrying in ${delay} ms`);
         await new Promise((r) => setTimeout(r, delay));
         res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(limits.fetchMs) });

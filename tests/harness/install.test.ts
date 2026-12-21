@@ -367,10 +367,24 @@ test('fetchReleaseAsset retries a 403/404/429/5xx on a rolling tag, bounded and 
 
     // At the default bounds, J1's two fetches (a slow success, then a retried and probed
     // failure) end inside the step's 60 s hang guard; nothing here widens it.
+    // The retry budget is shared by the test's calls, so the last retry GET ends by
+    // retryBudgetMs + fetchMs; then either one more GET plus supersededInstaller's GET, or a
+    // failed GET plus its probe.
     const d = RELEASE_FETCH;
-    const second = d.fetchMs + d.retryDelaysMs[0] + d.fetchMs + d.probeDelayMs + d.probeMs;
-    expect(d.retryDelaysMs.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(20_000);
-    expect(d.fetchMs + second).toBeLessThanOrEqual(55_000);
+    const lastRetryEnds = d.retryBudgetMs + d.fetchMs;
+    expect(lastRetryEnds + 2 * d.fetchMs).toBeLessThanOrEqual(58_000);
+    expect(lastRetryEnds + d.fetchMs + d.probeDelayMs + d.probeMs).toBeLessThanOrEqual(58_000);
+
+    // Two fetches of one test (install.sh, then its .sha256) share one budget: once the first
+    // spent it, the second is not retried.
+    const shared = info();
+    serve([() => new Response('', { status: 403 })]);
+    await expect(fetchReleaseAsset(shared, 'edge', url('edge'), join(dir, 'f'), { ...limits, retryDelaysMs: [5, 5], retryBudgetMs: 12 })).rejects.toThrow(/403/);
+    const first = gets;
+    expect(first).toBeGreaterThan(1);
+    await new Promise((r) => setTimeout(r, 20));
+    await expect(fetchReleaseAsset(shared, 'edge', url('edge'), join(dir, 'g'), { ...limits, retryDelaysMs: [5, 5], retryBudgetMs: 12 })).rejects.toThrow(/403/);
+    expect(gets - first, 'the second call made one GET and no retry').toBe(1);
   } finally {
     globalThis.fetch = realFetch;
     console.error = realErr;
