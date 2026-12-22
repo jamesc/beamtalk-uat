@@ -921,7 +921,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] must not warn either"]
 # Red on 0.6.0-edge+4ca00b3: mint v0.2.1 and linear v0.1.3 warn under --warnings-as-errors.
-issues = ["BT-5382", "BT-5873", "BT-5875", "BT-6356", "BT-6359"]
+issues = ["BT-5382", "BT-5873", "BT-5875", "BT-6356", "BT-6359", "BT-6886"]
 
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canaries › default branch › consumer: build and test"
@@ -937,7 +937,7 @@ status = "advisory"
 advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking, and a new warning never blocks"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-6104", "BT-6357", "BT-6361"]
+issues = ["BT-6104", "BT-6357", "BT-6361", "BT-6885"]
 
 # J9 canary repos (BT-6584): the [[j9.repo]] repositories, at their default branch, every
 # package directory. Unlike a registry package's default branch, this is the only ref these
