@@ -1277,7 +1277,7 @@ id = "cli/release.test.ts::release stages the project's and a path dependency's 
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5784"]
+issues = ["BT-5784", "BT-6828"]
 
 # BT-5721. Red on 0.8.0-edge+cacdfb7: the tarball has no bin/ launcher (BT-5783).
 [[test]]
@@ -1285,7 +1285,7 @@ id = "cli/release.test.ts::the release tarball, unpacked into a fresh directory,
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5783"]
+issues = ["BT-5783", "BT-6829"]
 
 # BT-5721.
 [[test]]
@@ -1293,6 +1293,7 @@ id = "cli/release.test.ts::release refuses a priv/ symlink that points outside t
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-6830"]
 
 [[test]]
 id = "cli/version.test.ts::version X.Y.Z sets the version in beamtalk.toml and nothing else"
