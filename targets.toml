@@ -725,7 +725,7 @@ id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a sup
 # directory, the asdf shims or the brew keg) first on PATH (BT-5513, fixed); J1 follows them (BT-5636).
 # The apt route is not tested: BT-5374.
 status = "incubating"
-issues = ["BT-6271", "BT-6283", "BT-6380", "BT-6428"]
+issues = ["BT-6271", "BT-6428"]
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # ── J4 Releases (BT-5311, ADR 0154 § 6) ──────────────────────────────────
@@ -911,7 +911,7 @@ otp = ["min", "max"]
 blocking_set = "phase2"
 notes = ["BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] (src/mint_http1.bt) must build and test"]
 # Red on 0.6.0-edge+afff161 and +4ca00b3: the latest tags of catalina, http and oauth (fixes on main, unreleased).
-issues = ["BT-5379", "BT-5872", "BT-5874", "BT-6358", "BT-6362"]
+issues = ["BT-5379", "BT-5872", "BT-5874", "BT-6355", "BT-6358"]
 
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › new warnings: build and test --warnings-as-errors"
