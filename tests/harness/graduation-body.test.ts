@@ -60,3 +60,18 @@ test('the status page shows a failed graduation run', () => {
   const body = renderStatusPage(loadTargets(), data);
   expect(body).toMatch(/## Graduation workflow on main\n\n❌ failure \(\[[^\]]*\]\(https:\/\/github\.com\/jamesc\/beamtalk-uat\/actions\/runs\/50325158461\)/);
 });
+
+for (const [file, needs] of [['graduate.yml', 'graduate'], ['linked-issues.yml', 'linked-issues']] as const) {
+  test(`${file}: a failed run files one [harness] issue, from a job that alone may write issues`, () => {
+    const yml = readFileSync(join(ROOT, '.github', 'workflows', file), 'utf8').replace(/\r\n/g, '\n').replace(/^\s*#.*\n/gm, '');
+    const [before, job] = yml.split('\n  report-failure:\n') as [string, string];
+    expect(before).not.toContain('issues: write');
+    expect(job).toContain(`needs: ${needs}\n`);
+    expect(job).toContain("if: failure() && github.ref == 'refs/heads/main'\n");
+    expect(job).toContain('    permissions:\n      issues: write\n    steps:\n');
+    expect(job).toContain('export TITLE="[harness] The ${GITHUB_WORKFLOW} workflow is failing"');
+    expect(job).toContain('.title == env.TITLE');
+    expect(job).toContain('/issues/${number}/comments"');
+    expect(job).not.toContain('assignee');
+  });
+}
