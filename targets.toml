@@ -1816,6 +1816,7 @@ id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: code mutation (precheck, try,
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-6985"]
 
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: the precheck_method error for a body that does not parse is a message, not an Erlang term"
@@ -2712,6 +2713,7 @@ status = "incubating"
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-6984"]
 
 [[test]]
 id = "adversarial/locks.test.ts::concurrent builds of one project: the second waits, both succeed, and the output is a clean build's"
