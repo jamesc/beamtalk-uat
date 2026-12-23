@@ -85,7 +85,7 @@ export interface StatusApi {
   artifacts(runId: number, page: number): Promise<StatusArtifact[]>;
   /** An artifact's regular `.json` files, as text: read as data, never executed. */
   readArtifact(artifact: StatusArtifact): Promise<ArtifactFile[]>;
-  /** The newest completed run of a workflow on main, if any (the linked-issues check). */
+  /** The newest completed run of a workflow on main, if any (the linked-issues check, graduation). */
   latestRun(workflowFile: string): Promise<{ id: number; conclusion: string | null; created_at: string } | undefined>;
   /**
    * BT-5650: the runs' provenance records (lib/provenance.ts). When set, a gate-result file is shown
@@ -118,6 +118,7 @@ export interface StatusData {
   /** The newest nightlies, newest first, as graduate.yml counts them (for the green streaks). */
   history: NightlyRun[];
   linkedIssues?: { runId: number; conclusion: string | null; createdAt: string };
+  graduation?: { runId: number; conclusion: string | null; createdAt: string };
 }
 
 const TITLE = /^Gate · (release|nightly|edge) · /;
@@ -304,12 +305,14 @@ export async function gatherStatus(api: StatusApi, targets: TargetsFile, repo: s
     if (runs.length < PAGE_SIZE) break;
   }
   const li = await api.latestRun('linked-issues.yml');
+  const grad = await api.latestRun('graduate.yml');
   return {
     repo: checkRepo(repo),
     generatedAt: now.toISOString(),
     channels,
     history,
     ...(li ? { linkedIssues: { runId: li.id, conclusion: li.conclusion, createdAt: li.created_at } } : {}),
+    ...(grad ? { graduation: { runId: grad.id, conclusion: grad.conclusion, createdAt: grad.created_at } } : {}),
   };
 }
 
@@ -462,14 +465,18 @@ export function renderStatusPage(targets: TargetsFile, data: StatusData): string
   }
   out.push('');
 
-  out.push('## Linked-issues check on main', '');
-  const li = data.linkedIssues;
-  if (!li) out.push('_No completed run found._');
-  else {
-    const icon = li.conclusion === 'success' ? '✅' : li.conclusion === 'failure' ? '❌' : '❔';
-    const word = li.conclusion && /^[a-z_]+$/.test(li.conclusion) ? li.conclusion : 'unknown';
-    out.push(`${icon} ${word} (${runLink(repo, li.runId)}, ${age(li.createdAt, now)})`);
-  }
+  const workflowOnMain = (title: string, run: StatusData['linkedIssues']) => {
+    out.push(title, '');
+    if (!run) out.push('_No completed run found._');
+    else {
+      const icon = run.conclusion === 'success' ? '✅' : run.conclusion === 'failure' ? '❌' : '❔';
+      const word = run.conclusion && /^[a-z_]+$/.test(run.conclusion) ? run.conclusion : 'unknown';
+      out.push(`${icon} ${word} (${runLink(repo, run.runId)}, ${age(run.createdAt, now)})`);
+    }
+  };
+  workflowOnMain('## Linked-issues check on main', data.linkedIssues);
+  out.push('');
+  workflowOnMain('## Graduation workflow on main', data.graduation);
   out.push('', '---', `_Last updated ${now.replace(/\.\d+Z$/, 'Z')} by [status.yml](https://github.com/${repo}/actions/workflows/status.yml). Edits are overwritten._`);
   return out.join('\n') + '\n';
 }

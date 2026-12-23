@@ -61,7 +61,7 @@ jobs:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
         # `shell: bash` adds pipefail: a crash in graduate.ts must not hide behind tee.
         shell: bash
-        run: npx tsx scripts/governance/graduate.ts ${{ inputs.dry_run && '--dry-run' || '' }} | tee graduation.log
+        run: npx tsx scripts/governance/graduate.ts --body "$RUNNER_TEMP/graduation-body.md" ${{ inputs.dry_run && '--dry-run' || '' }} | tee graduation.log
 
       - name: Open or update the graduation PR
         if: inputs.dry_run != true
@@ -83,11 +83,11 @@ jobs:
           git commit -m "Graduate tests to blocking (BT-5718 bar)"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
           {
-            echo "ADR 0154 § 10: these tests met the bar on the listed target (BT-5718: the last 10 gate runs there all green, at least one a release candidate, no open linked issue, no flaky result), so they become \`blocking\` there."
+            echo "ADR 0154 § 10: these tests met the bar on the counted target (BT-5718: the last 10 gate runs there all green, at least one a release candidate, no open linked issue, no flaky result), so they become \`blocking\` there."
             echo
-            echo '```'
-            grep '^graduate:' graduation.log
-            echo '```'
+            cat "$RUNNER_TEMP/graduation-body.md"
+            echo
+            echo "Every graduation is listed in the job summary of [the run that opened this](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}); the diff of targets.toml is the change itself."
             echo
             echo "This only makes the gate stricter. Demotion back to \`incubating\` is weakening and needs the owner (CLAUDE.md rule 2)."
             if [ "$HAS_BOT_TOKEN" != "true" ]; then
@@ -99,4 +99,32 @@ jobs:
             gh pr edit "$branch" --body-file body.md
           else
             gh pr create --head "$branch" --base main --title "Graduate tests to blocking" --body-file body.md
+          fi
+
+  # BT-7006: a failed run files a [harness] issue, so somebody sees it. One open issue per
+  # workflow: a later failure comments on it. Its own job, so only this one holds issues: write.
+  report-failure:
+    name: Report the failure as an issue
+    needs: graduate
+    if: failure() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open the [harness] issue, or comment on the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TITLE="[harness] The ${GITHUB_WORKFLOW} workflow is failing"
+          body="The ${GITHUB_WORKFLOW} workflow failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          # A failed listing stops here: better no report than a second issue.
+          open=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq '.[] | select(.title == env.TITLE) | .number')
+          number=${open%%$'\n'*}
+          if [ -n "$number" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/comments" -f body="$body"
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/issues" -f title="$TITLE" -f body="$body"
           fi

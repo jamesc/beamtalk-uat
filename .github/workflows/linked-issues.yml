@@ -67,3 +67,31 @@ jobs:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx tsx scripts/governance/check-incubation.ts
+
+  # BT-7006: a failed run files a [harness] issue, so somebody sees it. One open issue per
+  # workflow: a later failure comments on it. Its own job, so only this one holds issues: write.
+  report-failure:
+    name: Report the failure as an issue
+    needs: linked-issues
+    if: failure() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open the [harness] issue, or comment on the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TITLE="[harness] The ${GITHUB_WORKFLOW} workflow is failing"
+          body="The ${GITHUB_WORKFLOW} workflow failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          # A failed listing stops here: better no report than a second issue.
+          open=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq '.[] | select(.title == env.TITLE) | .number')
+          number=${open%%$'\n'*}
+          if [ -n "$number" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/comments" -f body="$body"
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/issues" -f title="$TITLE" -f body="$body"
+          fi

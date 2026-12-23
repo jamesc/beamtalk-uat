@@ -5,8 +5,9 @@
 # ==================================================
 # One issue, labelled `uat-status` and marked with a hidden comment, that this workflow rewrites
 # after every Gate run: the latest run per channel, the newest nightly and edge legs as a grid,
-# the targets.toml counts and green streaks, the latest nightly's incubating reds and the
-# linked-issues check (lib/status-page.ts). Pinning the issue is a one-time owner action.
+# the targets.toml counts and green streaks, the latest nightly's incubating reds, the
+# linked-issues check and the graduation workflow (lib/status-page.ts). Pinning the issue is a
+# one-time owner action.
 #
 # Only this repository's own code runs here (workflow_run runs the default branch's copy). The
 # Gate run's `gate-result-*` (since BT-5716 the `result` job's `gate-result-verdict-<attempt>`, every
