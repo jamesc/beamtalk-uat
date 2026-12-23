@@ -176,7 +176,7 @@ what the **owner** has to switch on.
 | Mechanism | Where | What it does |
 | --- | --- | --- |
 | Linked issues | `.github/workflows/linked-issues.yml`, `scripts/governance/linked-issues.ts` | On every push to `main`, daily, and by hand on `main`: every `incubating` test (and security test) that links issues must link only issues that exist. A Duplicate or Canceled link fails, naming the original. An open link holds. A Done link holds only while the test was green in the latest completed nightly Gate run (read from its `gate-result-*` artifacts with the workflow's own token) on every target it is incubating on that a nightly runs it on; a red on any leg, a missing result on such a target, or a nightly that cannot be read fails (BT-5736). Otherwise the run is red: graduate the test or link the open Bug. It needs `LINEAR_API_KEY`, so it never runs for a pull request or a fork; without the key it warns and checks nothing. |
-| Graduation bot | `.github/workflows/graduate.yml`, `scripts/governance/graduate.ts` | Daily. Reads the completed edge, nightly and release gate runs (the `gate-result-*` artifacts) and opens one PR (`bot/graduation`) flipping a test to `blocking` on each target where it meets the [bar](#graduation-bar-bt-5718). It never demotes, and the tripwire refuses its PR if it does anything else. |
+| Graduation bot | `.github/workflows/graduate.yml`, `scripts/governance/graduate.ts` | Daily. Reads the completed edge, nightly and release gate runs (the `gate-result-*` artifacts) and opens one PR (`bot/graduation`) flipping a test to `blocking` on each target where it meets the [bar](#graduation-bar-bt-5718). It never demotes, and the tripwire refuses its PR if it does anything else. The PR's description counts the graduations by target and file; the full list is in the run's job summary. A failed run shows on the status page. |
 | Triage | `.github/workflows/triage.yml`, `lib/classify.ts`, `lib/triage.ts`, `scripts/triage/` | After every Gate run (and by `workflow_dispatch` with a run id). Files each red as a Linear Bug, deduplicated by fingerprint; failure classes, `infra` re-run, `flaky`, incubating links (the `bot/triage-links` PR, which the tripwire holds to adding links). Secrets `LINEAR_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (missing = dry run). The analysis agent runs in its own permissionless job with only its model token and one tool; its notes are validated as data before they are uploaded or posted (BT-5717, `lib/triage-analysis.ts`). |
 
 **Advisory** (nothing blocks a merge on it):
@@ -532,7 +532,8 @@ the weekly run, never on edge.
 `status.yml` rewrites the **UAT status** issue (label `uat-status`, a hidden marker) after
 every Gate run, daily, and by hand: the latest run per channel, the newest nightly and edge
 legs as a target × OTP grid, the targets.toml counts and the green streaks toward graduation,
-the latest nightly's incubating reds with their linked issues, and the linked-issues check
+the latest nightly's incubating reds with their linked issues, the linked-issues check and the
+graduation workflow's last run
 (`lib/status-page.ts`, `scripts/status-page.ts`). It has only the run's token (`contents: read`,
 `actions: read`, `issues: write`). The Gate artifacts are read as untrusted data, exactly as
 graduate.yml reads them, and the page prints only listed test ids, targets, counts, statuses

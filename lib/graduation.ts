@@ -278,3 +278,42 @@ export function applySecurityGraduations(targetsText: string, ids: string[]): st
   parseTargets(text); // never emit a file the runner cannot read
   return text;
 }
+
+/** Rows of the per-file table at most: the rest are summed in one line, so the body stays bounded. */
+export const GRADUATION_BODY_MAX_FILES = 100;
+
+/**
+ * The counts that go in the graduation PR's description: by target and by test file. The full
+ * list is not there: GitHub refuses a body over 65536 characters, and on 2026-12-18 one line per
+ * graduation (562 of them) went over it, so no PR was opened. {@link graduationList} has the list,
+ * for the job summary.
+ */
+export function graduationBody(grads: Graduation[], securityIds: string[] = []): string {
+  const count = (keys: string[]) => {
+    const m = new Map<string, number>();
+    for (const k of keys) m.set(k, (m.get(k) ?? 0) + 1);
+    return [...m].sort((a, b) => a[0].localeCompare(b[0]));
+  };
+  const table = (head: string, rows: Array<[string, number]>) => [`| ${head} | graduations |`, '|---|---:|', ...rows.map(([k, n]) => `| ${k} | ${n} |`)];
+  const tests = new Set(grads.map((g) => g.id)).size;
+  const lines = [`${grads.length} (test, target) pairs across ${tests} tests, and ${securityIds.length} security IDs.`];
+  if (grads.length) {
+    const files = count(grads.map((g) => g.id.split('::')[0]!.slice(0, 120)));
+    const shown = files.slice(0, GRADUATION_BODY_MAX_FILES);
+    lines.push('', ...table('target', count(grads.map((g) => g.target))), '', ...table('file', shown));
+    const rest = files.slice(shown.length);
+    if (rest.length) lines.push('', `… and ${rest.length} more files with ${rest.reduce((n, [, c]) => n + c, 0)} graduations.`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+/** Every graduation, one per line, for the job summary. */
+export function graduationList(grads: Graduation[], securityIds: string[] = []): string {
+  const md = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/`/g, "'");
+  return [
+    `### Graduations (${grads.length + securityIds.length})`,
+    '',
+    ...grads.map((g) => `- \`${md(g.id)}\` on ${g.target}`),
+    ...securityIds.map((id) => `- ${md(id)} (security)`),
+  ].join('\n') + '\n';
+}

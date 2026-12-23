@@ -3,7 +3,10 @@
 //
 // OWNER-GATED (ADR 0154 § 10). The graduation bot's brain.
 //
-//   tsx scripts/governance/graduate.ts [--dry-run]
+//   tsx scripts/governance/graduate.ts [--dry-run] [--body <file>]
+//
+// The full list goes to the log and the job summary; `--body` writes the counts for the PR
+// description, which GitHub caps at 65536 characters.
 //
 // Reads the completed edge, nightly and release gate runs (their `gate-result-*` artifacts), and
 // for every (test, target) that meets the bar (BT-5718, owner decision 2026-12-02: the last
@@ -20,11 +23,11 @@
 // `Gate result` job recorded for it (its `uat-provenance` notice, one per attempt, lib/provenance.ts);
 // a run with no record has no green. Reading the records failing fails this job (closed).
 import { execFileSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GateResult } from '../../lib/gate-result.ts';
-import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, heldBack, isGraduationArtifact, mergeLegs, parseGateResultFile, type IssueStates, type NightlyRun, type RunChannel } from '../../lib/graduation.ts';
+import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, graduationBody, graduationList, heldBack, isGraduationArtifact, mergeLegs, parseGateResultFile, type IssueStates, type NightlyRun, type RunChannel } from '../../lib/graduation.ts';
 import { ghGateRunsApi, securityHistory } from '../../lib/security-tie.ts';
 import { ghRecordsApi, readRecords } from '../../lib/provenance.ts';
 import { loadTargets, statusOn, TARGETS_TOML } from '../../lib/targets.ts';
@@ -157,4 +160,7 @@ if (grads.length === 0 && secGrads.length === 0) {
 }
 for (const g of grads) console.log(`graduate: ${g.id} on ${g.target}`);
 for (const id of secGrads) console.log(`graduate: ${id} (security)`);
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, graduationList(grads, secGrads));
+const bodyAt = process.argv.indexOf('--body');
+if (bodyAt >= 0) writeFileSync(process.argv[bodyAt + 1]!, graduationBody(grads, secGrads));
 if (!dry) writeFileSync(TARGETS_TOML, applySecurityGraduations(applyGraduations(text, grads), secGrads));

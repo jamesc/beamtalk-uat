@@ -61,7 +61,7 @@ jobs:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
         # `shell: bash` adds pipefail: a crash in graduate.ts must not hide behind tee.
         shell: bash
-        run: npx tsx scripts/governance/graduate.ts ${{ inputs.dry_run && '--dry-run' || '' }} | tee graduation.log
+        run: npx tsx scripts/governance/graduate.ts --body "$RUNNER_TEMP/graduation-body.md" ${{ inputs.dry_run && '--dry-run' || '' }} | tee graduation.log
 
       - name: Open or update the graduation PR
         if: inputs.dry_run != true
@@ -83,11 +83,11 @@ jobs:
           git commit -m "Graduate tests to blocking (BT-5718 bar)"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
           {
-            echo "ADR 0154 § 10: these tests met the bar on the listed target (BT-5718: the last 10 gate runs there all green, at least one a release candidate, no open linked issue, no flaky result), so they become \`blocking\` there."
+            echo "ADR 0154 § 10: these tests met the bar on the counted target (BT-5718: the last 10 gate runs there all green, at least one a release candidate, no open linked issue, no flaky result), so they become \`blocking\` there."
             echo
-            echo '```'
-            grep '^graduate:' graduation.log
-            echo '```'
+            cat "$RUNNER_TEMP/graduation-body.md"
+            echo
+            echo "Every graduation is listed in the job summary of [the run that opened this](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}); the diff of targets.toml is the change itself."
             echo
             echo "This only makes the gate stricter. Demotion back to \`incubating\` is weakening and needs the owner (CLAUDE.md rule 2)."
             if [ "$HAS_BOT_TOKEN" != "true" ]; then
