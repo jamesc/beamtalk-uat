@@ -107,3 +107,24 @@ export const McpLintResult = z
 
 /** `supervision_tree`. */
 export const McpSupervisionTree = z.object({ nodes: z.array(z.unknown()), truncated: z.boolean() }).strict();
+
+/**
+ * `list_changes`: the ChangeLog, one entry per unflushed change (jamesc/beamtalk#7069;
+ * earlier builds answered a count in prose). A new class names no `selector` and no `side`.
+ */
+export const McpChangeList = z.array(
+  z
+    .object({
+      seq: Count,
+      kind: z.string().min(1),
+      className: z.string().min(1),
+      selector: z.string().min(1).optional(),
+      side: z.enum(['instance', 'class']).optional(),
+      intent: z.enum(['ephemeral', 'durable']),
+      authorKind: z.string().min(1),
+      diff: z.string().min(1),
+      flushable: z.boolean(),
+      sourceFile: z.string().min(1),
+    })
+    .strict(),
+);
