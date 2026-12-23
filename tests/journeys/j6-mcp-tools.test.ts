@@ -19,7 +19,7 @@ import { McpAgent } from '../../lib/mcp.ts';
 import { EXEMPT_MCP_TOOLS, TESTED_MCP_TOOLS } from '../../lib/mcp-coverage.ts';
 import { stageFixture } from '../../lib/release.ts';
 import { McpProfile } from '../../schemas/mcp-profile.ts';
-import { McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
+import { McpChangeList, McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
 
 const TAGS = ['@max-otp', '@j6'];
 const SLOW = { timeoutMs: 120_000 };
@@ -144,7 +144,14 @@ test('J6 MCP tools: code mutation (precheck, try, save_class, load_file, reload,
       expectToolError(await a.call('save_class', { path: '../escape.bt', source: 'Object subclass: Esc\n' }), /outside the project/);
     });
     await uat.step('list_changes and dirty_methods report the edits', async () => {
-      expect(okText(await a.call('list_changes', {}))).toMatch(/ChangeLog with [1-9]\d* entries/);
+      // One entry per edit that took: try_method's and save_class's. The refused ones leave none.
+      const r = await a.call('list_changes', {});
+      okText(r);
+      const changes = McpChangeList.parse(toolJson(r));
+      expect(changes.map(({ className, selector, kind, intent }) => ({ className, selector, kind, intent }))).toEqual([
+        { className: 'Counter', selector: 'twice', kind: 'instance', intent: 'ephemeral' },
+        { className: 'Widget', selector: undefined, kind: 'new-class', intent: 'durable' },
+      ]);
       expect(okText(await a.call('dirty_methods', {}))).toMatch(/Widget/);
     });
     await uat.step('flush writes the queued class to disk, then load_file and reload_class take it from there', async () => {
