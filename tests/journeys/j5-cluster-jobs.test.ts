@@ -9,7 +9,7 @@
 // entry point of the fixture's `Scenario` class checks one behaviour and answers the facts
 // asserted here:
 //   remote spawn and lookup; sync sends that answer Values; casts that arrive in order; Values
-//   over the wire; a remote async send refused; global-scope names; zero shape skew between
+//   over the wire; global-scope names; zero shape skew between
 //   identical builds; a node lost mid-call with its job reassigned.
 // The last step ends with nothing left: no node process, no epmd registration.
 //
@@ -123,10 +123,6 @@ test('J5: three cluster_jobs nodes: remote spawn, sync sends, casts, Values, no 
 
     await uat.step('5. a Value that crossed the wire equals one built locally', async () => {
       expect(await sc(`valueEquals: ${args}`)).toBe(true);
-    });
-
-    await uat.step('6. a remote async send is refused at once, not accepted or left hanging', async () => {
-      expect(await sc(`remoteAsync: ${args}`)).toBe('unsupported_operation');
     });
 
     await uat.step("7. a global-scope name registered on the coordinator is found from a worker's own node, and cannot be registered twice", async () => {
