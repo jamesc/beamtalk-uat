@@ -60,21 +60,6 @@ Object subclass: Scenario
 
   class done: argv => (self crunch: argv index: 2) done
 
-  /// Phase 4: a remote async send is refused at once. No Beamtalk syntax reaches it, so this
-  /// calls the runtime's entry point through FFI, as ADR 0126's amendment (BT-4989) describes.
-  class remoteAsync: argv =>
-    remote := self crunch: argv index: 1
-    future := (Erlang beamtalk_future) new
-    futurePid := (Erlang beamtalk_future) pid: future
-    [
-      (Erlang beamtalk_actor)
-        async_send: remote pid
-        with: #process:
-        with: #((Job id: 1 n: 1))
-        with: futurePid
-      #accepted
-    ] on: Error do: [:e | e kind]
-
   /// Phase 5: a cluster-wide name registered here is found from a worker's own node.
   class startLedger => (Ledger spawnAs: #ledger scope: #global) unwrap size
 

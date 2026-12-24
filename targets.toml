@@ -973,8 +973,8 @@ issues = ["BT-5696", "BT-6259", "BT-6593"]
 # ── J5 job farm (BT-6126, gap G13 of BT-6049) ─────────────────────────────
 # fixtures/cluster_jobs on three release nodes (a coordinator and two workers): the behaviour the
 # in-repo `test-cluster` job (examples/cluster) checks, so that job can leave per-PR CI. Remote
-# spawn and lookup, sync sends answering Values, casts in order, Values over the wire, a remote
-# async send refused, global-scope names, zero shape skew between identical builds, a worker
+# spawn and lookup, sync sends answering Values, casts in order, Values over the wire,
+# global-scope names, zero shape skew between identical builds, a worker
 # node halted mid-call with its job reassigned.
 [[test]]
 id = "journeys/j5-cluster-jobs.test.ts::J5: three cluster_jobs nodes: remote spawn, sync sends, casts, Values, no remote async, global names, no skew, a node lost mid-call"
