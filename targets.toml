@@ -929,7 +929,7 @@ status = "advisory"
 advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking (only the latest tag is what users depend on)"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5811", "BT-5812", "BT-6360", "BT-6363"]
+issues = ["BT-5811", "BT-5812", "BT-6360", "BT-6363", "BT-7165", "BT-7166"]
 
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canaries › default branch › new warnings: build and test --warnings-as-errors"
@@ -2690,6 +2690,7 @@ fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["Windows: a process kill (taskkill /F), ADR 0154 § 7"]
+issues = ["BT-7167"]
 
 [[test]]
 id = "adversarial/signals.test.ts::SIGKILL during release at its swap: the output is old, new or journalled, and the next release recovers it"
