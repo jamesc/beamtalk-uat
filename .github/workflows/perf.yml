@@ -21,8 +21,8 @@
 #
 # The verdict is NOT computed there. The `report` job (contents: read) reads those artifacts
 # as data (scripts/perf-report.ts) and recomputes every statistic and the gate from the raw
-# samples against THIS checkout's bench/thresholds.toml. Report-only until calibration
-# (BT-5321b): with no thresholds every gate is `report-only`.
+# samples against THIS checkout's bench/thresholds.toml. A benchmark with no
+# threshold for the target is `report-only` (macos-x86_64 and windows-x86_64 have none).
 #
 # BT-5380, as in j9.yml: ON LINUX the install, the baseline and the suite run as `uat-thirdparty`
 # (no sudo, no groups, its own copy of the workspace, an allowlisted environment), and only the

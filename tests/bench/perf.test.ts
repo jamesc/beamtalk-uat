@@ -6,8 +6,8 @@
 // runs, p50/p75/p95, the gate on p75); lib/perf.ts measures the candidate and the previous
 // stable release interleaved and writes test-results/bench/<benchmark>.json.
 //
-// REPORT-ONLY until calibration (BT-5321b): bench/thresholds.toml is empty, so every gate
-// reads `report-only`. Each test is still red when its scenario fails on the candidate.
+// The thresholds are in bench/thresholds.toml (BT-5407), for linux-x86_64 and macos-arm64; every
+// other target is `report-only`. Each test is still red when its scenario fails on the candidate.
 //
 // THIS RUNS THIRD-PARTY CODE: compile.* build hello_web on buccaneer, and registry.resolve.*
 // fetch registry packages. It runs only in perf.yml's isolated jobs (`permissions: {}`, no

@@ -35,7 +35,7 @@
 #            measured interleaved with the previous stable release, which resolve also
 #            downloads and verifies. perf.yml's trusted report job recomputes every gate from
 #            the raw samples; a blocking perf red (a breach, once graduated) fails `result`.
-#            Report-only until bench/thresholds.toml is calibrated (BT-5321b).
+#            The thresholds are in bench/thresholds.toml (BT-5407).
 #   security-dispatch   (BT-5320, ADR § 7) for a release or nightly `beamtalk-artifact` payload,
 #            starts the PRIVATE security run: repository_dispatch `beamtalk-artifact` (the same
 #            payload) to jamesc/beamtalk-uat-security. Skips cleanly without its token.

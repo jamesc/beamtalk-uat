@@ -8,10 +8,10 @@
 #
 # The gate:  p75 <= threshold[benchmark][target] x multiplier[runner_class]
 #
-# REPORT-ONLY UNTIL CALIBRATED. Every benchmark is report-only while it has no threshold for
-# the target, or the runner class has no multiplier. Calibration (BT-5321b): after 10
-# report-only nightlies, a PR proposes each threshold as the observed p75 x 1.25, rounded up
-# (lib/bench.ts proposeThreshold), plus the [multiplier] values, and the owner approves it.
+# CALIBRATED (BT-5407) from the ten nightlies of 2026-12-16 to 2026-12-25, each with a complete,
+# valid record of every benchmark on both targets. Each threshold is the nearest-rank p75 of the
+# ten observed p75s x 1.25, rounded up (lib/bench.ts proposeThreshold). A benchmark with no
+# threshold for the target, or a runner class with no multiplier, is report-only.
 # Only linux-x86_64 and macos-arm64 ever gate (lib/bench.ts GATED_TARGETS); macos-x86_64
 # and windows-x86_64 stay report-only.
 #
@@ -25,5 +25,60 @@
 #   macos-arm64 = 9000
 
 [multiplier]
+github-hosted = 1.0
 
-[threshold]
+[threshold."compile.cold"]
+linux-x86_64 = 883
+macos-arm64 = 1510
+
+[threshold."compile.warm"]
+linux-x86_64 = 836
+macos-arm64 = 1174
+
+[threshold."lifecycle.new_build_test"]
+linux-x86_64 = 3232
+macos-arm64 = 3357
+
+[threshold."repl.startup"]
+linux-x86_64 = 4001
+macos-arm64 = 5032
+
+[threshold."repl.eval_rtt"]
+linux-x86_64 = 11
+macos-arm64 = 11
+
+[threshold."release.start"]
+linux-x86_64 = 1253
+macos-arm64 = 2969
+
+[threshold."actor.throughput"]
+linux-x86_64 = 89
+macos-arm64 = 108
+
+[threshold."actor.latency"]
+linux-x86_64 = 30
+macos-arm64 = 37
+
+[threshold."cluster.send"]
+linux-x86_64 = 129
+macos-arm64 = 145
+
+[threshold."registry.resolve.cold"]
+linux-x86_64 = 2888
+macos-arm64 = 4191
+
+[threshold."registry.resolve.warm"]
+linux-x86_64 = 2396
+macos-arm64 = 3456
+
+[threshold."lsp.hover"]
+linux-x86_64 = 33
+macos-arm64 = 35
+
+[threshold."lsp.completion"]
+linux-x86_64 = 33
+macos-arm64 = 36
+
+[threshold."lsp.definition"]
+linux-x86_64 = 33
+macos-arm64 = 35
