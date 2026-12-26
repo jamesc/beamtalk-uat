@@ -73,8 +73,8 @@ meant to compound. Making it weaker does, and it is enforced (next section).
   the test is tagged `@fast` exactly then).
 - **User-level perf (BT-5321)** runs only in `.github/workflows/perf.yml` (isolated like
   j9.yml; the measurements run registry code). The method in `lib/bench.ts` is governed
-  (the tripwire watches its constants). The thresholds in `bench/thresholds.toml` are
-  owner-gated (calibrated by BT-5407). perf.yml's report job recomputes every
+  (the tripwire watches its constants). The gate is the ratio to the previous
+  release, measured in the same job; its limit in `bench/thresholds.toml` is owner-gated. perf.yml's report job recomputes every
   gate from the raw samples.
 - Branch protection is a repo setting only the owner changes. Do not try it.
 

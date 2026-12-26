@@ -3,11 +3,12 @@
 //
 // User-level performance (ADR 0154 § 8, BT-5321): the 14 measurements, on the RELEASED
 // bundle, the way a user meets each cost. The method is lib/bench.ts (2 warmup + 5 measured
-// runs, p50/p75/p95, the gate on p75); lib/perf.ts measures the candidate and the previous
+// runs, p50/p75/p95, the gate on the ratio); lib/perf.ts measures the candidate and the previous
 // stable release interleaved and writes test-results/bench/<benchmark>.json.
 //
-// The thresholds are in bench/thresholds.toml (BT-5407), for linux-x86_64 and macos-arm64; every
-// other target is `report-only`. Each test is still red when its scenario fails on the candidate.
+// The gate is the candidate's time over the previous release's; its limit is in
+// bench/thresholds.toml (BT-5407), for linux-x86_64 and macos-arm64. Every other target is
+// `report-only`. Each test is still red when its scenario fails on the candidate.
 //
 // THIS RUNS THIRD-PARTY CODE: compile.* build hello_web on buccaneer, and registry.resolve.*
 // fetch registry packages. It runs only in perf.yml's isolated jobs (`permissions: {}`, no

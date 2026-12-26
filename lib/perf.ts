@@ -22,7 +22,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import { ToolchainInfo, type ThresholdsFile } from '../schemas/index.ts';
-import { buildRecord, CLUSTER_SEND_BASELINE_SINCE, loadThresholds, MEASURED_RUNS, measureInterleaved, resolveMultiplier, runnerClass, WARMUP_RUNS, type Benchmark, type Role } from './bench.ts';
+import { buildRecord, CLUSTER_SEND_BASELINE_SINCE, loadThresholds, MEASURED_RUNS, measureInterleaved, runnerClass, WARMUP_RUNS, type Benchmark, type Role } from './bench.ts';
 import { annotateFailureClass } from './classify.ts';
 import { githubSource } from './github.ts';
 import { candidateVersion, compareSemver } from './registry.ts';
@@ -52,8 +52,9 @@ export type BaselineFile = z.infer<typeof BaselineFile>;
  * Install the previous stable release (the paired ratio's baseline) and write
  * `.uat/baseline.json`. CI: from the resolve job's baseline artifact
  * (`BEAMTALK_UAT_BASELINE_DIR`, sha256 re-checked). Local: `BEAMTALK_UAT_BASELINE` is a
- * selector (`vX.Y.Z`, `latest`, `local:<path>`). Neither: no baseline. The ratio is a
- * diagnostic, so a failure here is recorded as the reason, never thrown.
+ * selector (`vX.Y.Z`, `latest`, `local:<path>`). Neither: no baseline. A failure
+ * here is not the candidate's, so it is recorded as the reason, never thrown: with no ratio the
+ * gate is report-only, which is never a green for graduation.
  */
 export async function prepareBaseline(env: NodeJS.ProcessEnv = process.env): Promise<BaselineFile> {
   const prefix = join(uatDir(), 'baseline');
@@ -346,8 +347,8 @@ export async function runBenchmark<C>(
     }, SETUP_STEP);
     if (baseline) {
       const b = baseline;
-      // The previous release may not support the scenario, or hang in it: the ratio is a
-      // diagnostic, so a failure here, its hang guard included, only drops the baseline.
+      // The previous release may not support the scenario, or hang in it. That is not the
+      // candidate's failure: it only drops the baseline, and the gate is then report-only.
       try {
         await uat.step(`${spec.benchmark}: set up the baseline (${b.toolchain.version})`, async () => {
           ctx.set('baseline', (await spec.setup?.(b)) as C);
@@ -364,7 +365,6 @@ export async function runBenchmark<C>(
 
     const thresholds = deps.thresholds ?? loadThresholds();
     const runner = runnerClass(deps.env);
-    const multiplier = resolveMultiplier(thresholds, runner, deps.env);
     const record = buildRecord({
       benchmark: spec.benchmark,
       measures: spec.measures,
@@ -374,7 +374,6 @@ export async function runBenchmark<C>(
       runs,
       baselineNote,
       thresholds,
-      multiplier,
     });
     const dir = join(info.project.outputDir, 'bench');
     await mkdir(dir, { recursive: true });

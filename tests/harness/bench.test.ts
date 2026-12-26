@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The perf method (lib/bench.ts, BT-5321) tested hermetically: the run counts, the
-// nearest-rank percentiles, the interleaved paired ratio, the gate formula, the
-// multiplier override (honoured locally, ignored under CI), the thresholds file, the
-// trusted re-check of an untrusted record, and that the governance tripwire watches the
+// nearest-rank percentiles, the interleaved paired ratio, the gate on it, the
+// thresholds file, the trusted re-check of an untrusted record, and that the governance tripwire watches the
 // method's constants.
 
 import { expect, test } from '@playwright/test';
@@ -12,11 +11,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BENCHMARKS,
-  CALIBRATION_HEADROOM,
-  GATE_PERCENTILE,
   GATED_TARGETS,
   MEASURED_RUNS,
-  MULTIPLIER_ENV,
   REPORT_PERCENTILES,
   RUNNER_CLASS_ENV,
   WARMUP_RUNS,
@@ -28,8 +24,6 @@ import {
   pairedRatio,
   parseThresholds,
   percentile,
-  proposeThreshold,
-  resolveMultiplier,
   runnerClass,
   verifyRecord,
   type Role,
@@ -38,19 +32,16 @@ import { benchConstants, BENCH_FILE } from '../../scripts/governance/rules.ts';
 import type { ThresholdsFile } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
-const NONE: ThresholdsFile = { multiplier: {}, threshold: {} };
-const SET: ThresholdsFile = { multiplier: { 'github-hosted': 1.5, local: 2 }, threshold: { 'compile.cold': { 'linux-x86_64': 1000, 'macos-x86_64': 10 } } };
+const LIMIT: ThresholdsFile = { ratio_limit: 1.5 };
 
 // ── the method ─────────────────────────────────────────────────────────────
 
-test('the method is 2 warmup + 5 measured runs, p50/p75/p95, gated on p75 on linux-x86_64 and macos-arm64', () => {
+test('the method is 2 warmup + 5 measured runs, p50/p75/p95, gated on linux-x86_64 and macos-arm64', () => {
   expect(WARMUP_RUNS).toBe(2);
   expect(MEASURED_RUNS).toBe(5);
   expect(REPORT_PERCENTILES).toEqual([50, 75, 95]);
-  expect(GATE_PERCENTILE).toBe(75);
-  expect(CALIBRATION_HEADROOM).toBe(1.25);
   expect([...GATED_TARGETS]).toEqual(['linux-x86_64', 'macos-arm64']);
-  expect(MULTIPLIER_ENV).toBe('BEAMTALK_UAT_BENCH_MULTIPLIER');
+  expect(loadThresholds()).toEqual({ ratio_limit: 1.5 });
 });
 
 test('the 14 measurements the issue names, each once', () => {
@@ -78,7 +69,7 @@ test('the 14 measurements the issue names, each once', () => {
 test('the governance tripwire watches every method constant in lib/bench.ts', () => {
   expect(BENCH_FILE).toBe('lib/bench.ts');
   const watched = benchConstants(readFileSync(join(ROOT, BENCH_FILE), 'utf8'));
-  for (const name of ['WARMUP_RUNS', 'MEASURED_RUNS', 'REPORT_PERCENTILES', 'GATE_PERCENTILE', 'CALIBRATION_HEADROOM', 'GATED_TARGETS', 'MULTIPLIER_ENV', 'RUNNER_CLASS_ENV', 'BENCHMARKS', 'THRESHOLDS_TOML']) {
+  for (const name of ['WARMUP_RUNS', 'MEASURED_RUNS', 'REPORT_PERCENTILES', 'GATED_TARGETS', 'RUNNER_CLASS_ENV', 'BENCHMARKS', 'THRESHOLDS_TOML']) {
     expect(watched.has(name), name).toBe(true);
   }
   // A multi-line constant is watched as a whole: dropping one benchmark changes it.
@@ -163,26 +154,7 @@ test('a failing baseline drops the baseline; a failing candidate fails the bench
   expect(solo.candidate.samples).toEqual([5, 5, 5, 5, 5]);
 });
 
-// ── multiplier and gate ────────────────────────────────────────────────────
-
-test('BEAMTALK_UAT_BENCH_MULTIPLIER is honoured locally and ignored when CI is set', () => {
-  expect(resolveMultiplier(SET, 'local', { [MULTIPLIER_ENV]: '3' })).toEqual({ value: 3, source: 'env' });
-  expect(resolveMultiplier(SET, 'local', {})).toEqual({ value: 2, source: 'thresholds' });
-  const ci = resolveMultiplier(SET, 'github-hosted', { CI: 'true', [MULTIPLIER_ENV]: '100' });
-  expect(ci.value).toBe(1.5);
-  expect(ci.source).toBe('thresholds');
-  expect(ci.note).toMatch(/ignored when CI is set/);
-  // ...even when the file has no multiplier for the class: no gate, never the override
-  const none = resolveMultiplier(NONE, 'github-hosted', { CI: '1', [MULTIPLIER_ENV]: '100' });
-  expect(none.value).toBeUndefined();
-  // the real cause (no calibration yet) is kept next to the ignored override
-  expect(none.note).toBe(`no [multiplier] for runner class "github-hosted"; ${MULTIPLIER_ENV} is ignored when CI is set`);
-  // CI counts as set whatever its value: an empty or "false" CI cannot re-enable the override
-  for (const CI of ['', 'false', '0']) expect(resolveMultiplier(SET, 'local', { CI, [MULTIPLIER_ENV]: '100' }).value, `CI=${JSON.stringify(CI)}`).toBe(2);
-  expect(resolveMultiplier(NONE, 'local', {})).toEqual({ source: 'none', note: 'no [multiplier] for runner class "local"' });
-  expect(() => resolveMultiplier(SET, 'local', { [MULTIPLIER_ENV]: 'lots' })).toThrow(MULTIPLIER_ENV);
-  expect(() => resolveMultiplier(SET, 'local', { [MULTIPLIER_ENV]: '0' })).toThrow();
-});
+// ── the gate ────────────────────────────────────────────────────
 
 test('the runner class: the env var, else local (unknown under CI)', () => {
   expect(runnerClass({ [RUNNER_CLASS_ENV]: 'github-hosted' })).toBe('github-hosted');
@@ -192,57 +164,54 @@ test('the runner class: the env var, else local (unknown under CI)', () => {
   expect(() => runnerClass({ [RUNNER_CLASS_ENV]: 'Big Runner' })).toThrow();
 });
 
-test('the gate: p75 <= threshold x multiplier on a gated target; report-only otherwise', () => {
-  const m = { value: 1.5, source: 'thresholds' as const };
-  const pass = evaluateGate({ benchmark: 'compile.cold', target: 'linux-x86_64', observed: 1500, thresholds: SET, multiplier: m });
-  expect(pass).toMatchObject({ state: 'pass', percentile: 75, observed: 1500, threshold: 1000, multiplier: 1.5, limit: 1500 });
-  const breach = evaluateGate({ benchmark: 'compile.cold', target: 'linux-x86_64', observed: 1500.5, thresholds: SET, multiplier: m });
-  expect(breach.state).toBe('breach');
-  expect(breach.reason).toMatch(/^breach: p75 1501 ms vs 1000 ms x 1.5/);
-  // The record's gate judges the GATE_PERCENTILE of the measured runs (4th of 5), not the median.
-  const gated = buildRecordWith({ candidate: { warmup: [1, 1], samples: [100, 100, 100, 1001, 1001] } }, { thresholds: SET, multiplier: { value: 1, source: 'thresholds' } });
-  expect(gated.candidate.p50).toBe(100);
-  expect(gated.gate).toMatchObject({ state: 'breach', observed: 1001 });
-  // A threshold on a report-only target never gates, however far over it is.
-  const mac = evaluateGate({ benchmark: 'compile.cold', target: 'macos-x86_64', observed: 1e6, thresholds: SET, multiplier: m });
-  expect(mac.state).toBe('report-only');
-  expect(mac.reason).toMatch(/macos-x86_64 is report-only/);
-  expect(evaluateGate({ benchmark: 'compile.cold', target: 'windows-x86_64', observed: 1e6, thresholds: SET, multiplier: m }).state).toBe('report-only');
-  // No threshold, or no multiplier: report-only, with the reason.
-  const unset = evaluateGate({ benchmark: 'compile.warm', target: 'macos-arm64', observed: 1e6, thresholds: SET, multiplier: m });
-  expect(unset).toMatchObject({ state: 'report-only' });
-  expect(unset.reason).toMatch(/no threshold for compile.warm on macos-arm64/);
-  const nomult = evaluateGate({ benchmark: 'compile.cold', target: 'linux-x86_64', observed: 1e6, thresholds: SET, multiplier: { source: 'none', note: 'no [multiplier] for runner class "x"' } });
-  expect(nomult).toMatchObject({ state: 'report-only', reason: 'no [multiplier] for runner class "x"' });
+test('the gate: at most 1.5x the previous release on a gated target; report-only otherwise', () => {
+  const gate = (target: Parameters<typeof evaluateGate>[0]['target'], ratio: number | null) => evaluateGate({ target, ratio, thresholds: LIMIT });
+  for (const target of GATED_TARGETS) {
+    expect(gate(target, 1.5)).toMatchObject({ state: 'pass', ratio: 1.5, limit: 1.5 });
+    expect(gate(target, 1.51)).toMatchObject({ state: 'breach', reason: "breach: 1.510x the previous release's time, limit 1.5x" });
+    // nothing to compare with: report-only, never a pass
+    expect(gate(target, null)).toMatchObject({ state: 'report-only', ratio: null, reason: 'no ratio: the previous release was not measured' });
+  }
+  for (const target of ['macos-x86_64', 'windows-x86_64'] as const) {
+    expect(gate(target, 100).state).toBe('report-only');
+    expect(gate(target, 100).reason).toBe(`${target} is report-only (gated: linux-x86_64, macos-arm64)`);
+  }
 });
 
-test('calibration proposes the observed p75 x 1.25, rounded up', () => {
-  expect(proposeThreshold([800, 1000, 900, 1100, 950, 1000, 990, 1020, 870, 940])).toBe(1250);
-  expect(proposeThreshold([101])).toBe(127);
+test('a real slowdown is caught, and a slow runner is not one', async () => {
+  // `runner(i)` slows whatever runs in iteration i, as a shared runner does; the candidate also
+  // takes `times` as long as the previous release.
+  const gateOf = async (times: number, runner: (i: number) => number) => {
+    const r = await measureInterleaved(async (role, i) => 100 * runner(i) * (role === 'candidate' ? times : 1), { baseline: true });
+    return buildRecordWith(r).gate.state;
+  };
+  const steady = () => 1;
+  const noisy = (i: number) => [1, 1, 3, 1, 5, 2, 4][i]!;
+  for (const runner of [steady, noisy]) {
+    expect(await gateOf(1, runner)).toBe('pass');
+    expect(await gateOf(1.45, runner)).toBe('pass');
+    expect(await gateOf(1.6, runner)).toBe('breach');
+    expect(await gateOf(3, runner)).toBe('breach');
+  }
+  // One or two slow candidate runs out of five do not decide it (the median); three do.
+  const spikes = (n: number) => buildRecordWith({ candidate: { warmup: [1, 1], samples: [1, 1, 1, 1, 1].map((x, i) => (i < n ? 9 : x)) }, baseline: { warmup: [1, 1], samples: [1, 1, 1, 1, 1] } }).gate.state;
+  expect([spikes(1), spikes(2), spikes(3)]).toEqual(['pass', 'pass', 'breach']);
 });
 
 // ── the thresholds file ────────────────────────────────────────────────────
 
-test('bench/thresholds.toml parses, and names only real benchmarks and targets', () => {
-  const t = loadThresholds();
-  for (const name of Object.keys(t.threshold)) expect(BENCHMARKS as readonly string[], name).toContain(name);
-  for (const v of Object.values(t.multiplier)) expect(v).toBeGreaterThan(0);
-});
-
-test('the thresholds file refuses an unknown benchmark, a bad target, and a non-positive value', () => {
-  const ok = parseThresholds('[multiplier]\ngithub-hosted = 1.2\n[threshold."lsp.hover"]\nlinux-x86_64 = 40\n');
-  expect(ok.threshold['lsp.hover']).toEqual({ 'linux-x86_64': 40 });
-  expect(() => parseThresholds('[threshold."lsp.hovr"]\nlinux-x86_64 = 40\n')).toThrow(/not a benchmark/);
-  expect(() => parseThresholds('[threshold."lsp.hover"]\nlinux-arm64 = 40\n')).toThrow();
-  expect(() => parseThresholds('[threshold."lsp.hover"]\nlinux-x86_64 = 0\n')).toThrow();
-  expect(() => parseThresholds('[multiplier]\ngithub-hosted = -1\n')).toThrow();
-  expect(() => parseThresholds('[thresholds."lsp.hover"]\nlinux-x86_64 = 1\n')).toThrow();
+test('bench/thresholds.toml holds one limit, and refuses a missing, meaningless or unknown one', () => {
+  expect(parseThresholds('ratio_limit = 1.2\n')).toEqual({ ratio_limit: 1.2 });
+  // an empty file must not silently leave every benchmark ungated
+  expect(() => parseThresholds('')).toThrow();
+  for (const v of ['1.0', '0', '-1', 'inf', 'nan', '"1.5"']) expect(() => parseThresholds(`ratio_limit = ${v}\n`), v).toThrow();
+  expect(() => parseThresholds('ratio_limit = 1.5\n[threshold."lsp.hover"]\nlinux-x86_64 = 40\n')).toThrow();
 });
 
 // ── records, and the trusted re-check ──────────────────────────────────────
 
 const buildRecordWith = (r: Parameters<typeof buildRecord>[0]['runs'], over: Partial<Parameters<typeof buildRecord>[0]> = {}) =>
-  buildRecord({ benchmark: 'compile.cold', measures: 'x', target: 'linux-x86_64', runnerClass: 'local', versions: { candidate: 'c', baseline: 'b' }, runs: r, thresholds: NONE, multiplier: { source: 'none' }, ...over });
+  buildRecord({ benchmark: 'compile.cold', measures: 'x', target: 'linux-x86_64', runnerClass: 'local', versions: { candidate: 'c', baseline: 'b' }, runs: r, thresholds: LIMIT, ...over });
 
 const runs = { candidate: { warmup: [9, 9], samples: [10, 30, 20, 50, 40] }, baseline: { warmup: [8, 8], samples: [10, 10, 10, 10, 10] } };
 const rec = (over: Partial<Parameters<typeof buildRecord>[0]> = {}) =>
@@ -253,8 +222,7 @@ const rec = (over: Partial<Parameters<typeof buildRecord>[0]> = {}) =>
     runnerClass: 'github-hosted',
     versions: { candidate: 'beamtalk 0.7.0', baseline: 'beamtalk 0.6.0' },
     runs,
-    thresholds: NONE,
-    multiplier: { source: 'none' },
+    thresholds: LIMIT,
     ...over,
   });
 
@@ -263,40 +231,54 @@ test('a record carries both sides, the paired ratio and the gate', () => {
   expect(r.candidate).toMatchObject({ version: 'beamtalk 0.7.0', p50: 30, p75: 40, p95: 50, warmup: [9, 9] });
   expect(r.baseline).toMatchObject({ version: 'beamtalk 0.6.0', p50: 10 });
   expect(r.ratio).toBe(3);
-  expect(r.gate.state).toBe('report-only');
+  expect(r.gate).toMatchObject({ state: 'breach', ratio: 3, limit: 1.5 });
   const solo = rec({ runs: { candidate: runs.candidate, baselineError: 'iteration 2: nope' } });
   expect(solo.baseline).toBeNull();
   expect(solo.ratio).toBeNull();
+  expect(solo.gate.state).toBe('report-only');
   expect(solo.baselineNote).toBe('the baseline failed: iteration 2: nope');
   expect(rec({ runs: { candidate: runs.candidate }, baselineNote: 'no previous stable release' }).baselineNote).toBe('no previous stable release');
-  const gated = rec({ thresholds: SET, multiplier: { value: 1, source: 'thresholds' } });
-  expect(gated.gate).toMatchObject({ state: 'pass', limit: 1000 });
+  const gated = rec({ runs: { candidate: runs.candidate, baseline: { warmup: [8, 8], samples: [10, 30, 20, 50, 40] } } });
+  expect(gated.gate).toMatchObject({ state: 'pass', ratio: 1, limit: 1.5 });
   // measured baseline runs without the baseline's version are a caller bug, not "no baseline"
   expect(() => rec({ versions: { candidate: 'beamtalk 0.7.0' } })).toThrow(/no baseline version/);
 });
 
-test('the report job recomputes an untrusted record against its own thresholds', () => {
-  const trusted = { target: 'linux-x86_64' as const, runnerClass: 'github-hosted', thresholds: { ...SET, threshold: { 'compile.cold': { 'linux-x86_64': 20 } } }, multiplier: { value: 1, source: 'thresholds' as const } };
-  // An honest report-only record, judged with a threshold the job knows: the recomputed gate is a breach.
-  const v = verifyRecord(JSON.parse(JSON.stringify(rec())), trusted);
+test('the report job recomputes an untrusted record against its own limit', () => {
+  const trusted = { target: 'linux-x86_64' as const, runnerClass: 'github-hosted', thresholds: LIMIT };
+  // A record that says it passed: the samples give 3x, so the recomputed gate is a breach.
+  const lied = { ...rec(), ratio: 1, gate: { ...rec().gate, ratio: 1, state: 'pass', reason: 'fine' } };
+  const v = verifyRecord(JSON.parse(JSON.stringify(lied)), trusted);
   expect(v.record.gate.state).toBe('breach');
-  expect(v.problems).toEqual(['gate: the record says report-only, recomputed breach (breach: p75 40.0 ms vs 20.0 ms x 1 (thresholds) = 20.0 ms)']);
+  expect(v.record.ratio).toBe(3);
+  expect(v.problems).toEqual(["gate: the record says pass, recomputed breach (breach: 3.000x the previous release's time, limit 1.5x)"]);
   // A record that lies about its p75 is corrected from its samples.
   const lying = { ...rec(), candidate: { ...rec().candidate, p75: 1 } };
-  const w = verifyRecord(lying, { ...trusted, thresholds: NONE });
+  const w = verifyRecord(lying, trusted);
   expect(w.record.candidate.p75).toBe(40);
   expect(w.problems).toContain('candidate: p75 is 1, the samples give 40');
   // Too few runs, or the wrong target, is reported.
   const short = { ...rec(), candidate: { ...rec().candidate, samples: [1, 2, 3], p50: 2, p75: 3, p95: 3 } };
-  expect(verifyRecord(short, { ...trusted, thresholds: NONE }).problems).toContain('candidate: 3 measured runs, expected 5');
-  // ...and where the gate applies, a record with too few runs cannot pass, however fast it looks.
-  const dropped = { ...rec(), candidate: { ...rec().candidate, warmup: [], samples: [5], p50: 5, p75: 5, p95: 5 } };
-  const d = verifyRecord(dropped, trusted);
-  expect(d.record.gate.state).toBe('breach');
-  expect(d.record.gate.reason).toMatch(/^invalid record/);
+  expect(verifyRecord(short, trusted).problems).toContain('candidate: 3 measured runs, expected 5');
+  // ...and where the gate applies, a record with too few runs cannot pass, however fast it looks:
+  // on the candidate's side, the baseline's, or both.
+  const few = { warmup: [], samples: [5], p50: 5, p75: 5, p95: 5 };
+  const dropped = { ...rec(), candidate: { ...rec().candidate, ...few } };
+  const droppedBase = { ...rec(), baseline: { ...rec().baseline!, ...few } };
+  const droppedBoth = { ...dropped, baseline: droppedBase.baseline };
+  for (const [r, who] of [[dropped, 'candidate'], [droppedBase, 'baseline'], [droppedBoth, 'candidate and the baseline']] as const) {
+    const d = verifyRecord(r, trusted);
+    expect(d.record.gate.state, who).toBe('breach');
+    expect(d.record.gate.reason).toBe(`invalid record: the ${who} needs 2 warmup and 5 measured runs`);
+  }
+  // ...also with no baseline to compare with
+  expect(verifyRecord({ ...dropped, baseline: null }, trusted).record.gate.state).toBe('breach');
+  // A record that dropped its baseline has no ratio: report-only, never a pass.
+  const hidden = { ...rec(), baseline: null, baselineNote: 'none', ratio: 1 };
+  expect(verifyRecord(hidden, trusted).record).toMatchObject({ ratio: null, gate: { state: 'report-only' } });
   // on a report-only target it stays report-only (the count problems are still reported)
   expect(verifyRecord(dropped, { ...trusted, target: 'windows-x86_64' }).record.gate.state).toBe('report-only');
-  expect(verifyRecord(rec(), { ...trusted, target: 'macos-arm64', thresholds: NONE }).problems).toContain('recorded on linux-x86_64, but the leg is macos-arm64');
+  expect(verifyRecord(rec(), { ...trusted, target: 'macos-arm64' }).problems).toContain('recorded on linux-x86_64, but the leg is macos-arm64');
   // Not a record at all: Zod refuses it.
   expect(() => verifyRecord({ benchmark: 'compile.cold' }, trusted)).toThrow();
   expect(() => verifyRecord({ ...rec(), extra: 1 }, trusted)).toThrow();
