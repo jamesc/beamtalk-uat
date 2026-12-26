@@ -54,7 +54,7 @@ meant to compound. Making it weaker does, and it is enforced (next section).
   - weakens `targets.toml` (a semantic diff): lowers a status, adds a new entry that does not land
     `incubating`, removes a blocking entry, adds an
     `exclude`, narrows `targets` or `otp`, leaves the blocking set, removes a leg or changes its
-    channels or `grep`. Raising a status or adding an issue link does not fire;
+    channels or `grep`, narrows a test's `channels`. Raising a status or adding an issue link does not fire;
   - touches `.github/**`, `scripts/governance/**`, `playwright.config.ts`, `package*.json`,
     `CODEOWNERS` or `bench/thresholds.toml` at all;
   - changes or loosens an existing `schemas/**` file, or deletes a `fixtures/**` file or a
@@ -107,7 +107,12 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
 - `advisory` is only for a test the ADR says must **never** block (J9's new-warning
   and default-branch passes, ADR § 10): its red is filed like an incubating one, it
   never graduates, and it carries an `advisory` reason. Moving any other test to
-  `advisory` is weakening (rule 2) and needs the owner.
+  `advisory` is weakening (rule 2) and needs the owner. J1 unflagged is `advisory` too (owner,
+  2026-12-26, BT-7006): it runs after a promotion, so it blocks nothing; its red still files a
+  priority-2 Bug.
+- **`channels`** (owner, 2026-12-26, BT-7006) names the channels a test belongs to when only some
+  publish what it tests: the J7 IDE tests and the .vsix test are `["nightly", "release"]`. An edge run
+  does not count them. Adding or narrowing it on any other test is weakening and needs the owner.
 - **Since BT-5314 the exception is closed:** every new test lands `incubating`, with
   no exceptions.
 

@@ -13,7 +13,7 @@ import type { TargetName } from '../schemas/index.ts';
 import { TargetName as TargetNameSchema } from '../schemas/index.ts';
 import { FAILURE_CLASSES } from './classify.ts';
 import { parseLegResultArtifact, type GateResult, type Outcome } from './gate-result.ts';
-import { gatesOn, inIsolatedSuite, ISOLATED_SUITES, ISOLATED_TEST_SUITES, parseTargets, PROMOTION_PROJECT, statusOn, type IsolatedSuite, type TargetsFile } from './targets.ts';
+import { gatesOn, inIsolatedSuite, ISOLATED_SUITES, ISOLATED_TEST_SUITES, parseTargets, PROMOTION_PROJECT, runsOnChannel, statusOn, type IsolatedSuite, type TargetsFile } from './targets.ts';
 
 export const GRADUATION_STREAK = 10;
 
@@ -56,7 +56,8 @@ type TestEntry = TargetsFile['test'][number];
  * The gate-run channels that run `entry` on `target` (BT-7006): those of the legs of its suite that
  * it gates on. An isolated suite (J9, J3, perf, the isolated adversarial tests) has legs of its own,
  * and its `edge-hourly` cadence is edge-hourly.yml's, never a gate run's: an edge gate run has a leg
- * on the target but does not run the test, so it says nothing about it. J1 unflagged runs in no gate run.
+ * on the target but does not run the test, so it says nothing about it. Nor does a run of a channel the
+ * entry's own `channels` leaves out. J1 unflagged runs in no gate run.
  */
 export function gateChannels(targets: TargetsFile, entry: TestEntry, target: TargetName): Set<RunChannel> {
   if (entry.id.startsWith(`${PROMOTION_PROJECT}/`)) return new Set();
@@ -64,7 +65,7 @@ export function gateChannels(targets: TargetsFile, entry: TestEntry, target: Tar
   const suites = [...Object.keys(ISOLATED_SUITES), ...Object.keys(ISOLATED_TEST_SUITES)] as IsolatedSuite[];
   const suite = suites.find((s) => inIsolatedSuite(entry, s));
   const on = new Set<string>(suite ? here(targets[suite].leg).flatMap((l) => l.cadences) : here(targets.leg).flatMap((l) => l.channels));
-  return new Set((['edge', 'nightly', 'release'] as const).filter((c) => on.has(c)));
+  return new Set((['edge', 'nightly', 'release'] as const).filter((c) => on.has(c) && runsOnChannel(entry, c)));
 }
 
 /** Does `run` count for a test that runs on `target` in the runs of `channels`? */

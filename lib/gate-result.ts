@@ -10,9 +10,9 @@
  * classified must not silently run un-gated.
  */
 import { z } from 'zod';
-import { TargetName } from '../schemas/index.ts';
+import { TargetName, type Channel } from '../schemas/index.ts';
 import { classify, FAILURE_CLASSES, type Annotation, type FailureClass } from './classify.ts';
-import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
+import { gatesOn, runsOnChannel, statusOn, type TargetsFile } from './targets.ts';
 
 export type Outcome = 'passed' | 'failed' | 'skipped';
 
@@ -114,8 +114,9 @@ export function evaluateLeg(
   report: PlaywrightReport,
   targets: TargetsFile,
   leg: LegIdentity,
-  opts: { complete?: boolean; dirs?: string[]; exclude?: string[] } = {},
+  opts: { complete?: boolean; dirs?: string[]; exclude?: string[]; channel?: Channel } = {},
 ): GateResult {
+  // `channel`: the run's channel; a test whose `channels` leaves it out does not gate (unset: every test does).
   // `dirs`: the test directories (under tests/) this leg ran; unset: every listed test.
   // `exclude`: id prefixes this leg never runs (J9 runs only in its own isolated jobs).
   // A test outside the scope is never "absent" from this leg.
@@ -141,7 +142,7 @@ export function evaluateLeg(
       res.unlisted.push(r.id);
       continue;
     }
-    if (!gatesOn(entry, leg.target, leg.otp)) continue;
+    if (!gatesOn(entry, leg.target, leg.otp) || !runsOnChannel(entry, opts.channel)) continue;
     if (r.notStarted) res.not_started.push(r.id);
     // A leg runs a test once; if sharding/projects repeat an id, a failure wins.
     const prev = res.results[r.id];
@@ -155,7 +156,7 @@ export function evaluateLeg(
     (status === 'blocking' ? res.blocking_failures : status === 'advisory' ? res.advisory_failures : res.incubating_failures).push(r.id);
   }
   for (const entry of targets.test) {
-    if (!gatesOn(entry, leg.target, leg.otp) || statusOn(entry, leg.target) !== 'blocking') continue;
+    if (!gatesOn(entry, leg.target, leg.otp) || !runsOnChannel(entry, opts.channel) || statusOn(entry, leg.target) !== 'blocking') continue;
     const outcome = res.results[entry.id];
     if (outcome === 'skipped' || (outcome === undefined && opts.complete && inScope(entry.id))) res.blocking_not_run.push(entry.id);
   }
@@ -307,6 +308,8 @@ export interface RunInputs {
     targets: TargetsFile;
     dirs?: string[];
     exclude?: string[];
+    /** The run's channel: a test whose `channels` leaves it out is not expected (unset: every test is). */
+    channel?: Channel;
     /**
      * BT-5716: the test ids a grepped leg selects, keyed by its grep, as `playwright test --list`
      * gives them from the TRUSTED checkout. A grepped leg's expected tests are the blocking tests
@@ -386,7 +389,7 @@ export function runVerdict(i: RunInputs): RunVerdict {
   for (const u of i.untrusted ?? []) inconclusive.push(`provenance: ${u}`);
 
   if (i.completeness) {
-    const { targets, dirs, exclude, listed } = i.completeness;
+    const { targets, dirs, exclude, listed, channel } = i.completeness;
     const inScope = legScope({ dirs, exclude });
     const roles = new Map<string, PlannedLeg[]>();
     // One group per (target, role, grep): a grepped leg of the same role must not switch the
@@ -422,7 +425,7 @@ export function runVerdict(i: RunInputs): RunVerdict {
         selects = (id) => set.has(id);
       }
       for (const entry of targets.test) {
-        if (!gatesOn(entry, first.target, first.otp_role) || statusOn(entry, first.target) !== 'blocking') continue;
+        if (!gatesOn(entry, first.target, first.otp_role) || !runsOnChannel(entry, channel) || statusOn(entry, first.target) !== 'blocking') continue;
         if (inScope(entry.id) && selects(entry.id) && !seen.has(entry.id)) {
           failures.push(`${label}: blocking test did not run on any shard: ${entry.id}`);
         }

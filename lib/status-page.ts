@@ -27,7 +27,7 @@ import { GRADUATION_STREAK, isGraduationArtifact, mergeLegs, parseGateResultFile
 import { HandshakeInput } from './handshake.ts';
 import { combineResults, securityGate } from './security-results.ts';
 import { findSecurityRecord, type GateRunsApi } from './security-tie.ts';
-import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
+import { gatesOn, runsOnChannel, statusOn, type TargetsFile } from './targets.ts';
 import { HANDSHAKE_FILE, handshakeArtifact, readRecord, readRecords, sha256, type RecordsApi } from './provenance.ts';
 
 /** The issue's title, label and hidden marker (the marker identifies the issue the bot owns). */
@@ -372,7 +372,7 @@ function grid(targets: TargetsFile, ch: ChannelStatus, listed: ReadonlySet<strin
 export function greenStreaks(targets: TargetsFile, history: NightlyRun[], streak = GRADUATION_STREAK): Array<{ id: string; target: TargetName; streak: number }> {
   const out: Array<{ id: string; target: TargetName; streak: number }> = [];
   for (const entry of targets.test) {
-    if (entry.status === 'advisory') continue;
+    if (entry.status === 'advisory' || !runsOnChannel(entry, 'nightly')) continue;
     for (const target of entry.targets) {
       if (statusOn(entry, target) === 'blocking') continue;
       if (!(['min', 'max'] as const).some((o) => gatesOn(entry, target, o))) continue;

@@ -10,7 +10,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path';
 import { Manifest, TargetName } from '../../schemas/index.ts';
 import { evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
-import { ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../../lib/targets.ts';
+import { channelFrom, ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../../lib/targets.ts';
 
 const reportPath = process.argv[2] ?? 'test-results/report.json';
 const outPath = process.argv[3] ?? 'test-results/gate-result.json';
@@ -51,6 +51,7 @@ const targets = loadTargets();
 const res = evaluateLeg(report, targets, { target, otp }, {
   complete: process.env.BEAMTALK_UAT_COMPLETE === 'true',
   dirs: dirs?.length ? dirs : undefined,
+  channel: channelFrom(process.env.BEAMTALK_UAT_CHANNEL),
   exclude: Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`).concat(isolatedExclusions(targets)),
 });
 mkdirSync(dirname(outPath), { recursive: true });

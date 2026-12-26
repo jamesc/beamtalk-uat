@@ -32,6 +32,13 @@ export const TestEntry = z.object({
   targets: z.array(TargetName).min(1),
   otp: z.array(z.enum(['min', 'max'])).min(1),
   status_by_target: z.partialRecord(TargetName, TargetStatus).default({}),
+  /**
+   * The release channels whose runs the test belongs to (default: every channel). For a test of an
+   * asset only some channels publish (J7's IDE, the .vsix; owner decision 2026-12-26, BT-7006): in a
+   * run of any other channel it does not gate and its result does not count. Narrowing it is
+   * weakening. Only for a test of the gate's `[[leg]]`s: an isolated suite's legs have cadences.
+   */
+  channels: z.array(Channel).min(1).optional(),
   /** Why an `advisory` test never blocks (an ADR section or owner decision). */
   advisory: z.string().min(10).optional(),
   /**
@@ -213,6 +220,9 @@ const TargetsFile = z.object({
     if (t.status === 'advisory' && Object.keys(t.status_by_target).length) {
       ctx.addIssue({ code: 'custom', message: `${t.id}: an advisory test has no per-target status` });
     }
+    if (t.channels && (t.isolated || t.id.startsWith(`${PROMOTION_PROJECT}/`) || Object.values(ISOLATED_SUITES).some((s) => t.id.startsWith(`${s.file}::`)))) {
+      ctx.addIssue({ code: 'custom', message: `${t.id}: \`channels\` is only for a test that runs on the gate's [[leg]]s` });
+    }
     for (const x of t.exclude) {
       if (!t.targets.includes(x.target)) {
         ctx.addIssue({ code: 'custom', message: `${t.id}: exclusion for undeclared target ${x.target}` });
@@ -363,6 +373,16 @@ export function archiveExt(target: TargetName): 'tar.gz' | 'zip' {
 export function gatesOn(entry: TestEntry, target: TargetName, otp: 'min' | 'max'): boolean {
   if (!entry.targets.includes(target) || !entry.otp.includes(otp)) return false;
   return !entry.exclude.some((x) => x.target === target && (x.otp === undefined || x.otp === otp));
+}
+
+/** `BEAMTALK_UAT_CHANNEL` as a channel; unset or anything else is `undefined` (every test then counts). */
+export function channelFrom(value: string | undefined): Channel | undefined {
+  return Channel.safeParse(value).data;
+}
+
+/** Does `entry` belong to runs of `channel`? An unknown channel counts every test (fail closed). */
+export function runsOnChannel(entry: Pick<TestEntry, 'channels'>, channel: Channel | undefined): boolean {
+  return channel === undefined || !entry.channels || entry.channels.includes(channel);
 }
 
 /** The status of `entry` on `target`: the per-target override, else the test's own. */

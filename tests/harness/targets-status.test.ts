@@ -8,10 +8,11 @@ import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { collectResults, evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
+import { collectResults, evaluateLeg, LegResultFile, renderLeg, runVerdict, type PlaywrightReport } from '../../lib/gate-result.ts';
 import type { GateResult } from '../../lib/gate-result.ts';
 import { applyGraduations, findGraduations, gateChannels, GRADUATION_STREAK, heldBack, mergeLegs, needsRun, type NightlyRun } from '../../lib/graduation.ts';
-import { ISOLATED_SUITES, LISTED_PROJECTS, parseTargets } from '../../lib/targets.ts';
+import { channelFrom, ISOLATED_SUITES, LISTED_PROJECTS, parseTargets } from '../../lib/targets.ts';
+import { nightlyTargets } from '../../scripts/governance/linked-issues.ts';
 import type { TargetName } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -407,4 +408,72 @@ test('a graduated test\'s own "Red until" comment becomes history; one above a h
   // still incubating on one target: its comments, one of them directly after two's entry, are untouched
   expect(out).toContain('\n# Red against v1 until BT-3 ships.\n');
   expect(out).toContain('\n# red until BT-3\n');
+});
+
+// ── A test's own `channels` (owner decision 2026-12-26, BT-7006) ───────────────
+
+const NIGHTLY_ONLY = T(`
+[[test]]
+id = "smoke/a.test.ts::ide"
+status = "blocking"
+targets = ["linux-x86_64"]
+otp = ["min"]
+channels = ["nightly", "release"]
+`);
+
+test('`channels`: an edge leg does not count the test; on its own channels, or an unknown one, a skip or an absence still fails', () => {
+  const targets = parseTargets(NIGHTLY_ONLY);
+  const leg = { target: 'linux-x86_64', otp: 'min' } as const;
+  const on = (channel: 'edge' | 'nightly' | 'release' | undefined, outcomes: Parameters<typeof report>[0]) => evaluateLeg(report(outcomes), targets, leg, { complete: true, channel });
+  const notRun: Array<Parameters<typeof report>[0]> = [{ ide: 'skipped' }, {}];
+  for (const outcomes of notRun) {
+    expect(on('edge', outcomes)).toMatchObject({ verdict: 'pass', blocking_not_run: [], results: {} });
+    for (const c of ['nightly', 'release', undefined] as const) expect(on(c, outcomes).blocking_not_run, String(c)).toEqual(['smoke/a.test.ts::ide']);
+  }
+  expect(on('release', { ide: 'unexpected' }).verdict).toBe('fail');
+  // Listed all the same: an edge run that reports it does not call it unlisted.
+  expect(on('edge', { ide: 'expected' }).unlisted).toEqual([]);
+  // Only a real channel name filters.
+  expect(['edge', 'nightly', 'release', 'Edge', '', undefined].map(channelFrom)).toEqual(['edge', 'nightly', 'release', undefined, undefined, undefined]);
+});
+
+test('`channels`: the run verdict expects the test on its own channels only, on a sharded or grepped leg', () => {
+  const targets = parseTargets(NIGHTLY_ONLY.replace('[[test]]', '[[test]]\nid = "smoke/a.test.ts::other"\nstatus = "blocking"\ntargets = ["linux-x86_64"]\notp = ["min"]\n\n[[test]]'));
+  const planned = [1, 2].map((shard) => ({ target: 'linux-x86_64' as const, otp: 28, otp_role: 'min' as const, shard, shards: 2, grep: '' }));
+  const verdict = (channel: 'edge' | 'nightly' | 'release' | undefined) =>
+    runVerdict({
+      resolve: 'success',
+      planned,
+      found: planned.map((l) => ({ ...l, attempt: 1, ran: 1, result: LegResultFile.parse(JSON.parse(JSON.stringify(evaluateLeg(report({ other: 'expected' }), targets, { target: l.target, otp: l.otp_role }, { channel })))) })),
+      completeness: { targets, channel },
+    });
+  expect(verdict('edge')).toMatchObject({ result: 'success', failures: [] });
+  for (const c of ['nightly', 'release', undefined] as const) {
+    expect(verdict(c).result, String(c)).toBe('failure');
+    expect(verdict(c).failures.join()).toContain('blocking test did not run on any shard: smoke/a.test.ts::ide');
+  }
+});
+
+test('`channels`: graduation, the nightly checks and the status page use only the channels the test names', () => {
+  const j7 = entryOf('journeys/j7-liveview.test.ts::J7: the published IDE archive');
+  expect([...gateChannels(REAL_TARGETS, j7, 'linux-x86_64')]).toEqual(['nightly', 'release']);
+  expect([...gateChannels(REAL_TARGETS, j7, 'macos-arm64')]).toEqual(['nightly', 'release']);
+  expect(nightlyTargets(REAL_TARGETS, j7)).toContain('linux-x86_64');
+  expect(nightlyTargets(REAL_TARGETS, { ...j7, channels: ['release'] })).toEqual([]);
+});
+
+test('`channels`: exactly the J7 and .vsix tests have it; an isolated or post-promotion test cannot', () => {
+  const having = REAL_TARGETS.test.filter((t) => t.channels);
+  expect(having.map((t) => t.id.split('::')[0]).sort()).toEqual(['editors/vsix.test.ts', ...Array(4).fill('journeys/j7-liveview.test.ts')]);
+  for (const t of having) expect(t.channels, t.id).toEqual(['nightly', 'release']);
+  for (const file of ['journeys/j9-canaries.test.ts', 'bench/perf.test.ts', 'promotion/j1-unflagged.test.ts']) {
+    expect(() => parseTargets(NIGHTLY_ONLY.replace('smoke/a.test.ts', file)), file).toThrow(/only for a test that runs on the gate/);
+  }
+  expect(() => parseTargets(NIGHTLY_ONLY.replace(/channels = \["nightly", "release"\]\n$/, 'channels = []\n'))).toThrow();
+});
+
+test('J1 unflagged is advisory: it blocks nothing after a promotion, and says why (owner decision 2026-12-26)', () => {
+  const j1 = entryOf('promotion/j1-unflagged.test.ts::');
+  expect(j1.status).toBe('advisory');
+  expect(j1.advisory).toContain('ADR 0154 § 10');
 });

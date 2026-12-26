@@ -19,6 +19,7 @@
 // its own kind of change, in targets.toml only (botProblems). Owner approval does not waive that:
 // the owner can open an ordinary PR instead.
 import { isDeepStrictEqual } from 'node:util';
+import { Channel } from '../../schemas/index.ts';
 import { parseTargets, statusOn, type Status, type TargetsFile, type TestEntry } from '../../lib/targets.ts';
 import { TARGETS_FILE, type TargetsRule, type Violation } from './rules.ts';
 
@@ -63,6 +64,11 @@ function compareTest(b: TestEntry, h: TestEntry, out: TargetsChange[]): void {
   if ((b.advisory ?? null) !== (h.advisory ?? null) && h.status === 'advisory' && b.status === 'advisory') out.push({ kind: 'other', text: `${id}: advisory reason changed` });
   for (const o of missing(b.otp, h.otp)) w('targets-narrowed-otp', `OTP role ${o} removed`);
   if (missing(h.otp, b.otp).length) out.push({ kind: 'other', text: `${id}: OTP role added` });
+  // No `channels` is every channel, so adding the key narrows it.
+  const bc = b.channels ?? Channel.options;
+  const hc = h.channels ?? Channel.options;
+  for (const c of missing(bc, hc)) w('targets-changed-channels', `channel ${c} removed`);
+  if (missing(hc, bc).length) out.push({ kind: 'other', text: `${id}: channels widened` });
   const exKey = (x: TestEntry['exclude'][number]) => `${x.target}/${x.otp ?? '*'}`;
   const bx = b.exclude.map(exKey);
   const hx = h.exclude.map(exKey);
