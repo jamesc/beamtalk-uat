@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Position arithmetic for the interim LSP tests (j6-interim, BT-5723): where a token of the
+ * Position arithmetic for the LSP tests (j6-framing, BT-5723): where a token of the
  * fixture is, and whether the ranges a server returns are where they must be. Expected ranges
  * are computed from the fixture text, never typed in as numbers.
  */

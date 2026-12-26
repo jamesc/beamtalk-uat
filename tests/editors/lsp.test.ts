@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// Editors: the language server's multi-file features (BT-5722, area LSP). The interim and J6 tests
+// Editors: the language server's multi-file features (BT-5722, area LSP). The J6 tests
 // cover hover, completion, definition, outline and workspace-mode diagnostics; these cover the
 // rest an editor uses on a project of several files:
 //
@@ -18,7 +18,7 @@
 //
 // Every expectation is a position computed from the fixture text (lib/lsp-check.ts), never a
 // substring of the raw JSON. The server runs with no workspace (AST mode, no BEAM), over the
-// hand-rolled framing of lib/rpc.ts like j6-interim: the real client library stays in J6.
+// hand-rolled framing of lib/rpc.ts like j6-framing: the real client library stays in J6.
 
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -42,7 +42,7 @@ const isProblem = (d: Diagnostic): boolean => d.severity === undefined || d.seve
 const exe = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
 
 /**
- * `beamtalk-lsp` over the HAND-ROLLED stdio framing (lib/rpc.ts), as j6-interim does: no JSON-RPC
+ * `beamtalk-lsp` over the HAND-ROLLED stdio framing (lib/rpc.ts), as j6-framing does: no JSON-RPC
  * library, so a framing bug in the server cannot be hidden (CLAUDE.md: the real client library is
  * J6's, nowhere else). Just enough of an editor for these tests: open, change, request, and the
  * diagnostics the server published.

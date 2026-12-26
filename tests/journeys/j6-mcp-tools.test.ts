@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// J6 (BT-5722): a contract test for every `beamtalk-mcp` tool that j6-live-dev and j6-interim do not
+// J6 (BT-5722): a contract test for every `beamtalk-mcp` tool that j6-live-dev does not
 // cover, through the official MCP SDK (lib/mcp.ts). Each tool gets a success case with its result
 // checked (a schema where the tool answers JSON, the content where it answers prose) and, where a
 // failing input exists, an error case: `isError`, naming what is wrong, and no raw Erlang term

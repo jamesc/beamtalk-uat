@@ -336,7 +336,7 @@ test('registry.resolve.warm: deps add buccaneer with the cache already filled', 
 
 // ── LSP ───────────────────────────────────────────────────────────────────
 
-// The interim LSP tests' fixture (tests/journeys/j6-interim.test.ts); positions are 0-based.
+// The fixture of tests/journeys/j6-framing.test.ts; positions are 0-based.
 const LSP_SOURCE = (cls: string) =>
   `// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n/// A fixture class for the perf LSP measurements.\nObject subclass: ${cls}\n\n  /// Return the initial value.\n  class start => 0\n\n  /// Add one to n.\n  increment: n => n + 1\n`;
 

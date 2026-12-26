@@ -15,8 +15,8 @@
 //    dependency, a first-party PATH dependency (fixtures/j6_shapes), so this needs no
 //    registry code and stays out of the @thirdparty lane.
 //
-// The interim LSP/MCP tests (j6-interim.test.ts) stay, with their hand-rolled framing,
-// until these graduate (owner decision; see the PR for the mapping).
+// The framing tests (j6-framing.test.ts) use the hand-rolled framing on purpose
+// (owner decision, BT-5414).
 //
 // Since BT-5396 a workspace node honours `ERL_EPMD_PORT`, so every test that starts a
 // workspace runs all its children on its own epmd (`uat.privateEpmdForAll()`). Each stops its
@@ -265,7 +265,7 @@ const firstLocation = (res: Location | Location[] | null) => (Array.isArray(res)
 /**
  * Hover, completion, documentSymbol and go-to-definition on fixtures/j6_app's geometry.bt
  * (open in `l` as `uri`, content `text`), in whichever mode the server is in. These carry
- * the contracts of j6-interim's four LSP tests (hover says what a class extends, completion
+ * the contracts of the four interim LSP tests they replaced (hover says what a class extends, completion
  * offers `self`, definition lands in the defining file, the outline lists the methods), and
  * add the dependency: its class in hover and completion and, with `dependencyDefinition`
  * (workspace mode), definition into its source.
@@ -392,7 +392,7 @@ test('J6: the LSP in workspace mode reports a type error, hovers, completes, out
 });
 
 test('J6: the LSP without a workspace (AST mode) hovers, completes, outlines and goes to a definition in the project', { tag: TAGS }, async ({ uat }) => {
-  // What an editor gets before any workspace runs: j6-interim's LSP contracts (which run in
+  // What an editor gets before any workspace runs: the LSP contracts (which run in
   // this mode), on a project with a dependency.
   await stageFixture('j6_shapes', join(uat.env.work, 'j6_shapes'));
   const dir = await stageFixture('j6_app', join(uat.env.work, 'j6_app'));

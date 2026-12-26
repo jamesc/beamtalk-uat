@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 //
-// Harness self-tests for the interim LSP tests' structural checks (BT-5723): the schemas
+// Harness self-tests for the j6-framing LSP test's structural checks (BT-5723): the schemas
 // (schemas/lsp.ts) and the position helpers (lib/lsp-check.ts) reject the wrong answers that
 // the old substring assertions accepted. Hermetic.
 

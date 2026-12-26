@@ -95,13 +95,13 @@ OTP legs, and any exclusion with its **product** reason (ADR § 10):
   so it needs no review of its substance.
 - **Demotion back to `incubating` is weakening (rule 2) and needs the owner.**
 - **Recorded exception (owner, 2026-11-30, see BT-5305):** the BT-5305 Phase 2 blocking set
-  (Layer 1 contracts, J1, J2, the interim LSP/MCP tests) and the BT-5311 J4 tests landed
+  (Layer 1 contracts, J1, J2, the interim LSP/MCP tests, since removed: BT-5414) and the BT-5311 J4 tests landed
   `blocking`, not `incubating` (Linear BT-5305, comment `31e7e5fa`). A test red because of a filed toolchain Bug is `incubating`
-  with the issue linked (`issues = ["BT-n"]`). The recorded exception set is broader than
-  `blocking_set = "phase2"` (BT-5314, below): the interim LSP/MCP tests are `blocking` and gate
+  with the issue linked (`issues = ["BT-n"]`). The recorded exception set was broader than
+  `blocking_set = "phase2"` (BT-5314, below): the interim LSP/MCP tests were `blocking` and gated
   the result like any blocking test, but `phase2` is only the marker for the issue-listed members
   that `tests/harness/blocking-set.test.ts` requires to stay blocking (or carry a linked Bug),
-  and it does not list them.
+  and it did not list them.
 - A test that runs but is **not listed** in `targets.toml` fails its leg: add it
   (as `incubating`) in the same PR.
 - `advisory` is only for a test the ADR says must **never** block (J9's new-warning
@@ -456,7 +456,7 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
 **skipped** cleanly; a missing pinned version or `latest` fails loudly.
 
 - Tests live under `tests/`: `cli/` (Layer 1, one file per command, path mirroring it),
-  `journeys/` (Layer 2: J1, J2, J4, the interim LSP/MCP tests), `adversarial/` (ADR § 7, one
+  `journeys/` (Layer 2: J1, J2, J4, J6 and the others), `adversarial/` (ADR § 7, one
   file per category, BT-5319) and `smoke/` are **gated** (the
   Playwright projects in `GATED_PROJECTS`, `lib/targets.ts`; listed in `targets.toml`);
   `promotion/` is J1 unflagged, run only by `post-promotion.yml` (listed in `targets.toml`,
@@ -492,14 +492,12 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
   so it cannot run with `local:<path>`; `just uat-local` leaves it out (`@install`).
 - **J2** asserts the documented `run .` contract: it starts a background workspace and
   returns; it is stopped with `workspace stop`. (ADR 0154's "Ctrl+C" step was wrong; BT-5372.)
-- The interim LSP and MCP tests (`j6-interim`) use **hand-rolled** clients (`lib/rpc.ts`)
+- `j6-framing` (BT-5414) uses the **hand-rolled** clients (`lib/rpc.ts`)
   on purpose: a generic JSON-RPC library could paper over a framing bug in the toolchain
   under test. Do not swap one in there. **J6** (`j6-live-dev`, BT-5322) is the one place
   that uses the *real* clients, as ADR § 4 asks: the official MCP SDK (`lib/mcp.ts`) and
   `vscode-jsonrpc` (`lib/lsp.ts`), plus an interactive terminal (`lib/repl.ts`: a pty, or
-  ConPTY on Windows). Keep those libraries out of every other test. j6-interim stays until
-  the J6 tests and `j6-framing` graduate (owner decision). `j6-framing` (BT-5414) then remains
-  as the hand-rolled framing check, and has j6-interim's checks of the LSP results' structure.
+  ConPTY on Windows). Keep those libraries out of every other test.
 - A red caused by a toolchain bug stays red: file the Bug, mark that one test
   `incubating` in `targets.toml` with the issue linked (see BT-5370, BT-5371), and leave the
   assertion alone.

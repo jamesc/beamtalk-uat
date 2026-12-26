@@ -7,7 +7,7 @@
  * talks to the server the way the editor does.
  *
  * As with lib/mcp.ts, this is for the J6 journey only: the framing-level tests of
- * j6-interim keep the hand-rolled reader (lib/rpc.ts, BT-2480), because a general
+ * j6-framing keep the hand-rolled reader (lib/rpc.ts, BT-2480), because a general
  * client can tolerate a framing defect.
  */
 import { readFile } from 'node:fs/promises';

@@ -653,52 +653,6 @@ status_by_target = { windows-x86_64 = "incubating" }
 issues = ["BT-5661"]
 
 [[test]]
-id = "journeys/j6-interim.test.ts::lsp/completion: completion offers self"
-status = "blocking"
-targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
-otp = ["min", "max"]
-
-[[test]]
-id = "journeys/j6-interim.test.ts::lsp/definition: go to definition lands in the defining file"
-status = "blocking"
-targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
-otp = ["min", "max"]
-
-[[test]]
-id = "journeys/j6-interim.test.ts::lsp/document_symbol: the outline lists the class methods"
-status = "blocking"
-targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
-otp = ["min", "max"]
-
-[[test]]
-id = "journeys/j6-interim.test.ts::lsp/hover: hovering a class name reports what it extends"
-status = "blocking"
-targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
-otp = ["min", "max"]
-
-[[test]]
-id = "journeys/j6-interim.test.ts::mcp_evaluate: the evaluate tool runs an expression in the live workspace"
-status = "blocking"
-targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
-otp = ["min", "max"]
-# Red on windows-x86_64 (incubating there) until https://linear.app/beamtalk/issue/BT-5376 ships:
-# `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
-# decision (2026-11-30, see BT-5305).
-status_by_target = { windows-x86_64 = "incubating" }
-issues = ["BT-5651"]
-
-[[test]]
-id = "journeys/j6-interim.test.ts::mcp_project_eval: the workspace loaded the project sources"
-status = "blocking"
-targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
-otp = ["min", "max"]
-# Red on windows-x86_64 (incubating there) until https://linear.app/beamtalk/issue/BT-5376 ships:
-# `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
-# decision (2026-11-30, see BT-5305).
-status_by_target = { windows-x86_64 = "incubating" }
-issues = ["BT-5651"]
-
-[[test]]
 id = "journeys/j1-install.test.ts::J1: install.sh installs the candidate, doctor is healthy, --uninstall removes it"
 # Red against `latest` (v0.6.0) until https://linear.app/beamtalk/issue/BT-5375 ships: the tagged
 # release has no install.sh asset (404). Green against edge on Linux. Incubating by owner decision
@@ -1747,7 +1701,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-6429"]
 
-# J6 framing (BT-5414): what stays of j6-interim when it goes.
+# J6 framing (BT-5414): the hand-rolled framing check, kept when j6-interim was removed.
 [[test]]
 id = "journeys/j6-framing.test.ts::J6 framing: beamtalk-lsp over hand-rolled Content-Length framing answers hover, completion, definition and documentSymbol"
 status = "incubating"
@@ -1761,8 +1715,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 # ── J6 Live development (BT-5322, ADR 0154 § 6) ───────────────────────────
-# New tests land incubating (BT-5314). They will absorb journeys/j6-interim.test.ts, which
-# stays (blocking) until these graduate: owner decision, see the BT-5322 follow-up issue.
+# New tests land incubating (BT-5314). They absorbed j6-interim (BT-5414).
 # `@j6` also runs on linux in edge-hourly.yml.
 [[test]]
 id = "journeys/j6-live-dev.test.ts::J6: REPL :sync hot-reloads an edited class into the same running actor, which keeps its state"
@@ -1776,7 +1729,7 @@ status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Expected red on windows-x86_64 until BT-5376: `beamtalk-mcp --start` does not return to a
-# caller that pipes its output (as for j6-interim's MCP tests).
+# caller that pipes its output.
 issues = ["BT-5664"]
 
 [[test]]

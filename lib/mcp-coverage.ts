@@ -7,7 +7,7 @@
  * added to the server cannot go untested without someone writing it down here.
  */
 
-/** Tools with a test: j6-live-dev and j6-interim (the first five), j6-mcp-tools (the rest). */
+/** Tools with a test: j6-live-dev (the first five), j6-mcp-tools (the rest). */
 export const TESTED_MCP_TOOLS: readonly string[] = [
   'evaluate', 'save_method', 'flush', 'test', 'load_project',
   'describe', 'list_classes', 'search_classes', 'package_classes', 'list_packages', 'list_actors', 'actor_stats', 'inspect',

@@ -8,7 +8,7 @@
  * The tradeoff, on purpose: the SDK is what agents really use, so J6 catches what breaks
  * THEM (version negotiation, capabilities, result shapes the SDK validates). A general
  * client can also tolerate a framing defect a strict reader would reject, so the
- * hand-rolled client (lib/rpc.ts, BT-2480) stays for j6-interim's framing-level tests.
+ * hand-rolled client (lib/rpc.ts, BT-2480) stays for j6-framing's framing-level tests.
  * Use this module only for the J6 agent flow.
  *
  * The server is started with `uat.spawn`, like every process a test starts (tracked,

@@ -3,9 +3,9 @@
 //
 // J6 framing (BT-5414): `beamtalk-lsp` and `beamtalk-mcp` over the HAND-ROLLED stdio framing
 // (lib/rpc.ts), beside j6-live-dev, which uses the real clients. A general JSON-RPC library can
-// hide a framing bug in the server (BT-2480), so these two tests stay when j6-interim goes
-// (owner decision, 2026-12-01). They also carry j6-interim's checks of each LSP result's
-// structure, ranges and positions (BT-5723), which the J6 tests do not make.
+// hide a framing bug in the server (BT-2480), so these two tests stayed when j6-interim was removed
+// (owner decision, 2026-12-01). They also check each LSP result's structure, ranges and
+// positions (BT-5723), which the J6 tests do not.
 //
 // The fixture has non-ASCII text on purpose: a Content-Length that counts characters instead of
 // bytes desynchronises the stream, so the answers after it are never read.
