@@ -43,6 +43,10 @@
 //                 and record its sha256 as `handshake-input-<attempt>`. handshake.yml reads it only
 //                 on that record (lib/provenance.ts verifiedHandshakeInput).
 //
+//   SECURITY_DISPATCH, SECURITY_HTTP   the security-dispatch job's outputs (BT-7006): how starting the
+//                 private security run ended. Only for a beamtalk-artifact dispatch (HANDSHAKE_OUT)
+//                 of a release (not started: `failure`) or a nightly (reported only).
+//
 // Writes `result` to GITHUB_OUTPUT (success, failure, inconclusive, or superseded / skipped
 // when there is nothing to decide) and verdict.json, and exits 0: the workflow's next step
 // fails the job unless the result is success, so the output is always set for the handshake.
@@ -51,6 +55,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { writeOutput } from '../lib/gh-output.ts';
 import { legResultArtifact, runVerdict } from '../lib/gate-result.ts';
+import { securityDispatchFrom, securityNotStarted } from '../lib/security-results.ts';
 import { renderTally, tallyGate } from '../lib/gate-tally.ts';
 import { listedIds, loadLegReports, toFound, type MatrixLegIn } from '../lib/leg-reports.ts';
 import { z } from 'zod';
@@ -80,6 +85,18 @@ const recorded: ProvenanceEntry[] = [];
  * covers everything this job uploads.
  */
 let finished = false;
+/** Set for a candidate that owes security results: a release or nightly beamtalk-artifact dispatch. */
+const channel = process.env.BEAMTALK_UAT_CHANNEL ?? '';
+const security = process.env.HANDSHAKE_OUT && (channel === 'release' || channel === 'nightly') ? securityDispatchFrom(process.env.SECURITY_DISPATCH) : undefined;
+const notStarted = security && securityNotStarted(security, process.env.SECURITY_HTTP);
+/** The report's line on the security tests: plain about having no results (BT-7006). */
+const securityLine = !security
+  ? ''
+  : process.env.RESOLVE !== 'success'
+    ? '### Security tests\n**No security results:** their run is only asked for once resolve has verified the payload, and it did not.'
+  : notStarted
+    ? `### Security tests\n**No security results:** ${notStarted}.${channel === 'nightly' ? ' A nightly does not fail on this.' : ''}`
+    : `### Security tests\nThe private run was started. Its results are not part of this report: the Handshake run reports them${channel === 'release' ? ', and sends `failure` to beamtalk while there are none' : ''}.`;
 function finish(result: string, entries: ProvenanceEntry[]): void {
   // Once: a second record would make the attempt's notices unreadable (lib/provenance.ts readRecord).
   if (finished) throw new Error('the verdict was already recorded');
@@ -93,7 +110,7 @@ function finish(result: string, entries: ProvenanceEntry[]): void {
     } catch {
       warn('HANDSHAKE_PAYLOAD is not JSON; the handshake input carries none (handshake.yml then sends nothing and fails)');
     }
-    const text = `${JSON.stringify({ event_name: process.env.HANDSHAKE_EVENT ?? '', action: 'beamtalk-artifact', result, payload }, null, 2)}\n`;
+    const text = `${JSON.stringify({ event_name: process.env.HANDSHAKE_EVENT ?? '', action: 'beamtalk-artifact', result, payload, ...(security ? { security_dispatch: security } : {}) }, null, 2)}\n`;
     writeFileSync(join(out, HANDSHAKE_FILE), text);
     console.log(text);
     if (Number.isInteger(runAttempt)) entries.push(ProvenanceEntry.parse({ artifact: handshakeArtifact(runAttempt), files: { [HANDSHAKE_FILE]: sha256(text) } }));
@@ -279,6 +296,7 @@ try {
 
   const v = runVerdict({
     untrusted,
+    securityNotStarted: channel === 'release' ? notStarted : undefined,
     resolve: process.env.RESOLVE || 'unknown',
     // BT-5428, BT-5716: the same scope the legs run (J9/J3 and the isolated tests run elsewhere).
     completeness: { targets, dirs, exclude, listed, channel },
@@ -297,6 +315,7 @@ try {
       ...v.failures.map((f) => `- ❌ ${md(f)}`),
       ...v.inconclusive.map((f) => `- ⚠️ ${md(f)}`),
       '',
+      ...(securityLine ? [securityLine, ''] : []),
       // BT-5718: an incubating red never fails the gate; the tally keeps it visible at promotion time.
       renderTally(tallyGate(legs.flatMap((e) => (e.result ? [e.result] : [])), targets)),
     ].join('\n'),

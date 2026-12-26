@@ -453,7 +453,11 @@ beamtalk promote.yml ──beamtalk-promoted {tag, version, sha}──▶ uat po
   - `success`: every blocking test passed on every leg it gates on, including J9's
     latest-tag canaries.
   - `failure`: a blocking red of any class but `infra`/`superseded`, a blocking test that
-    did not run, an unlisted test, or a failed resolve.
+    did not run, an unlisted test, a failed resolve, or a release candidate whose private security
+    tests did not run (owner decision 2026-12-26, BT-7006). If their run was not started, the Gate
+    run itself fails and says why; if it was started and recorded no results, the Gate run stands and
+    the `uat-gate` sent is `failure`, until the results arrive and a fresh one is sent. A nightly
+    only reports it.
   - `inconclusive`: nothing failed, but a blocking red is `infra`/`superseded`, a leg
     left no result, or a report has errors. For `infra`, triage.yml re-runs the failed
     jobs once, only when no red in the run fails the gate (BT-5716). Legs install from
