@@ -155,15 +155,16 @@ function blockOf(lines: string[], id: string): [number, number] {
 }
 
 /**
- * A comment of an entry that calls its test red ("# Red until BT-n ships.", "# BT-m. Red on 0.8.0:
- * ..."), as history: the test has just graduated, so the present tense is wrong. Anything else is kept.
+ * A comment of an entry that calls its test red, at the start of a sentence ("# Red until BT-n
+ * ships.", "# BT-m. Red on 0.8.0: ..."), as history: the test has just graduated, so the present
+ * tense is wrong. Anything else is kept.
  */
 const redAsHistory = (line: string): string =>
-  line.replace(/^(#(?: BT-\d+\.)? )(?:Expected red|[Rr]ed)(?= (?:until|against|on|\())/, '$1Was red, before it graduated,');
+  line.replace(/^(#(?: .*\.)? )(?:Expected red|[Rr]ed)(?= (?:until|against|on|\())/, '$1Was red, before it graduated,');
 
 /**
  * Rewrite targets.toml text so each graduation takes effect, keeping every comment. Once a test
- * is blocking on every target, a comment of its own that calls it red is put in the past tense
+ * is blocking on every target, a comment inside its entry that calls it red is put in the past tense
  * ({@link redAsHistory}).
  * When every declared target is (or becomes) blocking the test's own `status` flips
  * and the per-target overrides go; otherwise only that target's override is set.
@@ -191,10 +192,9 @@ export function applyGraduations(targetsText: string, grads: Graduation[]): stri
         ];
     block.splice(idAt + 1, 0, ...insert);
     if (all) {
-      // The entry's own comments: up to its first blank line (what follows belongs to the next
-      // entry), and the comment lines directly above its header.
+      // Only up to the entry's first blank line. A comment above a header is never touched: it may
+      // describe several entries, and the others may still be red.
       for (let i = 0; i < block.length && block[i] !== ''; i++) block[i] = redAsHistory(block[i]!);
-      for (let i = start - 1; i >= 0 && lines[i]!.startsWith('#'); i--) lines[i] = redAsHistory(lines[i]!);
     }
     lines.splice(start, end - start, ...block);
     text = lines.join('\n');

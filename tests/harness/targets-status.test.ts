@@ -390,17 +390,20 @@ test('graduate.yml runs when a release candidate\'s gate run completes, and the 
   expect(script).toContain('throw e;'); // a failed download is not a run without results
 });
 
-test('a graduated test\'s own "Red until" comment becomes history, and its neighbours\' comments stay', () => {
+test('a graduated test\'s own "Red until" comment becomes history; one above a header, or of a neighbour, stays', () => {
   const entry = (id: string, comment: string, above = '') => `${above}[[test]]\nid = "cli/a.test.ts::${id}"\nstatus = "incubating"\n${comment}targets = ["linux-x86_64", "windows-x86_64"]\notp = ["min"]\n\n`;
   const src =
     entry('one', '# Red until BT-1 ships: `run .` hangs.\n# Not a red comment: a red here is infra.\n') +
-    entry('two', '# Expected red on windows-x86_64 until BT-2.\n', '# BT-9. Red on 0.8.0: no warning (BT-2).\n') +
+    entry('two', '# Expected red on windows-x86_64 until BT-2.\n# BT-9. Red on 0.8.0: no warning.\n# `ping` answers too early. Red until BT-8 ships. A J4 test, so\n# it is blocking.\n', '# Red until BT-7 ships: the cause of both "two" and "three".\n') +
     entry('three', '# red until BT-3\n', '# Red against v1 until BT-3 ships.\n');
   const both = (id: string) => (['linux-x86_64', 'windows-x86_64'] as const).map((target) => ({ id: `cli/a.test.ts::${id}`, target }));
   const out = applyGraduations(T(src), [...both('one'), ...both('two'), both('three')[0]!]);
   expect(out).toContain('\n# Was red, before it graduated, until BT-1 ships: `run .` hangs.\n# Not a red comment: a red here is infra.\n');
-  expect(out).toContain('\n# BT-9. Was red, before it graduated, on 0.8.0: no warning (BT-2).\n');
-  expect(out).toContain('\n# Was red, before it graduated, on windows-x86_64 until BT-2.\n');
+  expect(out).toContain('\n# Was red, before it graduated, on windows-x86_64 until BT-2.\n# BT-9. Was red, before it graduated, on 0.8.0: no warning.\n');
+  // in the middle of a wrapped comment
+  expect(out).toContain('\n# `ping` answers too early. Was red, before it graduated, until BT-8 ships. A J4 test, so\n# it is blocking.\n');
+  // above a header: it may describe another entry too, and "three" is still red
+  expect(out).toContain('\n# Red until BT-7 ships: the cause of both "two" and "three".\n');
   // still incubating on one target: its comments, one of them directly after two's entry, are untouched
   expect(out).toContain('\n# Red against v1 until BT-3 ships.\n');
   expect(out).toContain('\n# red until BT-3\n');
