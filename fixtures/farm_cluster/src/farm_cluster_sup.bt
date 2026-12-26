@@ -4,7 +4,7 @@
 /// FarmClusterSup: the root supervisor. It starts the two named actors every node runs.
 Supervisor subclass: FarmClusterSup
 
-  strategy -> Symbol => #oneForOne
+  strategy -> SupervisionStrategy => #oneForOne
 
   childSpecs =>
     #((Barn supervisionSpec withName: #barn withRestart: #permanent), (Watchtower supervisionSpec withName: #watchtower withRestart: #permanent))

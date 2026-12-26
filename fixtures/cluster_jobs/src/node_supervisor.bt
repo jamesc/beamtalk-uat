@@ -4,6 +4,6 @@
 /// Root supervisor of every node: starts the node's monitor.
 Supervisor subclass: NodeSupervisor
 
-  strategy -> Symbol => #oneForOne
+  strategy -> SupervisionStrategy => #oneForOne
 
   childSpecs => #((Monitor supervisionSpec withName: #monitor withRestart: #permanent))
