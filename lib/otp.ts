@@ -15,6 +15,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { ANSI } from './classify.ts';
 import type { TargetName } from '../schemas/index.ts';
 
 const exec = promisify(execFile);
@@ -323,13 +324,24 @@ export async function resolveDocumentedPath(
 /**
  * The failure class of one documented-install step's result (J1, BT-5450), or undefined when
  * it succeeded. No beamtalk runs in it, so it is never `toolchain`: the installer missing
- * from the runner (a spawn failure) or a step cut off by its timeout is `infra`; a documented
- * step that ran and failed is `docs` (the documented install does not work on this target).
+ * from the runner (a spawn failure), a step cut off by its timeout or Homebrew's own download
+ * losing the network (BT-7210) is `infra`; a documented step that ran and failed is `docs` (the
+ * documented install does not work on this target).
  */
 export function documentedStepClass(r: { code: number | null; stderr: string; timedOut: boolean }): 'infra' | 'docs' | undefined {
   if (r.code === 0) return undefined;
-  if (r.timedOut || /^spawn error: /m.test(r.stderr)) return 'infra';
+  if (r.timedOut || /^spawn error: /m.test(r.stderr) || brewLostTheNetwork(r.stderr)) return 'infra';
   return 'docs';
+}
+
+/**
+ * Is every error Homebrew printed one of its curl calls failing in transport: host not resolved (6),
+ * no connection (7), timeout or too slow (28), empty reply (52), reset (56)? An HTTP error (22) is an
+ * answer, such as a formula or bottle that is gone, and any other `Error:` line is brew's own finding.
+ */
+function brewLostTheNetwork(stderr: string): boolean {
+  const errors = stderr.replace(ANSI, '').split(/\r?\n/).filter((l) => l.startsWith('Error: '));
+  return errors.length > 0 && errors.every((l) => /^Error: Failure while executing; `.*\/shims\/shared\/curl .*` exited with (?:6|7|28|52|56)\./.test(l));
 }
 
 /**

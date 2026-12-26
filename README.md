@@ -148,7 +148,7 @@ in the first column; `tests/harness/external.test.ts` checks that each is listed
 | `ghcr`: ghcr.io, for the candidate IDE image | J7 | `docker pull` times out, or its output looks like a network failure | `externalFailure()`; any answer (not there, not public, wrong platform) is the candidate's |
 | GitHub assets of a **rolling** candidate (`edge`, `nightly`) | J1 | transient (BT-5586) | `fetchReleaseAsset` (`lib/install.ts`) |
 | GitHub assets of a **version-tag** candidate | J1 | never, on purpose | the candidate's own published assets: a missing or broken one is a finding |
-| OTP downloads: erlang.org, builds.hex.pm, erlef/otp_builds, brew, asdf | J1 | a setup step fails | `provisioning()` (BT-5450); a *documented* install step that runs and fails is `docs`, one cut off or that cannot spawn is `infra` (`documentedStepClass`) |
+| OTP downloads: erlang.org, builds.hex.pm, erlef/otp_builds, brew, asdf | J1 | a setup step fails | `provisioning()` (BT-5450); a *documented* install step that runs and fails is `docs`, one cut off, that cannot spawn, or whose Homebrew download lost the network (BT-7210) is `infra` (`documentedStepClass`) |
 | beamtalk.dev and the promoted release's assets | J1 unflagged | never, on purpose | the project's own install path after a promotion: a red is the priority-2 Bug users would hit |
 | A registry package's repository | J9 | not a test red | the J9 report records the ref as untested (`lib/canary.ts`, `lib/j9-report.ts`) |
 | The registry under perf's `deps add` (buccaneer) | perf | a red of `registry.resolve.*` when the candidate cannot resolve; when only the previous release cannot, there is no ratio and the benchmark is report-only | `perf.yml` |
