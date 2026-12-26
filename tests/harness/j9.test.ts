@@ -184,6 +184,31 @@ test('the first diagnostic names the file and message, not the summary line', ()
   expect(firstDiagnostic('build', { ...rr(''), timedOut: true })).toMatchObject({ message: 'beamtalk build timed out' });
 });
 
+test('a BUnit failure keeps its file and line with a Hint: before the frames, and without one (BT-7238)', () => {
+  // The two forms of one run, from jamesc/beamtalk#7367: released versions print the first.
+  const trace = `  at TransferTest>>prepare: (test/TransferTest.bt:3)
+      2 |   prepare: path =>
+    > 3 |     text := (File readAll: path) unwrap
+      4 |     text size
+  at TransferTest>>testReads (test/TransferTest.bt:7)
+  (4 frames hidden; --raw-mfa shows all)
+`;
+  const second = `FAIL TransferTest testRetries: Expected 2, got 1
+  at TestCase>>assert:equals: (test_case.bt:274)
+  at TransferTest>>testRetries (test/TransferTest.bt:12)
+`;
+  const head = "FAIL TransferTest testReads: File 'readAll:': file not found\n";
+  const hint = 'Hint: Check that the file exists\n';
+  const want = { command: 'test', file: 'test/TransferTest.bt', line: 3, message: "TransferTest testReads: File 'readAll:': file not found" };
+  expect(firstDiagnostic('test', rr(head + trace + second)), 'the old form').toEqual(want);
+  expect(firstDiagnostic('test', rr(`${head}${hint}${trace}\n${second}`)), 'the new form').toEqual(want);
+  expect(firstDiagnostic('test', rr(`${head}${hint}Reason: #enoent\n${trace}\n${second}`)), 'a Reason: line too').toEqual(want);
+  // A failure without frames does not take the next one's place, nor anything after the summary.
+  const none = { ...want, file: undefined, line: undefined };
+  expect(firstDiagnostic('test', rr(`${head}${hint}\n${second}`)), 'the next failure').toEqual(none);
+  expect(firstDiagnostic('test', rr(`${head}${hint}\n2 file(s), 3 tests, 1 passed, 2 failed (4.9s)\n${trace}`)), 'the summary').toEqual(none);
+});
+
 // ── classification over a fake toolchain ─────────────────────────────────
 
 /** A fake git + beamtalk. `behaviour[pkg-ref]` says what build/test do in each pass. */
