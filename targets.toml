@@ -2555,6 +2555,7 @@ id = "bench/perf.test.ts::compile.cold: build --force of hello_web and its regis
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::compile.warm: build of hello_web after editing one source file, offline"
@@ -2562,6 +2563,7 @@ id = "bench/perf.test.ts::compile.warm: build of hello_web after editing one sou
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lifecycle.new_build_test: new, build and test a fresh project"
@@ -2569,6 +2571,7 @@ id = "bench/perf.test.ts::lifecycle.new_build_test: new, build and test a fresh 
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::repl.startup: from `beamtalk repl` to the first prompt, no workspace running"
@@ -2576,6 +2579,7 @@ id = "bench/perf.test.ts::repl.startup: from `beamtalk repl` to the first prompt
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::repl.eval_rtt: one evaluation in a REPL on a running workspace"
@@ -2583,6 +2587,7 @@ id = "bench/perf.test.ts::repl.eval_rtt: one evaluation in a REPL on a running w
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::release.start: from bin/<name> foreground to the first answered ping"
@@ -2590,6 +2595,7 @@ id = "bench/perf.test.ts::release.start: from bin/<name> foreground to the first
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::actor.throughput: 100000 casts to one actor, then a sync send"
@@ -2597,6 +2603,7 @@ id = "bench/perf.test.ts::actor.throughput: 100000 casts to one actor, then a sy
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::actor.latency: 10000 sync sends to one actor"
@@ -2604,6 +2611,7 @@ id = "bench/perf.test.ts::actor.latency: 10000 sync sends to one actor"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::cluster.send: 1000 sync sends to an actor on another node"
@@ -2613,6 +2621,7 @@ id = "bench/perf.test.ts::cluster.send: 1000 sync sends to an actor on another n
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::registry.resolve.cold: deps add buccaneer with an empty cache"
@@ -2620,6 +2629,7 @@ id = "bench/perf.test.ts::registry.resolve.cold: deps add buccaneer with an empt
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::registry.resolve.warm: deps add buccaneer with the cache already filled"
@@ -2627,6 +2637,7 @@ id = "bench/perf.test.ts::registry.resolve.warm: deps add buccaneer with the cac
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lsp.hover: hover on a class name"
@@ -2634,6 +2645,7 @@ id = "bench/perf.test.ts::lsp.hover: hover on a class name"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lsp.completion: completion inside a method body"
@@ -2641,6 +2653,7 @@ id = "bench/perf.test.ts::lsp.completion: completion inside a method body"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lsp.definition: go to the definition of a class"
@@ -2648,6 +2661,7 @@ id = "bench/perf.test.ts::lsp.definition: go to the definition of a class"
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-5407"]
 
 [[test]]
 id = "adversarial/signals.test.ts::SIGTERM during build: it exits promptly, leaves no process or lock behind, and the next build equals a clean one"
