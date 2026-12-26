@@ -57,7 +57,7 @@ import { z } from 'zod';
 import { ghRecordsApi, handshakeArtifact, HANDSHAKE_FILE, ProvenanceEntry, ProvenanceRecord, readRecords, recordCommands, sha256, slotEntries, Trusted, digestTree, RECORD_JOB, type RecordsApi } from '../lib/provenance.ts';
 import { parseReportArtifact } from '../lib/leg-reports.ts';
 import { TargetName } from '../schemas/index.ts';
-import { GATED_PROJECTS, ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../lib/targets.ts';
+import { channelFrom, GATED_PROJECTS, ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../lib/targets.ts';
 
 function output(k: string, v: string): void {
   writeOutput(k, v);
@@ -163,6 +163,7 @@ try {
   // Loaded here, not at the top: a superseded or skipped run needs nothing from targets.toml.
   const targets = loadTargets();
   const dirs = [...GATED_PROJECTS];
+  const channel = channelFrom(process.env.BEAMTALK_UAT_CHANNEL);
   const exclude = Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`).concat(isolatedExclusions(targets));
   // BT-5380: no leg uploads a report for an attempt this run has not reached (runAttempt, above).
   const trusted = new Trusted();
@@ -230,6 +231,7 @@ try {
     runAttempt: Number.isInteger(runAttempt) ? runAttempt : undefined,
     dirs,
     exclude,
+    channel,
     warn,
     ...(requireProvenance ? { trusted, untrusted: (name: string) => untrusted.push(`${name}: not read: it is not the report its leg recorded`) } : {}),
   });
@@ -279,7 +281,7 @@ try {
     untrusted,
     resolve: process.env.RESOLVE || 'unknown',
     // BT-5428, BT-5716: the same scope the legs run (J9/J3 and the isolated tests run elsewhere).
-    completeness: { targets, dirs, exclude, listed },
+    completeness: { targets, dirs, exclude, listed, channel },
     planned,
     found: toFound(legs),
     j9: process.env.J9 === 'true' ? { job: process.env.J9_REPORT || 'unknown', verdict: process.env.J9_VERDICT || '' } : undefined,

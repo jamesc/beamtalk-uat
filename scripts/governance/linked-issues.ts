@@ -22,7 +22,7 @@
 // `linked-issues.yml` (main and schedule only, with LINEAR_API_KEY; never for a PR or a fork).
 // tests/harness/blocking-set.test.ts stays hermetic and checks only that a link is present.
 import type { GateResult } from '../../lib/gate-result.ts';
-import { gatesOn, inIsolatedSuite, ISOLATED_SUITES, ISOLATED_TEST_SUITES, statusOn, type IsolatedSuite, type TargetsFile } from '../../lib/targets.ts';
+import { gatesOn, inIsolatedSuite, ISOLATED_SUITES, ISOLATED_TEST_SUITES, runsOnChannel, statusOn, type IsolatedSuite, type TargetsFile } from '../../lib/targets.ts';
 
 /** What the check needs to know about one issue; null when it does not exist. */
 export interface LinkedIssue {
@@ -119,6 +119,7 @@ type TestEntryOf<T> = T extends { test: Array<infer E> } ? E : never;
  * (J9, J3, perf, adversarial `isolated`), else the gate's `[[leg]]`s.
  */
 export function nightlyTargets(targets: TargetsFile, entry: TestEntryOf<TargetsFile>): string[] {
+  if (!runsOnChannel(entry, 'nightly')) return [];
   const suites = [...Object.keys(ISOLATED_SUITES), ...Object.keys(ISOLATED_TEST_SUITES)] as IsolatedSuite[];
   const suite = suites.find((x) => inIsolatedSuite(entry, x));
   const legs = suite ? targets[suite].leg.filter((l) => l.cadences.includes('nightly')) : targets.leg.filter((l) => l.channels.includes('nightly'));
