@@ -10,8 +10,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectResults, evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
 import type { GateResult } from '../../lib/gate-result.ts';
-import { applyGraduations, findGraduations, GRADUATION_STREAK, mergeLegs, type NightlyRun } from '../../lib/graduation.ts';
+import { applyGraduations, findGraduations, gateChannels, GRADUATION_STREAK, heldBack, mergeLegs, needsRun, type NightlyRun } from '../../lib/graduation.ts';
 import { ISOLATED_SUITES, LISTED_PROJECTS, parseTargets } from '../../lib/targets.ts';
+import type { TargetName } from '../../schemas/index.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const real = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
@@ -26,11 +27,11 @@ required = ["edge"]
 [[leg]]
 target = "linux-x86_64"
 otp = "min"
-channels = ["edge"]
+channels = ["edge", "nightly", "release"]
 [[leg]]
 target = "macos-arm64"
 otp = "max"
-channels = ["edge"]
+channels = ["edge", "nightly", "release"]
 ${extra}`;
 
 const ENTRIES = `
@@ -316,4 +317,75 @@ test('a run that crashed before any leg reported breaks every target\'s streak (
   const h = nightly(GRADUATION_STREAK + 1);
   h[5] = { runId: h[5]!.runId, channel: 'nightly', legs: [] };
   expect(findGraduations(TOML, h)).toEqual([]);
+});
+
+// ── Which runs count for a test, and which are read (BT-7006) ──────────────
+
+const REAL_TARGETS = parseTargets(real);
+const entryOf = (id: string) => REAL_TARGETS.test.find((t) => t.id.startsWith(id))!;
+const run = (runId: number, channel: 'edge' | 'nightly' | 'release', results: Partial<Record<TargetName, Record<string, 'passed' | 'failed' | 'skipped'>>>): NightlyRun => ({
+  runId,
+  channel,
+  legs: Object.entries(results).map(([target, r]) => ({
+    target: target as TargetName, otp: 'min' as const, verdict: 'pass' as const, blocking_failures: [], incubating_failures: [], advisory_failures: [], unlisted: [], blocking_not_run: [], errors: [], global_timeout: false, not_started: [], results: r,
+  })),
+});
+
+test('the channels that run a test: its own suite\'s legs, and never edge for an isolated suite (BT-7006)', () => {
+  const on = (id: string, t: TargetName) => [...gateChannels(REAL_TARGETS, entryOf(id), t)];
+  expect(on('cli/', 'linux-x86_64')).toEqual(['edge', 'nightly', 'release']);
+  expect(on('cli/', 'windows-x86_64')).toEqual(['nightly', 'release']);
+  expect(on('bench/perf.test.ts::', 'linux-x86_64')).toEqual(['nightly', 'release']);
+  expect(on('bench/perf.test.ts::', 'windows-x86_64')).toEqual(['release']);
+  // The isolated adversarial tests run hourly on edge in edge-hourly.yml, not in an edge gate run.
+  const adv = REAL_TARGETS.test.find((t) => t.isolated === 'adv')!;
+  expect([...gateChannels(REAL_TARGETS, adv, 'linux-x86_64')]).toEqual(['nightly', 'release']);
+  expect(on('promotion/', 'linux-x86_64')).toEqual([]);
+});
+
+test('an edge run says nothing about an isolated test; a nightly without its result is not green (BT-7006)', () => {
+  const perf = entryOf('bench/perf.test.ts::');
+  const target = 'linux-x86_64' as const;
+  const channels = gateChannels(REAL_TARGETS, perf, target);
+  const green = { [target]: { [perf.id]: 'passed' as const } };
+  const h: NightlyRun[] = [];
+  for (let i = 0; i < GRADUATION_STREAK; i++) {
+    h.push(run(1000 - 2 * i, 'edge', { [target]: { 'cli/x.test.ts::x': 'passed' } }));
+    h.push(run(999 - 2 * i, i === 3 ? 'release' : 'nightly', green));
+  }
+  const held = (history: NightlyRun[]) => heldBack({ id: perf.id, issues: [] }, target, history, new Map(), GRADUATION_STREAK, channels);
+  expect(held(h)).toBeNull();
+  const gap = h.map((r) => (r.runId === 995 ? run(995, 'nightly', { [target]: {} }) : r));
+  expect(held(gap)).toBe('not green in run 995 (missing)');
+  expect(held(h.map((r) => (r.runId === 995 ? { ...r, legs: [] } : r)))).toContain('not green in run 995');
+  expect(held(h.filter((r) => r.channel !== 'release'))).toBe(`9 of ${GRADUATION_STREAK} runs on ${target}`);
+  // A suite with no leg in a release candidate can never meet the bar, and the reason says so.
+  expect(heldBack({ id: perf.id, issues: [] }, target, h, new Map(), GRADUATION_STREAK, new Set(['nightly']))).toBe(`no release-candidate run has a leg for it on ${target}`);
+});
+
+test('the history reaches ten runs of the targets edge runs skip, without reading every edge run (BT-7006)', () => {
+  const targets = parseTargets(T(ENTRIES).replace('otp = "max"\nchannels = ["edge", "nightly", "release"]', 'otp = "max"\nchannels = ["nightly", "release"]'));
+  const id = 'smoke/a.test.ts::alpha';
+  // 72 edge runs a day, a nightly at the end of each, one release candidate four days back.
+  const listed = Array.from({ length: 73 * 12 }, (_, i) => {
+    const channel = i % 73 === 72 ? (i === 73 * 4 - 1 ? ('release' as const) : ('nightly' as const)) : ('edge' as const);
+    return run(100000 - i, channel, { 'linux-x86_64': { [id]: 'passed' }, ...(channel === 'edge' ? {} : { 'macos-arm64': { [id]: 'passed' as const } }) });
+  });
+  const history: NightlyRun[] = [];
+  for (const r of listed) if (needsRun(targets, history, r.channel!)) history.push(r);
+  expect(history.filter((r) => r.channel === 'edge')).toHaveLength(GRADUATION_STREAK);
+  expect(history.filter((r) => r.channel !== 'edge')).toHaveLength(GRADUATION_STREAK);
+  // macos meets the bar; linux's last ten runs are all edge, so it waits for a candidate among them.
+  expect(findGraduations(T(ENTRIES), history)).toEqual([{ id, target: 'macos-arm64' }]);
+});
+
+test('graduate.yml runs when a release candidate\'s gate run completes, and the daily run leaves an open PR alone (BT-7006)', () => {
+  const yml = readFileSync(join(ROOT, '.github', 'workflows', 'graduate.yml'), 'utf8');
+  expect(yml).toContain('workflow_run:\n    workflows: [Gate]\n    types: [completed]');
+  expect(yml).toContain("startsWith(github.event.workflow_run.display_title, 'Gate · release ·')");
+  expect(yml).toContain("github.event.workflow_run.event == 'repository_dispatch'");
+  expect(yml).toContain('if [ "$GITHUB_EVENT_NAME" = schedule ] && gh pr view "$branch"');
+  const script = readFileSync(join(ROOT, 'scripts', 'governance', 'graduate.ts'), 'utf8');
+  expect(script).toContain('if (!needsRun(targets, history, channel, limit)) continue;');
+  expect(script).toContain('throw e;'); // a failed download is not a run without results
 });

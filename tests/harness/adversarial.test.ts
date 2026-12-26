@@ -82,12 +82,14 @@ test('the adversarial fast subset is chosen in targets.toml: fast = true exactly
   for (const e of loadTargets().test) if (e.isolated) expect(e.fast, e.id).not.toBe(true);
 });
 
-test('every adversarial test lands incubating (BT-5314: every new test, no exceptions)', () => {
+// A new test lands incubating (the Governance tripwire checks the diff); after that only graduation
+// changes its status, to blocking, on some targets or on all (BT-7006).
+test('every adversarial test is incubating, or graduated to blocking', () => {
   const adv = loadTargets().test.filter((t) => t.id.startsWith(`${DIR}/`));
   expect(adv.length).toBeGreaterThan(0);
   for (const t of adv) {
-    expect(t.status, t.id).toBe('incubating');
-    expect(t.status_by_target, t.id).toEqual({});
+    expect(['incubating', 'blocking'], t.id).toContain(t.status);
+    for (const s of Object.values(t.status_by_target)) expect(s, t.id).toBe('blocking');
   }
 });
 

@@ -22,16 +22,17 @@ on:
   schedule:
     # Daily, after the nightly gate run has had time to finish.
     - cron: '47 8 * * *'
+  # BT-7006: when a release candidate's gate run completes. The bar needs a candidate among a
+  # target's last 10 runs, and with an edge run every 20 minutes that holds only for a few hours.
+  workflow_run:
+    workflows: [Gate]
+    types: [completed]
   workflow_dispatch:
     inputs:
       dry_run:
         description: 'Print the graduations and open no PR'
         type: boolean
         default: false
-
-concurrency:
-  group: graduate
-  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -42,6 +43,16 @@ permissions:
 jobs:
   graduate:
     name: Open graduation PR
+    # The code and the results read are main's and the recorded ones, whatever run triggered it.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'repository_dispatch' &&
+      startsWith(github.event.workflow_run.display_title, 'Gate · release ·'))
+    # On the job, not the workflow: the skipped runs that edge gate runs trigger never queue, so
+    # they cannot take the place of a waiting one.
+    concurrency:
+      group: graduate
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -76,6 +87,12 @@ jobs:
             exit 0
           fi
           branch=bot/graduation
+          # The daily run can come after the candidate left the last 10 runs, and would then drop
+          # tests that met the bar from an open PR. It leaves the PR to be merged (BT-7006).
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && gh pr view "$branch" --json state --jq .state 2>/dev/null | grep -q OPEN; then
+            echo "::notice title=graduation::the graduation PR is still open; merge it, or run this workflow by hand to rebuild it"
+            exit 0
+          fi
           git config user.name "beamtalk-uat graduation bot"
           git config user.email "noreply@users.noreply.github.com"
           git checkout -B "$branch"
