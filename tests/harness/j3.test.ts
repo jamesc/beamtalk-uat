@@ -32,15 +32,14 @@ const j3Legs = (c: Parameters<typeof buildJ9Matrix>[1]) => buildJ9Matrix(ALL, c)
 
 // ── the isolated leg ──────────────────────────────────────────────────────
 
-test('J3 runs on one isolated linux leg in edge-hourly, nightly and weekly runs, grepping @j3', () => {
-  for (const c of ['edge-hourly', 'nightly', 'weekly'] as const) {
+test('J3 runs on one isolated linux leg in edge-hourly, nightly, release and weekly runs, grepping @j3', () => {
+  for (const c of ['edge-hourly', 'nightly', 'release', 'weekly'] as const) {
     const m = j3Legs(c);
     expect(m.map((l) => `${l.target}/${l.otp_role} ${l.shard}/${l.shards} ${l.grep}`), c).toEqual(['linux-x86_64/min 1/1 @j3']);
     expect(m[0]!.otp).toBe(27);
     expect(m[0]!.name).toBe('J3 · linux-x86_64 · OTP 27');
   }
-  // Not a release candidate's cadence (the issue: edge-hourly, nightly, weekly); no target without an archive.
-  expect(j3Legs('release')).toEqual([]);
+  // No target without an archive.
   expect(buildJ9Matrix({ ...ALL, toolchains: { 'macos-arm64': 'b' } } as unknown as Manifest, 'nightly').filter((l) => l.suite === 'j3')).toEqual([]);
   // Every isolated leg names its suite, and greps exactly that suite's tag.
   for (const l of buildJ9Matrix(ALL, 'weekly')) expect(l.grep).toBe(isolatedGrep(l.suite!));
@@ -437,11 +436,12 @@ test('targets.toml lists J3 incubating on its leg only, with the Bugs that keep 
   const j3 = t.test.filter((x) => x.id.startsWith(`${J3}::`));
   expect(j3.map((x) => x.id).sort()).toEqual([J3_HTTP, J3_OFFLINE].sort());
   for (const x of j3) {
-    expect(x.status, x.id).toBe('incubating');
+    // It lands incubating and may graduate (BT-7006); it is never advisory.
+    expect(['incubating', 'blocking'], x.id).toContain(x.status);
     expect(x.targets).toEqual(['linux-x86_64']);
     expect(x.otp).toEqual(['min']);
   }
-  expect(t.j3.leg).toEqual([{ target: 'linux-x86_64', otp: 'min', cadences: ['edge-hourly', 'nightly', 'weekly'], shards: 1 }]);
+  expect(t.j3.leg).toEqual([{ target: 'linux-x86_64', otp: 'min', cadences: ['edge-hourly', 'nightly', 'release', 'weekly'], shards: 1 }]);
 });
 
 // ── the lockfile ───────────────────────────────────────────────────────────
