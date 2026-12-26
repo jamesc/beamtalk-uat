@@ -294,6 +294,11 @@ export interface RunInputs {
   /** Perf (BT-5321): set when the run had perf legs; perf.yml's result and its report's verdict. */
   perf?: { job: string; verdict: string };
   /**
+   * A release candidate whose private security run was not started: why, and what to do
+   * (lib/security-results.ts `securityNotStarted`). A failure, whatever the tests' status (BT-7006).
+   */
+  securityNotStarted?: string;
+  /**
    * BT-5428: set to check, per sharded leg that ran its whole project (no grep), that every
    * blocking test that gates on it was reported by SOME shard. A sharded leg is never
    * `complete` itself, so a test absent from all its shards would otherwise pass unseen.
@@ -326,6 +331,8 @@ export function runVerdict(i: RunInputs): RunVerdict {
   const failures: string[] = [];
   const inconclusive: string[] = [];
   if (i.resolve !== 'success') failures.push(`resolve: ${i.resolve} (the payload's assets were not verified)`);
+
+  if (i.securityNotStarted) failures.push(i.securityNotStarted);
 
   const newest = new Map<string, (typeof i.found)[number]>();
   for (const f of i.found) {

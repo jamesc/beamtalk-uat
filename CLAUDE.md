@@ -132,7 +132,8 @@ uat decides whether a release candidate reaches users. beamtalk only acts on uat
    values are the ADR's:
    - **`success`**: every blocking test that gates on a leg passed, including J9's.
    - **`failure`**: a blocking test is red (any class except `infra`/`superseded`), a
-     blocking test was skipped or did not run, a test is unlisted, or resolve failed.
+     blocking test was skipped or did not run, a test is unlisted, resolve failed, or a release
+     candidate's private security run was not started (BT-7006).
    - **`inconclusive`**: nothing failed, but every red blocking observation is `infra`:
      a blocking red classed `infra` (or `superseded`), a leg with no result, or a report
      with global errors (triage classes those `infra` too). For an `infra` red triage.yml
@@ -332,19 +333,24 @@ a cookie, TLS or bind check in a public log would be a disclosed vulnerability, 
   payload as its `security-results` artifact, the only thing it uploads.
 - **They gate the release handshake by sha, once a security test is `blocking`** (BT-5433,
   `lib/security-tie.ts`). handshake.yml folds the newest results recorded for the candidate's
-  `sha` into its `uat-gate`: a blocking red or a contract error is `failure`, and absent results
-  are `inconclusive`, never `success`. When the results arrive after the candidate's run completed,
-  their own run's handshake finds the candidate by that sha and sends a fresh `uat-gate`. While
-  every security test is `incubating`, the handshake is unchanged.
+  `sha` into its `uat-gate`: a blocking red or a contract error is `failure`. When the results arrive after the candidate's run completed,
+  their own run's handshake finds the candidate by that sha and sends a fresh `uat-gate`.
+- **A release candidate whose security tests did not run fails** (owner decision, 2026-12-26,
+  BT-7006), whatever the tests' status and whatever the reason. When the private run was not started
+  (no secret, a refused dispatch, the job died) the Gate run itself is a `failure` and says which. When
+  it was started and recorded no results, `uat-gate` is `failure` until they arrive. "Ran and was red"
+  is not this: an incubating red holds nothing back. A nightly never fails on it; its report, the
+  Handshake run and the status page say plainly that there are no results.
 - **The gate starts the private run.** For a `release` or `nightly` `beamtalk-artifact` payload,
   gate.yml's `security-dispatch` job forwards the same payload to the private repository, once
-  resolve has verified it. It can never change the gate's result (`continue-on-error` on the job).
+  resolve has verified it. The job never fails the run by itself (`continue-on-error`); its `state`
+  output tells the `result` job whether the run was started.
 - **A security red is never discussed in a public place.** The private repository files it in
   Linear (a `[uat-security]` Bug, priority 2, the bundle attached in Linear). Here you may link
   the Bug number from the test's entry (`issues = ["BT-n"]`) and nothing more. If you find a
   security problem while working in this repository, file it in Linear as a security-class Bug at
   priority 2 and keep the details out of this repository.
-- **Secret** (read by name, skipped with a notice when absent): `UAT_SECURITY_DISPATCH_TOKEN`, a
+- **Secret** (read by name; without it every release candidate fails, BT-7006): `UAT_SECURITY_DISPATCH_TOKEN`, a
   fine-grained token on jamesc/beamtalk-uat-security only with **Contents: Read and write**
   (`POST /dispatches` needs it). The private repository holds its own token for the results
   dispatch back here.

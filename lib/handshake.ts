@@ -14,9 +14,9 @@
  * A superseded or skipped run sends nothing. A manual run and the weekly run send nothing
  * either: they are not candidates.
  *
- * Once a private security test is `blocking` (BT-5433), a release candidate's result also folds in
- * its security verdict, tied to it by the payload's `sha` (lib/security-tie.ts): absent results
- * are `inconclusive`. When they arrive after the candidate's run completed, handshake.yml plans
+ * A release candidate's result also folds in its security verdict, tied to it by the payload's `sha`
+ * (BT-5433, lib/security-tie.ts): absent results are a `failure` whatever the tests' status (owner
+ * decision 2026-12-26, BT-7006), and a red is one once the test is `blocking`. When they arrive after the candidate's run completed, handshake.yml plans
  * the candidate's handshake again with them and sends a fresh `uat-gate`.
  *
  * Pure: the workflow does the HTTP with tokens read by name (scripts/handshake.ts).
@@ -24,7 +24,7 @@
 import { z } from 'zod';
 import { ArtifactPayload, UatGatePayload, type Channel } from '../schemas/index.ts';
 import { RunResult } from './gate-result.ts';
-import { combineResults, type SecurityGate } from './security-results.ts';
+import { combineResults, SecurityDispatch, type SecurityGate } from './security-results.ts';
 
 /**
  * Channels whose gate runs post a `uat/<channel>/<version>` status. Not `edge`: the edge
@@ -48,6 +48,8 @@ export const HandshakeInput = z.object({
   action: z.string(),
   result: z.string(),
   payload: z.unknown(),
+  /** How the job that starts the private security run ended; absent in an input from before BT-7006. */
+  security_dispatch: SecurityDispatch.optional().catch('unknown'),
 });
 export type HandshakeInput = z.infer<typeof HandshakeInput>;
 
@@ -69,6 +71,7 @@ const DESCRIPTION: Record<RunResult, string> = {
   failure: 'UAT gate failed: a blocking test is red',
   inconclusive: 'UAT gate inconclusive (infra): re-run pending',
 };
+const NOT_RUN_DESCRIPTION = 'UAT gate failed: no security results for this candidate';
 const STATE: Record<RunResult, CommitStatus['state']> = { success: 'success', failure: 'failure', inconclusive: 'error' };
 
 export function statusContext(channel: Channel, version: string): string {
@@ -117,7 +120,7 @@ export function planHandshake(ev: {
     result = combined;
   }
   if (STATUS_CHANNELS.includes(p.channel)) {
-    plan.status = { context: statusContext(p.channel, p.version), state: STATE[result], description: DESCRIPTION[result] };
+    plan.status = { context: statusContext(p.channel, p.version), state: STATE[result], description: p.channel === 'release' && ev.security?.notRun ? NOT_RUN_DESCRIPTION : DESCRIPTION[result] };
   }
   if (p.channel === 'release') {
     plan.dispatch = {

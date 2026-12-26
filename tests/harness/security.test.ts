@@ -7,13 +7,14 @@
 // a results dispatch.
 
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { applySecurityGraduations, findSecurityGraduations, type SecurityNight } from '../../lib/graduation.ts';
 import { planHandshake } from '../../lib/handshake.ts';
-import { combineResults, renderSecuritySummary, securityGate, securityVerdict } from '../../lib/security-results.ts';
+import { combineResults, renderSecuritySummary, securityDispatchFrom, securityGate, securityNotStarted, securityVerdict } from '../../lib/security-results.ts';
 import { findCandidateRun, findSecurityRecord, securityHistory, type GateRun, type GateRunsApi } from '../../lib/security-tie.ts';
 import { loadTargets, parseTargets } from '../../lib/targets.ts';
 import { SecurityResultsPayload } from '../../schemas/dispatch.ts';
@@ -148,7 +149,9 @@ test('gate.yml starts the private run for verified release and nightly payloads 
   expect(d).toMatch(/if \[ -z "\$\{GH_TOKEN:-\}" \]; then[\s\S]*?exit 0/);
   // It can never change this run's result: continue-on-error on the JOB (a timeout, too).
   expect(d).toMatch(/\n    continue-on-error: true\n/);
-  expect(job('result')).not.toContain('security-dispatch');
+  // The result job reads only how it ended, never its token (BT-7006).
+  expect([...job('result').matchAll(/needs\.security-dispatch\.([\w.]+)/g)].map((m) => m[1])).toEqual(['outputs.state', 'outputs.http']);
+  expect(job('result')).not.toContain('secrets.');
 });
 
 // ─── BT-5433: the results are tied to their candidate by its sha ───────────────────────────────
@@ -201,11 +204,16 @@ const blocking = () => withSecurity(entry('SEC-D01', 'distribution') + entry('SE
 const incubatingOnly = () => withSecurity(entry('SEC-D01', 'distribution') + entry('SEC-L01', 'leakage'));
 const rec = (results: Record<string, 'pass' | 'fail' | 'skip'>, sha = SHA) => ({ run_id: 7, sha, results });
 
-test('securityGate: gates only once a test is blocking; absent or another sha is inconclusive, a red is failure', () => {
-  expect(securityGate(incubatingOnly(), undefined, SHA).gating).toBe(false);
+test('securityGate: no results is a failure whatever the status; results gate only once a test is blocking, and a red is then a failure', () => {
+  // Did not run: nothing for the sha, or results in which no listed test ran.
+  for (const t of [incubatingOnly(), blocking()]) {
+    for (const r of [undefined, rec({ 'SEC-D01': 'pass', 'SEC-L01': 'pass' }, 'f'.repeat(40)), rec({}), rec({ 'SEC-D01': 'skip', 'SEC-L01': 'skip' })]) {
+      expect(securityGate(t, r, SHA)).toMatchObject({ gating: true, notRun: true, result: 'failure' });
+    }
+  }
+  // Ran and was red is another thing: never `notRun`, and no failure while the test is incubating.
+  expect(securityGate(blocking(), rec({ 'SEC-D01': 'pass', 'SEC-L01': 'fail' }), SHA).notRun).toBeUndefined();
   expect(securityGate(incubatingOnly(), rec({ 'SEC-D01': 'fail', 'SEC-L01': 'fail' }), SHA).gating).toBe(false);
-  expect(securityGate(blocking(), undefined, SHA)).toMatchObject({ gating: true, result: 'inconclusive' });
-  expect(securityGate(blocking(), rec({ 'SEC-D01': 'pass', 'SEC-L01': 'pass' }, 'f'.repeat(40)), SHA)).toMatchObject({ gating: true, result: 'inconclusive' });
   expect(securityGate(blocking(), rec({ 'SEC-D01': 'pass', 'SEC-L01': 'fail' }), SHA)).toMatchObject({ result: 'failure' });
   expect(securityGate(blocking(), rec({ 'SEC-D01': 'pass', 'SEC-L01': 'skip' }), SHA)).toMatchObject({ result: 'failure' });
   expect(securityGate(blocking(), rec({ 'SEC-D01': 'pass' }), SHA)).toMatchObject({ result: 'failure' }); // a blocking ID not reported
@@ -227,18 +235,21 @@ const candidate = (channel = 'release', sha = SHA) => ({
   assets: { 'install.sh': 'b'.repeat(64) },
 });
 
-test('the release handshake folds the security verdict in: a success without results is inconclusive', () => {
+test('the release handshake folds the security verdict in: a success without results is a failure', () => {
   const plan = (p: unknown, result: string, security?: ReturnType<typeof securityGate>) =>
     planHandshake({ eventName: 'repository_dispatch', action: 'beamtalk-artifact', payload: p, result, runId: 11, runConclusion: result === 'success' ? 'success' : 'failure', security });
   const absent = plan(candidate(), 'success', securityGate(blocking(), undefined, SHA));
-  expect(absent.dispatch?.client_payload.result).toBe('inconclusive');
-  expect(absent.status?.state).toBe('error');
+  expect(absent.dispatch?.client_payload.result).toBe('failure');
+  expect(absent.status).toMatchObject({ state: 'failure', description: expect.stringContaining('no security results') });
   expect(absent.note).toMatch(/no security results/);
   expect(plan(candidate(), 'success', securityGate(blocking(), rec({ 'SEC-D01': 'pass', 'SEC-L01': 'fail' }), SHA)).dispatch?.client_payload.result).toBe('failure');
   expect(plan(candidate(), 'success', securityGate(blocking(), rec({ 'SEC-D01': 'pass', 'SEC-L01': 'pass' }), SHA)).dispatch?.client_payload.result).toBe('success');
   expect(plan(candidate(), 'failure', securityGate(blocking(), rec({ 'SEC-D01': 'pass', 'SEC-L01': 'pass' }), SHA)).dispatch?.client_payload.result).toBe('failure');
-  // While every security test is incubating nothing changes.
-  expect(plan(candidate(), 'success', securityGate(incubatingOnly(), undefined, SHA)).dispatch?.client_payload.result).toBe('success');
+  // Also while every security test is incubating (BT-7006); but an incubating red holds nothing back.
+  expect(plan(candidate(), 'success', securityGate(incubatingOnly(), undefined, SHA)).dispatch?.client_payload.result).toBe('failure');
+  const red = plan(candidate(), 'success', securityGate(incubatingOnly(), rec({ 'SEC-D01': 'fail', 'SEC-L01': 'fail' }), SHA));
+  expect(red.dispatch?.client_payload.result).toBe('success');
+  expect(red.note).toBeUndefined();
   // A nightly is never promoted: its status is the gate's alone.
   expect(plan(candidate('nightly'), 'success', securityGate(blocking(), undefined, SHA)).status?.state).toBe('success');
 });
@@ -402,8 +413,8 @@ test('graduate.ts counts the security tests by sha; handshake.yml ties the resul
   expect(h).toContain('SECURITY_RECORD: handshake-in/security.json');
   expect(h).toContain('RUN_CREATED_AT: ${{ github.event.workflow_run.created_at }}');
   const tieScript = readFileSync(join(ROOT, 'scripts', 'handshake-security.ts'), 'utf8');
-  // No API call while nothing gates; the candidate's run bounds which results are its own.
-  expect(tieScript.indexOf('} else if (!gating) {')).toBeLessThan(tieScript.indexOf('await readSecurityRecord(api, runId)'));
+  // The candidate's run bounds which results are its own.
+  expect(tieScript.indexOf('} else if (!listed) {')).toBeLessThan(tieScript.indexOf('await readSecurityRecord(api, runId)'));
   expect(tieScript).toContain('findSecurityRecord(api, payload.data.sha, runCreatedAt)');
   expect(tieScript).toContain('findSecurityRecord(api, record.sha, candidate.createdAt)');
   expect(h).toContain('CANDIDATE_RUN_ID: ${{ steps.tie.outputs.run_id }}');
@@ -413,6 +424,113 @@ test('graduate.ts counts the security tests by sha; handshake.yml ties the resul
   // nothing from the private repository.
   expect(new Set([...h.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))).toEqual(new Set(['GITHUB_TOKEN', 'BEAMTALK_STATUS_TOKEN', 'BEAMTALK_GATE_APP_KEY']));
   const sh = readFileSync(join(ROOT, 'scripts', 'handshake.ts'), 'utf8');
-  expect(sh).toContain('securityGate(loadTargets(), record, payload.data.sha)');
+  expect(sh).toContain('securityGate(loadTargets(), record, payload.data.sha, input.security_dispatch)');
   expect(sh).toContain('SecurityResultsPayload.parse(');
+});
+
+// ─── BT-7006: a release candidate whose security tests did not run fails ─────────────────────────
+
+test('why the security run was not started, and what to do: the secret by name, its repository and permission; no other detail', () => {
+  expect(['started', 'no-secret', 'refused', '', undefined, 'STARTED'].map(securityDispatchFrom)).toEqual(['started', 'no-secret', 'refused', 'unknown', 'unknown', 'unknown']);
+  expect(securityNotStarted('started')).toBeUndefined();
+  for (const s of ['no-secret', 'refused'] as const) {
+    for (const part of ['UAT_SECURITY_DISPATCH_TOKEN', 'jamesc/beamtalk-uat-security', 'Contents: Read and write', 're-run ALL jobs']) expect(securityNotStarted(s), s).toContain(part);
+  }
+  expect(securityNotStarted('no-secret')).toContain('is not set on jamesc/beamtalk-uat');
+  expect(securityNotStarted('refused', '403')).toContain('(HTTP 403)');
+  expect(securityNotStarted('refused', 'x\n::error::y')).not.toContain('HTTP');
+  expect(securityNotStarted('unknown')).toMatch(/failed, timed out or was cancelled/);
+  // The handshake gives the same reason; a run that was started and never answered has its own.
+  expect(securityGate(incubatingOnly(), undefined, SHA, 'no-secret').why).toBe(securityNotStarted('no-secret'));
+  expect(securityGate(incubatingOnly(), undefined, SHA, 'started').why).toMatch(/never began, is still running, timed out or was cancelled/);
+});
+
+const TSX = pathToFileURL(join(ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
+function script(name: string, dir: string, env: Record<string, string>): { out: string; stdout: string; summary: string; code: number | null } {
+  const files = { GITHUB_OUTPUT: join(dir, `${name}.out`), GITHUB_STEP_SUMMARY: join(dir, `${name}.md`) };
+  for (const f of Object.values(files)) writeFileSync(f, '');
+  const r = spawnSync(process.execPath, ['--import', TSX, join(ROOT, 'scripts', name)], { cwd: dir, env: { ...process.env, GITHUB_RUN_ATTEMPT: '1', ...files, ...env }, encoding: 'utf8' });
+  return { out: readFileSync(files.GITHUB_OUTPUT, 'utf8'), stdout: r.stdout, summary: readFileSync(files.GITHUB_STEP_SUMMARY, 'utf8'), code: r.status };
+}
+
+test('gate-verdict.ts then handshake.ts: a release fails for every way the security run did not run; a nightly only says so', () => {
+  test.setTimeout(120_000);
+  const verdict = (channel: string, dispatch: string, over: Record<string, string> = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), 'sec-verdict-'));
+    try {
+      const v = script('gate-verdict.ts', dir, {
+        RESOLVE: 'success',
+        MATRIX: '{"include":[]}',
+        LISTED_FILE: '',
+        REPORTS_DIR: join(dir, 'none'),
+        BEAMTALK_UAT_CHANNEL: channel,
+        HANDSHAKE_OUT: join(dir, 'hs'),
+        HANDSHAKE_EVENT: 'repository_dispatch',
+        HANDSHAKE_PAYLOAD: JSON.stringify(candidate(channel)),
+        SECURITY_DISPATCH: dispatch,
+        SECURITY_HTTP: dispatch === 'refused' ? '403' : '',
+        ...over,
+      });
+      const result = /^result=(.*)$/m.exec(v.out)?.[1];
+      let sent: { result?: string; stdout: string } = { stdout: '' };
+      if (existsSync(join(dir, 'hs', 'handshake.json'))) {
+        const h = script('handshake.ts', dir, { HANDSHAKE_INPUT: join(dir, 'hs', 'handshake.json'), RUN_ID: '11', RUN_CONCLUSION: result === 'success' ? 'success' : 'failure', CANDIDATE_RUN_ID: '', CANDIDATE_CONCLUSION: '', SECURITY_RECORD: '', OUT_DIR: join(dir, 'plan') });
+        const f = join(dir, 'plan', 'dispatch.json');
+        sent = { stdout: h.stdout, result: existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as { client_payload: { result: string } }).client_payload.result : undefined };
+      }
+      return { result, summary: v.summary, sent };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  for (const [state, why] of [
+    ['no-secret', 'UAT_SECURITY_DISPATCH_TOKEN is not set'],
+    ['refused', '(HTTP 403)'],
+    ['', 'failed, timed out or was cancelled'],
+  ] as const) {
+    const release = verdict('release', state);
+    expect(release.result, `release, ${state}`).toBe('failure');
+    expect(release.summary).toContain('**No security results:**');
+    expect(release.summary).toContain(why);
+    expect(release.sent.result).toBe('failure');
+    const nightly = verdict('nightly', state);
+    expect(nightly.result, `nightly, ${state}`).toBe('success');
+    expect(nightly.summary).toContain(why);
+    expect(nightly.summary).toContain('A nightly does not fail on this.');
+    expect(nightly.sent.result).toBeUndefined();
+  }
+  // Started, but no results by the time the run completed (never began, timed out, cancelled): the
+  // gate run itself passes, the answer to beamtalk is a failure.
+  const silent = verdict('release', 'started');
+  expect(silent.result).toBe('success');
+  expect(silent.summary).toContain('Its results are not part of this report');
+  expect(silent.sent.result).toBe('failure');
+  expect(silent.sent.stdout).toContain('sent none back');
+  // Edge, and a run that is not a candidate (by hand, weekly), owe none.
+  for (const r of [verdict('edge', ''), verdict('release', '', { HANDSHAKE_OUT: '' })]) {
+    expect(r.result).toBe('success');
+    expect(r.summary).not.toContain('Security tests');
+  }
+});
+
+test('gate.yml security-dispatch: the step says how it ended, and prints neither the token nor what the API answered', () => {
+  test.skip(process.platform === 'win32' || spawnSync('bash', ['-c', 'command -v jq']).status !== 0, 'needs bash and jq; the job runs on ubuntu-24.04');
+  const body = /\n {8}run: \|\n([\s\S]*)$/.exec(job('security-dispatch'))![1]!.replace(/^ {10}/gm, '');
+  const step = (token: string, gh: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'sec-dispatch-'));
+    try {
+      writeFileSync(join(dir, 'gh'), `#!/usr/bin/env bash\n${gh}\n`, { mode: 0o755 });
+      writeFileSync(join(dir, 'step.sh'), body);
+      writeFileSync(join(dir, 'out'), '');
+      const r = spawnSync('bash', ['-e', join(dir, 'step.sh')], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, GH_TOKEN: token, PAYLOAD_JSON: '{"channel":"release"}', GITHUB_OUTPUT: join(dir, 'out') } });
+      expect(r.stdout + r.stderr).not.toMatch(/tok-123|private detail/);
+      return { code: r.status, out: readFileSync(join(dir, 'out'), 'utf8') };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  expect(step('', 'exit 0')).toEqual({ code: 0, out: 'state=no-secret\n' });
+  expect(step('tok-123', 'exit 0')).toEqual({ code: 0, out: 'state=started\n' });
+  expect(step('tok-123', 'echo "gh: private detail (HTTP 403)" >&2; exit 1')).toEqual({ code: 1, out: 'state=refused\nhttp=403\n' });
+  expect(step('tok-123', 'echo "private detail: no route" >&2; exit 1')).toEqual({ code: 1, out: 'state=refused\nhttp=\n' });
 });

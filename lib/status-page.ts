@@ -101,10 +101,12 @@ export interface ChannelStatus {
   createdAt: string;
   /**
    * `success | failure | inconclusive` as handshake.yml sends it, or `unknown` when the run recorded
-   * no usable result. For a release candidate, once a security test is `blocking`, the security
-   * results recorded for its sha are folded in exactly as handshake.yml folds them (BT-5433).
+   * no usable result. For a release candidate, the security results recorded for its sha are folded
+   * in exactly as handshake.yml folds them (BT-5433): none is a `failure` (BT-7006).
    */
   result: RunResult | 'unknown';
+  /** Whether the security tests ran for this release candidate or nightly (BT-7006); unset: not looked up. */
+  security?: 'ran' | 'not run';
   version?: string;
   sha?: string;
   /** Merged leg results (one per target and OTP role); set for the grid channels. */
@@ -250,13 +252,14 @@ export function gateRunsApi(api: StatusApi): GateRunsApi {
  * A release candidate's result with its security verdict folded in, as handshake.yml does: its `tie`
  * step (scripts/handshake-security.ts) finds the record, its `plan` step (scripts/handshake.ts,
  * `planHandshake` in lib/handshake.ts) folds it in: the newest results recorded for
- * its sha since its run was created. While no security test is blocking, nothing is looked up and
- * the gate result stands; absent results are `inconclusive`, never `success`.
+ * its sha since its run was created. Absent results are a `failure` (BT-7006). A nightly's result
+ * is never changed: only whether its security tests ran is shown.
  */
-export async function foldSecurity(api: StatusApi, targets: TargetsFile, result: RunResult, sha: string, runCreatedAt: string): Promise<RunResult> {
-  if (!targets.security.test.some((t) => t.status === 'blocking')) return result;
+export async function foldSecurity(api: StatusApi, targets: TargetsFile, channel: Channel, result: RunResult | 'unknown', sha: string, runCreatedAt: string): Promise<Pick<ChannelStatus, 'result' | 'security'>> {
+  if (targets.security.test.length === 0) return { result };
   const found = await findSecurityRecord(gateRunsApi(api), sha, runCreatedAt);
-  return combineResults(result, securityGate(targets, found?.record, sha));
+  const gate = securityGate(targets, found?.record, sha);
+  return { result: channel === 'release' && result !== 'unknown' ? combineResults(result, gate) : result, security: gate.notRun ? 'not run' : 'ran' };
 }
 
 /**
@@ -290,13 +293,13 @@ export async function gatherStatus(api: StatusApi, targets: TargetsFile, repo: s
       if (hs && hs.payload.channel !== channel) continue; // the title and the payload disagree: not shown
       if (hs && (hs.result === 'skipped' || hs.result === 'superseded')) continue; // nothing was decided
       if (!hs && !legs) continue; // a skipped run: no release to test, no result
-      let result = shownResult(hs?.result, run.conclusion);
-      if (hs && channel === 'release' && result !== 'unknown') result = await foldSecurity(api, targets, result, hs.payload.sha, run.created_at);
+      const shown = shownResult(hs?.result, run.conclusion);
+      const folded = hs && channel !== 'edge' ? await foldSecurity(api, targets, channel, shown, hs.payload.sha, run.created_at) : { result: shown };
       channels[channel] = {
         channel,
         runId: run.id,
         createdAt: run.created_at,
-        result,
+        ...folded,
         version: hs?.payload.version,
         sha: hs?.payload.sha,
         ...(GRID_CHANNELS.includes(channel) ? { legs: legs ?? [] } : {}),
@@ -415,6 +418,9 @@ export function renderStatusPage(targets: TargetsFile, data: StatusData): string
     const version = ch.version === undefined ? '—' : VERSION.test(ch.version) ? code(ch.version) : '?';
     const sha = ch.sha && /^[0-9a-f]{7,40}$/.test(ch.sha) ? `[\`${ch.sha.slice(0, 7)}\`](https://github.com/jamesc/beamtalk/commit/${ch.sha})` : '—';
     out.push(`| ${c} | ${RESULT_ICON[ch.result]} ${ch.result} (${runLink(repo, ch.runId)}) | ${version} | ${sha} | ${age(ch.createdAt, now)} |`);
+  }
+  for (const c of STATUS_CHANNELS) {
+    if (data.channels[c]?.security === 'not run') out.push('', `⚠️ **No security results** for the latest ${c}: its security tests have not run${c === 'release' ? ', so it fails' : ''}.`);
   }
   out.push('');
 
