@@ -506,6 +506,13 @@ test('gate-verdict.ts then handshake.ts: a release fails for every way the secur
   expect(silent.summary).toContain('Its results are not part of this report');
   expect(silent.sent.result).toBe('failure');
   expect(silent.sent.stdout).toContain('sent none back');
+  // A failed resolve is the one cause reported: the security run was never due.
+  const unresolved = verdict('release', '', { RESOLVE: 'failure' });
+  expect(unresolved.result).toBe('failure');
+  expect(unresolved.summary).toContain('resolve: failure');
+  expect(unresolved.summary).toContain('only asked for once resolve has verified the payload');
+  expect(unresolved.summary).not.toContain('Start the private security run');
+  expect(unresolved.sent.result).toBe('failure');
   // Edge, and a run that is not a candidate (by hand, weekly), owe none.
   for (const r of [verdict('edge', ''), verdict('release', '', { HANDSHAKE_OUT: '' })]) {
     expect(r.result).toBe('success');

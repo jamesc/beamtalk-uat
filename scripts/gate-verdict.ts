@@ -92,6 +92,8 @@ const notStarted = security && securityNotStarted(security, process.env.SECURITY
 /** The report's line on the security tests: plain about having no results (BT-7006). */
 const securityLine = !security
   ? ''
+  : process.env.RESOLVE !== 'success'
+    ? '### Security tests\n**No security results:** their run is only asked for once resolve has verified the payload, and it did not.'
   : notStarted
     ? `### Security tests\n**No security results:** ${notStarted}.${channel === 'nightly' ? ' A nightly does not fail on this.' : ''}`
     : `### Security tests\nThe private run was started. Its results are not part of this report: the Handshake run reports them${channel === 'release' ? ', and sends `failure` to beamtalk while there are none' : ''}.`;

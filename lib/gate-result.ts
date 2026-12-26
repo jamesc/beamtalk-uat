@@ -332,7 +332,8 @@ export function runVerdict(i: RunInputs): RunVerdict {
   const inconclusive: string[] = [];
   if (i.resolve !== 'success') failures.push(`resolve: ${i.resolve} (the payload's assets were not verified)`);
 
-  if (i.securityNotStarted) failures.push(i.securityNotStarted);
+  // After a failed resolve the security run is never asked for: resolve is the one cause to report.
+  if (i.securityNotStarted && i.resolve === 'success') failures.push(i.securityNotStarted);
 
   const newest = new Map<string, (typeof i.found)[number]>();
   for (const f of i.found) {
