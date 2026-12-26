@@ -61,6 +61,13 @@ const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 const LISTED_RUNS = 1000;
 
 /**
+ * Runs downloaded at most, so that a target that never gets `limit` runs of its own cannot make
+ * this job read the whole list and time out. Only older runs are lost, so reaching it can hold a
+ * test back but never graduate one.
+ */
+const MAX_DOWNLOADS = 150;
+
+/**
  * Completed gate runs (edge, nightly, release), newest first, until every (test, target) has read
  * `limit` runs of its own (BT-7006, lib/graduation.ts needsRun): older edge runs are not
  * downloaded once the targets they run have theirs, and the nightlies and releases before them
@@ -74,14 +81,20 @@ function gateHistory(limit: number, targets: TargetsFile): NightlyRun[] {
   ) as RunRow[];
   const nightlies = rows.filter((r) => /^Gate · (nightly|edge|release)\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion));
   const history: NightlyRun[] = [];
+  let downloads = 0;
   for (const row of nightlies) {
     const channel = /^Gate · (nightly|edge|release)\b/.exec(row.displayTitle)![1] as RunChannel;
     if (!needsRun(targets, history, channel, limit)) continue;
+    if (++downloads > MAX_DOWNLOADS) {
+      console.log(`::warning title=graduation::stopped after ${MAX_DOWNLOADS} runs; a (test, target) with fewer than ${limit} of its own among them is held back`);
+      break;
+    }
     const dir = mkdtempSync(join(tmpdir(), `gate-${row.databaseId}-`));
     try {
       gh(['run', 'download', String(row.databaseId), '--pattern', 'gate-result-*', '--dir', dir]);
     } catch (e) {
       // Any other failure (auth, network) fails this job: a run must not drop out of the count unseen.
+      // The wording is gh's own (scripts/governance/nightlies.ts relies on it too); if gh changes it, this job goes red.
       if (!/no valid artifacts found/i.test(String((e as { stderr?: unknown }).stderr ?? '') + String((e as Error).message ?? ''))) throw e;
       // No artifacts. `success` is a skipped night (rolling release not published): not a
       // night. `failure` died before any leg reported: a red night that breaks the streak.
