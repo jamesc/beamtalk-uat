@@ -4,6 +4,6 @@
 /// OrchardSup: the root supervisor (a release needs one).
 Supervisor subclass: OrchardSup
 
-  strategy -> Symbol => #oneForOne
+  strategy -> SupervisionStrategy => #oneForOne
 
   childSpecs => #()
