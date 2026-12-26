@@ -269,7 +269,7 @@ blocking_set = "phase2"
 [[test]]
 id = "cli/build.test.ts::build -v keeps stdout empty, logging to stderr (BT-5371)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -387,7 +387,7 @@ id = "cli/fmt-corpus.test.ts::fmt on a realistic corpus keeps every comment and 
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.7.0-edge+46470d6: fmt rewrites #+ as #'+' (every other step green) (BT-5781).
+# Was red on 0.7.0-edge+46470d6: fmt rewrites #+ as #'+' (every other step green) (BT-5781, Done).
 issues = ["BT-5781"]
 
 [[test]]
@@ -441,7 +441,7 @@ blocking_set = "phase2"
 [[test]]
 id = "cli/lint.test.ts::lint --format json -v keeps stdout machine-readable (BT-5371)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -527,7 +527,7 @@ blocking_set = "phase2"
 [[test]]
 id = "cli/new.test.ts::a scaffolded application passes its own build and tests (BT-5370)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5370 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5370 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -599,7 +599,7 @@ blocking_set = "phase2"
 [[test]]
 id = "cli/type-coverage.test.ts::type-coverage --format json -v keeps stdout machine-readable (BT-5371)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -646,9 +646,9 @@ status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
-# Red on windows-x86_64 (incubating there) until https://linear.app/beamtalk/issue/BT-5376 ships:
-# `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
-# decision (2026-11-30, see BT-5305).
+# Was red on windows-x86_64, and incubating there (owner decision 2026-11-30, see BT-5305), until
+# https://linear.app/beamtalk/issue/BT-5376 shipped (Done): `run .` and `beamtalk-mcp --start` did
+# not return to a caller that pipes their output.
 issues = ["BT-5661"]
 
 [[test]]
@@ -680,9 +680,9 @@ id = "journeys/j6-interim.test.ts::mcp_evaluate: the evaluate tool runs an expre
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on windows-x86_64 (incubating there) until https://linear.app/beamtalk/issue/BT-5376 ships:
-# `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
-# decision (2026-11-30, see BT-5305).
+# Was red on windows-x86_64, and incubating there (owner decision 2026-11-30, see BT-5305), until
+# https://linear.app/beamtalk/issue/BT-5376 shipped (Done): `run .` and `beamtalk-mcp --start` did
+# not return to a caller that pipes their output.
 issues = ["BT-5651"]
 
 [[test]]
@@ -690,17 +690,16 @@ id = "journeys/j6-interim.test.ts::mcp_project_eval: the workspace loaded the pr
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on windows-x86_64 (incubating there) until https://linear.app/beamtalk/issue/BT-5376 ships:
-# `run .` and `beamtalk-mcp --start` do not return to a caller that pipes their output. Owner
-# decision (2026-11-30, see BT-5305).
+# Was red on windows-x86_64, and incubating there (owner decision 2026-11-30, see BT-5305), until
+# https://linear.app/beamtalk/issue/BT-5376 shipped (Done): `run .` and `beamtalk-mcp --start` did
+# not return to a caller that pipes their output.
 issues = ["BT-5651"]
 
 [[test]]
 id = "journeys/j1-install.test.ts::J1: install.sh installs the candidate, doctor is healthy, --uninstall removes it"
 status = "blocking"
-# Red against `latest` (v0.6.0) until https://linear.app/beamtalk/issue/BT-5375 ships: the tagged
-# release has no install.sh asset (404). Green against edge on Linux. Incubating by owner decision
-# (2026-11-30, see BT-5305).
+# Was red against v0.6.0, and incubating by owner decision (2026-11-30, see BT-5305), until
+# https://linear.app/beamtalk/issue/BT-5375 shipped (Done): that release had no install.sh asset (404).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 blocking_set = "phase2"
@@ -716,7 +715,7 @@ blocking_set = "phase2"
 [[test]]
 id = "journeys/j1-install.test.ts::J1: the documented OTP install provides a supported erl"
 status = "blocking"
-# Incubating: the documented OTP install (builds.hex.pm prebuilt on Linux, BT-6428 / brew / erlang.org
+# Was incubating at first: the documented OTP install (builds.hex.pm prebuilt on Linux, BT-6428 / brew / erlang.org
 # installer / asdf on Intel macOS) cannot be verified from the development sandbox. gate.yml installs asdf
 # on Intel macOS as asdf-vm.com documents it (BT-5450, BT-5876). The test also checks the erl on PATH is
 # the documented install's. The docs now select the version and put the install's bin (the prebuilt
@@ -778,8 +777,8 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6116: --upgrade-from names the output being replaced (BT-5134); in-repo cli_release.rs counterpart"]
 
-# Red on windows-x86_64 (incubating there) until BT-5381: the epmd the release started
-# runs from <deploy>\erts-*\bin and locks the directory, so the in-place 1.1 release fails.
+# Was red on windows-x86_64, and incubating there, until BT-5381 (Done): the epmd the release started
+# ran from <deploy>\erts-*\bin and locked the directory, so the in-place 1.1 release failed.
 [[test]]
 id = "journeys/j4-releases.test.ts::restart upgrade: stop 1.0, start 1.1 in place, and the node answers"
 status = "blocking"
@@ -789,9 +788,8 @@ blocking_set = "phase2"
 blocking_set_targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 
 # BT-5406's permanent regression test (rule 4), found while developing BT-5319: `ping`
-# answers before the release's own classes are loaded. Red until BT-5406 ships. A J4 test, so
-# a phase-2 member on linux and macOS (tests/harness/blocking-set.test.ts): incubating with its
-# Bug linked, as the rule allows.
+# answered before the release's own classes were loaded. Was red until BT-5406 shipped (Done). A J4
+# test, so a phase-2 member on linux and macOS (tests/harness/blocking-set.test.ts).
 [[test]]
 id = "journeys/j4-releases.test.ts::once ping answers, rpc reaches the release's own classes (BT-5406)"
 status = "blocking"
@@ -958,8 +956,8 @@ id = "journeys/j5-cluster.test.ts::J5: two farm_cluster releases: connect, named
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5406 (BT-5408 is the same window): `rpc` to the release's own class answers
-# "Unknown class" for about 0.7 s after the first pong. It is a soft check after each node
+# Was red until BT-5406 (BT-5408 is the same window; both Done): `rpc` to the release's own class
+# answered "Unknown class" for about 0.7 s after the first pong. It is a soft check after each node
 # starts, so the cluster steps still run and report.
 issues = ["BT-5696", "BT-6259", "BT-6593"]
 
@@ -1079,7 +1077,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/check.test.ts::check -v keeps stdout empty, logging to stderr (BT-5371)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5371"]
@@ -1264,7 +1262,7 @@ status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
-# BT-5721. Red on 0.8.0-edge+cacdfb7: the dependency's native beam is staged into the project's app ebin (BT-5784).
+# BT-5721. Was red on 0.8.0-edge+cacdfb7: the dependency's native beam is staged into the project's app ebin (BT-5784, Done).
 [[test]]
 id = "cli/release.test.ts::release stages the project's and a path dependency's native modules and priv/ files into their own apps, in the release and its tarball (BT-5072)"
 status = "blocking"
@@ -1272,7 +1270,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5784", "BT-6828"]
 
-# BT-5721. Red on 0.8.0-edge+cacdfb7: the tarball has no bin/ launcher (BT-5783).
+# BT-5721. Was red on 0.8.0-edge+cacdfb7: the tarball has no bin/ launcher (BT-5783, Done).
 [[test]]
 id = "cli/release.test.ts::the release tarball, unpacked into a fresh directory, starts and answers its own and its dependency's native and priv calls over rpc (BT-5072)"
 status = "blocking"
@@ -1447,7 +1445,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list --format json -v keeps stdout machine-readable (BT-5371)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5680"]
@@ -1480,7 +1478,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/workspace/list.test.ts::workspace list rejects an unknown --status with exit 2 like any other usage error (BT-5395)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5395 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5395 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5395"]
@@ -1513,7 +1511,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/workspace/logs.test.ts::workspace logs --level error drops lower-severity lines without --log-format (BT-5392)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5392 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5392 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5392"]
@@ -1666,7 +1664,7 @@ id = "journeys/j10-workspaces.test.ts::J10: a named workspace across shells, fro
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5401 (a crashed workspace reads the same as a stopped one). BT-5397 was the
+# Was red until BT-5401 (Done; a crashed workspace read the same as a stopped one). BT-5397 was the
 # contract: shared bindings are `Workspace bind:as:`, `:=` is session-local (ADR 0081).
 issues = ["BT-5702", "BT-5752", "BT-6202"]
 
@@ -1675,7 +1673,7 @@ id = "journeys/j10-workspaces.test.ts::J10: workspace create works straight afte
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5398: stop returns before the node is gone, so an immediate create fails.
+# Was red until BT-5398 (Done): stop returned before the node was gone, so an immediate create failed.
 issues = ["BT-5398"]
 
 # ── J2 escript step (BT-5318, ADR 0099) ───────────────────────────────────
@@ -1768,7 +1766,7 @@ id = "journeys/j6-live-dev.test.ts::J6: an agent evaluates, saves a method, test
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Expected red on windows-x86_64 until BT-5376: `beamtalk-mcp --start` does not return to a
+# Was red on windows-x86_64 until BT-5376 (Done): `beamtalk-mcp --start` did not return to a
 # caller that pipes its output (as for j6-interim's MCP tests).
 issues = ["BT-5664"]
 
@@ -1777,7 +1775,7 @@ id = "journeys/j6-live-dev.test.ts::J6: the MCP test tool returns its results as
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5410: `test` puts its JSON in the text content only.
+# Was red until BT-5410 (Done): `test` put its JSON in the text content only.
 issues = ["BT-5410", "BT-5665"]
 
 [[test]]
@@ -1785,7 +1783,7 @@ id = "journeys/j6-live-dev.test.ts::J6: MCP test on a test file that does not ex
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5412: a missing test file answers a green run of 0 tests.
+# Was red until BT-5412 (Done): a missing test file answered a green run of 0 tests.
 issues = ["BT-5412", "BT-5666"]
 
 [[test]]
@@ -1805,7 +1803,7 @@ id = "journeys/j6-live-dev.test.ts::J6: the LSP exits on the exit notification a
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5413: it exits only when its stdin closes.
+# Was red until BT-5413 (Done): it exited only when its stdin closed.
 issues = ["BT-5413"]
 
 # BT-5722 (MCP tools): a contract test per tool; every test lands incubating.
@@ -1829,7 +1827,7 @@ id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: the precheck_method error for
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5882: the error is a raw Erlang term.
+# Was red until BT-5882 (Done): the error was a raw Erlang term.
 issues = ["BT-5882"]
 
 [[test]]
@@ -1837,7 +1835,7 @@ id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: the reload_class error for a 
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5882: the error is a raw Erlang term.
+# Was red until BT-5882 (Done): the error was a raw Erlang term.
 issues = ["BT-5882"]
 
 [[test]]
@@ -1883,7 +1881,7 @@ id = "journeys/j6-sessions.test.ts::J6 sessions: 50 MCP sessions opened and clos
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5884: every closed MCP session stays registered in the workspace.
+# Was red until BT-5884 (Done): every closed MCP session stayed registered in the workspace.
 issues = ["BT-5884"]
 
 [[test]]
@@ -1906,7 +1904,7 @@ id = "journeys/j6-repl-commands.test.ts::J6 REPL commands: an unknown :command s
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5883: an unknown command is reported as a parse error.
+# Was red until BT-5883 (Done): an unknown command was reported as a parse error.
 issues = ["BT-5883", "BT-5967"]
 
 [[test]]
@@ -2035,7 +2033,7 @@ id = "editors/lsp.test.ts::LSP: rename of a selector edits its definition, the o
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
-# red until BT-5879: the rename skips the override and the sends
+# Was red until BT-5879 (Done): the rename skipped the override and the sends
 issues = ["BT-5879"]
 
 [[test]]
@@ -2043,7 +2041,7 @@ id = "editors/lsp.test.ts::LSP: rename of a protocol named in uses: clauses edit
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
-# red until BT-5881: build does not find a protocol in another file
+# Was red until BT-5881 (Done): build did not find a protocol in another file
 issues = ["BT-5881"]
 
 [[test]]
@@ -2057,7 +2055,7 @@ id = "editors/lsp.test.ts::LSP: rangeFormatting over one method leaves every lin
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
-# red until BT-5880: a range edit reformats lines outside the range
+# Was red until BT-5880 (Done): a range edit reformatted lines outside the range
 issues = ["BT-5880"]
 
 [[test]]
@@ -2114,7 +2112,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/deps/add.test.ts::deps add refuses a name that differs from the package's own name and writes nothing (BT-5399)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5399 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5399 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5399"]
@@ -2239,7 +2237,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/generate/stubs.test.ts::generate stubs -v keeps stdout empty, logging to stderr (BT-5371)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5371"]
@@ -2313,7 +2311,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/registry/site.test.ts::registry site on a directory that is not an index exits 1 with the reason on stderr and writes nothing (BT-5400)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5400 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5400 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5400"]
@@ -2357,7 +2355,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/test.test.ts::test -v keeps tracing off stdout, which carries only the report (BT-5371)"
 status = "blocking"
-# Red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 ships.
+# Was red against the released toolchain until https://linear.app/beamtalk/issue/BT-5371 shipped (Done).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5371"]
@@ -2416,7 +2414,7 @@ status = "incubating"
 status_by_target = { macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5421: the IDE compiles a class-side edit onto the instance side.
+# Was red until BT-5421 (Done): the IDE compiled a class-side edit onto the instance side.
 issues = ["BT-5652"]
 
 [[test.exclude]]
@@ -2429,7 +2427,7 @@ status = "incubating"
 status_by_target = { macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red until BT-5422: bin/server reads metadata.json, which names the node ~2s after `run .` returns.
+# Was red until BT-5422 (Done): bin/server read metadata.json, which named the node ~2s after `run .` returned.
 issues = ["BT-5422"]
 
 [[test.exclude]]
@@ -2443,7 +2441,7 @@ status = "incubating"
 targets = ["linux-x86_64"]
 otp = ["min", "max"]
 
-# BT-5721. Red on 0.8.0-edge+cacdfb7: no warning without -v, and two per key with it (BT-5785).
+# BT-5721. Was red on 0.8.0-edge+cacdfb7: no warning without -v, and two per key with it (BT-5785, Done).
 [[test]]
 id = "journeys/dependencies.test.ts::a path dependency whose manifest has unknown keys builds, with one warning per key naming the dependency's manifest"
 status = "blocking"
@@ -2466,7 +2464,7 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5897"]
 
-# BT-5721. Red on 0.8.0-edge+cacdfb7: the build is silent and the dependency's class wins at runtime (BT-5786).
+# BT-5721. Was red on 0.8.0-edge+cacdfb7: the build is silent and the dependency's class wins at runtime (BT-5786, Done).
 [[test]]
 id = "journeys/dependencies.test.ts::a dependency class with the same name as a project class is a named clash, never a silent override"
 status = "blocking"
@@ -2522,7 +2520,7 @@ status = "blocking"
 isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: the consumer builds the outside package (BT-5402).
+# Was red on 0.6.0-edge+4ca00b3: the consumer builds the outside package (BT-5402, Done).
 issues = ["BT-5402"]
 
 [[test]]
@@ -2532,7 +2530,7 @@ isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-5403 regression: deps add must apply build's package-name check"]
-# Red on 0.6.0-edge+4ca00b3: deps add accepts it, build then fails (BT-5403).
+# Was red on 0.6.0-edge+4ca00b3: deps add accepts it, build then fails (BT-5403, Done).
 issues = ["BT-5403"]
 
 [[test]]
@@ -2587,7 +2585,7 @@ status = "blocking"
 isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: only --rev is checked; tags and branches reach git (BT-5405).
+# Was red on 0.6.0-edge+4ca00b3: only --rev is checked; tags and branches reach git (BT-5405, Done).
 issues = ["BT-5405"]
 
 # ── User-level perf (BT-5321): tests/bench/perf.test.ts, one per benchmark ──
@@ -2728,8 +2726,8 @@ id = "adversarial/signals.test.ts::SIGTERM during an MCP flush: the source file 
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red (intermittently: it depends where the SIGTERM lands) on 0.6.0-edge+4ca00b3: an interrupted
-# flush can leave <file>.bt-staging.*.tmp in src/ (BT-5409).
+# Was red (intermittently: it depends where the SIGTERM lands) on 0.6.0-edge+4ca00b3: an interrupted
+# flush could leave <file>.bt-staging.*.tmp in src/ (BT-5409, Done).
 issues = ["BT-5409", "BT-5878", "BT-6026", "BT-6282", "BT-6348", "BT-6379"]
 
 [[test]]
@@ -2797,8 +2795,8 @@ targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6129: a transitive native git dep stays on its locked commit after _build is removed"]
 
-# BT-5411's permanent regression test (rule 4): PATH precedence. Red on 0.6.0-edge+4ca00b3 when
-# another beamtalk is first on PATH (the test puts a decoy there).
+# BT-5411's permanent regression test (rule 4): PATH precedence. Was red on 0.6.0-edge+4ca00b3 when
+# another beamtalk was first on PATH (the test puts a decoy there); BT-5411 is Done.
 [[test]]
 id = "adversarial/injection.test.ts::beamtalk-mcp --start runs its own bundle's beamtalk, not one earlier on PATH (BT-5411)"
 status = "blocking"
@@ -2821,7 +2819,7 @@ id = "adversarial/concurrency.test.ts::five MCP sessions save_method one class a
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: ~1 in 4 concurrent saves fail "not_purged" and are lost (BT-5415).
+# Was red on 0.6.0-edge+4ca00b3: ~1 in 4 concurrent saves fail "not_purged" and are lost (BT-5415, Done).
 issues = ["BT-5651"]
 
 [[test]]
@@ -2829,7 +2827,7 @@ id = "adversarial/exhaustion.test.ts::100 MB to Transcript: a bounded, explained
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: no bound or notice; it answers done (BT-5418).
+# Was red on 0.6.0-edge+4ca00b3: no bound or notice; it answers done (BT-5418, Done).
 issues = ["BT-5651"]
 
 [[test]]
@@ -2843,7 +2841,7 @@ id = "adversarial/exhaustion.test.ts::recursion 100 million deep: a bounded, exp
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: no heap or depth limit; ~2.4 GB RSS (BT-5418).
+# Was red on 0.6.0-edge+4ca00b3: no heap or depth limit; ~2.4 GB RSS (BT-5418, Done).
 issues = ["BT-5651"]
 
 [[test]]
@@ -2852,7 +2850,7 @@ status = "blocking"
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: structured, but no hint (BT-5416).
+# Was red on 0.6.0-edge+4ca00b3: structured, but no hint (BT-5416, Done).
 issues = ["BT-5416"]
 
 [[test]]
@@ -2861,7 +2859,7 @@ status = "blocking"
 fast = true
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: build keeps the corrupt .beam (BT-5417).
+# Was red on 0.6.0-edge+4ca00b3: build keeps the corrupt .beam (BT-5417, Done).
 issues = ["BT-5417"]
 
 [[test]]
@@ -2869,8 +2867,8 @@ id = "adversarial/exhaustion.test.ts::a corrupt workspace metadata.json: list wa
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.7.0-edge+46470d6: `workspace list` says "No workspaces found." without a word about the
-# corrupt metadata.json (BT-5787); status and run . behave as pinned.
+# Was red on 0.7.0-edge+46470d6: `workspace list` said "No workspaces found." without a word about the
+# corrupt metadata.json (BT-5787, Done); status and run . behaved as pinned.
 issues = ["BT-5787"]
 
 [[test]]
@@ -2888,7 +2886,7 @@ status = "blocking"
 isolated = "adv"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.6.0-edge+4ca00b3: a garbage cached entry: no recovery and no hint (BT-5416).
+# Was red on 0.6.0-edge+4ca00b3: a garbage cached entry: no recovery and no hint (BT-5416, Done).
 issues = ["BT-5416"]
 
 # Hostile source input (BT-5719): 20,000-deep nesting of each construct, an unterminated string,
@@ -2898,7 +2896,7 @@ id = "adversarial/hostile-source.test.ts::20,000 nested ( ): build, check and li
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779).
+# Was red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779, Done).
 issues = ["BT-5779"]
 
 [[test]]
@@ -2906,7 +2904,7 @@ id = "adversarial/hostile-source.test.ts::20,000 nested [ ] blocks: build, check
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779).
+# Was red on 0.7.0-edge+46470d6: build does not finish in 60 s, a diagnostic cascade quadratic in depth (BT-5779, Done).
 issues = ["BT-5779"]
 
 [[test]]
@@ -2944,7 +2942,7 @@ id = "adversarial/hostile-source.test.ts::MCP load_file and evaluate on deeply n
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.7.0-edge+46470d6: evaluate of over ~5 KB drops the REPL WebSocket, unexplained (BT-5780).
+# Was red on 0.7.0-edge+46470d6: evaluate of over ~5 KB drops the REPL WebSocket, unexplained (BT-5780, Done).
 issues = ["BT-5780"]
 
 [[test]]
@@ -2958,7 +2956,7 @@ id = "adversarial/hostile-source.test.ts::a /* on line 3: build reports one erro
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.7.0-edge+46470d6: the LSP outline loses every method after the /* (BT-5782).
+# Was red on 0.7.0-edge+46470d6: the LSP outline loses every method after the /* (BT-5782, Done).
 issues = ["BT-5782"]
 
 # ── Private security tests (BT-5320, ADR 0154 § 7) ──────────────────────────────
