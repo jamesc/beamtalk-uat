@@ -498,7 +498,8 @@ If a rolling pre-release (`edge`/`nightly`) is not published yet, the leg is
   that uses the *real* clients, as ADR § 4 asks: the official MCP SDK (`lib/mcp.ts`) and
   `vscode-jsonrpc` (`lib/lsp.ts`), plus an interactive terminal (`lib/repl.ts`: a pty, or
   ConPTY on Windows). Keep those libraries out of every other test. j6-interim stays until
-  the J6 tests graduate (owner decision).
+  the J6 tests and `j6-framing` graduate (owner decision). `j6-framing` (BT-5414) then remains
+  as the hand-rolled framing check, and has j6-interim's checks of the LSP results' structure.
 - A red caused by a toolchain bug stays red: file the Bug, mark that one test
   `incubating` in `targets.toml` with the issue linked (see BT-5370, BT-5371), and leave the
   assertion alone.
