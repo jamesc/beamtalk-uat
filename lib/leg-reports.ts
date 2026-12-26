@@ -14,7 +14,7 @@
  */
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TargetName } from '../schemas/index.ts';
+import { TargetName, type Channel } from '../schemas/index.ts';
 import { collectResults, evaluateLeg, LegResultFile, type GateResult, type PlannedLeg, type PlaywrightReport, type RunInputs } from './gate-result.ts';
 import { parsePlaywrightReport } from './untrusted.ts';
 import type { Trusted } from './provenance.ts';
@@ -62,6 +62,8 @@ export interface LoadOptions {
   /** The test directories the legs ran and the id prefixes they never run (as gate-result.ts). */
   dirs?: string[];
   exclude?: string[];
+  /** The run's channel (evaluateLeg's `channel`). */
+  channel?: Channel;
   warn?: (m: string) => void;
   /**
    * BT-5650: when set, a report is read only if its sha256 is the one the leg's trusted step
@@ -125,6 +127,7 @@ export function loadLegReports(dir: string, o: LoadOptions): EvaluatedLeg[] {
       complete: (leg.grep ?? '') === '' && (leg.shards ?? 1) === 1,
       dirs: o.dirs,
       exclude: o.exclude,
+      channel: o.channel,
     });
     out.push({ leg, attempt: id.attempt, result, ran: collectResults(report).length });
   }

@@ -246,6 +246,16 @@ test('targets.toml: adding an exclude, narrowing otp or targets, leaving the blo
   expect(tt(TOML.replace('fast = true\n', ''))).toEqual(['targets-removed-fast']);
 });
 
+test("targets.toml: adding or narrowing a test's channels fires; widening it does not (BT-7006)", () => {
+  const C = 'id = "cli/c.test.ts::c"\nstatus = "incubating"\n';
+  const withC = (channels: string) => TOML.replace(C, `${C}channels = ${channels}\n`);
+  expect(tt(withC('["nightly", "release"]'))).toEqual(['targets-changed-channels']);
+  const from = (base: string, head: string) => [...new Set(fixture({ 'targets.toml': base }, { 'targets.toml': head }))];
+  expect(from(withC('["nightly", "release"]'), withC('["release"]'))).toEqual(['targets-changed-channels']);
+  expect(from(withC('["nightly", "release"]'), withC('["edge", "nightly", "release"]'))).toEqual([]);
+  expect(from(withC('["nightly", "release"]'), TOML)).toEqual([]);
+});
+
 test('targets.toml: removing a leg, or changing its channels, cadences or grep, fires; removing a blocking entry fires', () => {
   expect(tt(TOML.replace('[[leg]]\ntarget = "linux-x86_64"\notp = "max"\nchannels = ["nightly", "release"]\ngrep = "@max-otp"\n', ''))).toEqual(['targets-removed-leg']);
   expect(tt(TOML.replace('channels = ["edge", "nightly", "release"]', 'channels = ["edge", "nightly"]'))).toEqual(['targets-changed-channels']);

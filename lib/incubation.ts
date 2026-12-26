@@ -8,7 +8,8 @@
  * done by scripts/governance/check-incubation.ts.
  */
 import type { NightlyOutcome } from '../scripts/governance/linked-issues.ts';
-import { statusOn, type TargetsFile } from './targets.ts';
+import { isGatedTarget } from './bench.ts';
+import { inIsolatedSuite, statusOn, type TargetsFile } from './targets.ts';
 
 export const INCUBATION_CEILING_DAYS = 14;
 
@@ -56,6 +57,15 @@ export interface IncubationInput {
   nightly?: ReadonlyMap<string, ReadonlyMap<string, NightlyOutcome>>;
 }
 
+type Entry = TargetsFile['test'][number];
+
+/**
+ * Whether `t` is report-only by design on `target` (owner decision 2026-12-26, BT-7006): a perf test
+ * on a target whose gate can never fail (lib/bench.ts `GATED_TARGETS`). It has no green there to
+ * graduate on, so the ceiling does not count that target. It still counts the test on every other.
+ */
+export const reportOnlyByDesign = (t: Entry, target: Entry['targets'][number]): boolean => inIsolatedSuite(t, 'perf') && !isGatedTarget(target);
+
 const later = (a: string, b: string) => (a > b ? a : b);
 
 /**
@@ -67,8 +77,8 @@ export function incubationProblems(i: IncubationInput): string[] {
   const entries = [
     ...i.targets.test
       .filter((t) => t.status !== 'advisory' && t.targets.some((x) => statusOn(t, x) === 'incubating'))
-      .map((t) => ({ id: t.id, issues: t.issues, red: t.targets.filter((x) => statusOn(t, x) === 'incubating' && i.nightly?.get(t.id)?.get(x) === 'red') })),
-    ...i.targets.security.test.filter((t) => t.status === 'incubating').map((t) => ({ id: t.id, issues: t.issues, red: [] as string[] })),
+      .map((t) => ({ id: t.id, issues: t.issues, clock: t.targets.some((x) => statusOn(t, x) === 'incubating' && !reportOnlyByDesign(t, x)), red: t.targets.filter((x) => statusOn(t, x) === 'incubating' && i.nightly?.get(t.id)?.get(x) === 'red') })),
+    ...i.targets.security.test.filter((t) => t.status === 'incubating').map((t) => ({ id: t.id, issues: t.issues, clock: true, red: [] as string[] })),
   ];
   for (const e of entries) {
     const facts = e.issues.map((n) => i.issues.get(n));
@@ -79,6 +89,7 @@ export function incubationProblems(i: IncubationInput): string[] {
       const links = e.issues.length === 0 ? 'links no issue' : `links no open issue (${e.issues.map((n) => `${n} ${i.issues.get(n) ? 'closed' : 'not found'}`).join(', ')})`;
       out.push(`${e.id}: red on ${e.red.join(', ')} in the latest nightly and ${links}; link the open Bug that keeps it red`);
     }
+    if (!e.clock) continue; // incubating only where it is report-only by design
     // The clock: since it landed (never before the check did), or since its last linked issue closed.
     let since = later(i.landed.get(e.id) ?? CEILING_STARTS, CEILING_STARTS);
     for (const f of facts) if (f && !f.open && f.closedOn) since = later(since, f.closedOn);

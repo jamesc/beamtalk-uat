@@ -1021,11 +1021,13 @@ notes = ["HTTPS_PROXY (and every other proxy variable) at a dead port: build --f
 # ── Post-promotion (BT-5314, ADR 0154 § 10) ──────────────────────────────────
 # J1 unflagged: runs ONLY in post-promotion.yml (the `promotion` Playwright project), after
 # beamtalk's promote.yml made a release `latest`. Not a gate test: it never runs on a gate
-# leg, so it never graduates, and a red here files a priority-2 Bug (triage.yml).
+# leg, so it has no run to graduate on and is `advisory`. A red here still fails the
+# post-promotion run and files a priority-2 Bug (triage.yml).
 
 [[test]]
 id = "promotion/j1-unflagged.test.ts::J1 unflagged: the plain installer installs the promoted release"
-status = "incubating"
+status = "advisory"
+advisory = "ADR 0154 § 10: it runs after the promotion and blocks nothing, the release is out (owner decision 2026-12-26, BT-7006)"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -1931,7 +1933,8 @@ issues = ["BT-5970"]
 # ── Editors (ADR 0154 § 6, BT-5323) ────────────────────────────────────────
 # The candidate .vsix in a real VS Code. Needs a .vsix among the release assets: a channel that
 # must publish one (`[editors] vsix_required`) and did not is red (BT-5723); a channel that
-# publishes none skips the test with that reason (it is never a vacuous pass). Tauri
+# publishes none skips the test with that reason (it is never a vacuous pass). `channels`: edge
+# publishes none, so an edge run does not count it (owner decision 2026-12-26, BT-7006). Tauri
 # desktop is out of scope; macos-x86_64 is not part of the editors matrix.
 
 [[test]]
@@ -1939,6 +1942,7 @@ id = "editors/vsix.test.ts::the candidate .vsix, installed in VS Code, gets a di
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "windows-x86_64"]
 otp = ["min", "max"]
+channels = ["nightly", "release"]
 
 # BT-5722 (error hygiene): every failing command names what is wrong and leaks no raw Erlang or Rust shapes.
 
@@ -2396,6 +2400,8 @@ otp = ["min", "max"]
 # the installed bundle, driven in a browser. A channel that must publish the target's IDE archive
 # (`ide_required`) and did not is red (BT-5723); one with no IDE archive (edge) or no image
 # (nightly, a selector run) skips with that reason. Every new test lands incubating (BT-5314).
+# `channels`: J7 belongs to nightly and release runs; edge publishes no IDE, so an edge run does
+# not count these tests (owner decision 2026-12-26, BT-7006).
 
 [[test]]
 id = "journeys/j7-liveview.test.ts::J7: the published IDE archive attaches to a workspace of the same release; eval, the System Browser and a method edited in the IDE are live in the workspace"
@@ -2403,6 +2409,7 @@ status = "incubating"
 status_by_target = { macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+channels = ["nightly", "release"]
 
 [[test.exclude]]
 target = "windows-x86_64"
@@ -2414,6 +2421,7 @@ status = "incubating"
 status_by_target = { macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+channels = ["nightly", "release"]
 # Was red until BT-5421 (Done): the IDE compiled a class-side edit onto the instance side.
 issues = ["BT-5652"]
 
@@ -2427,6 +2435,7 @@ status = "incubating"
 status_by_target = { macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+channels = ["nightly", "release"]
 # Was red until BT-5422 (Done): bin/server read metadata.json, which named the node ~2s after `run .` returned.
 issues = ["BT-5422"]
 
@@ -2440,6 +2449,7 @@ status = "incubating"
 # The candidate image runs on a Linux host only (--network host): the Linux variant of J7.
 targets = ["linux-x86_64"]
 otp = ["min", "max"]
+channels = ["nightly", "release"]
 
 # BT-5721. Was red on 0.8.0-edge+cacdfb7: no warning without -v, and two per key with it (BT-5785, Done).
 [[test]]

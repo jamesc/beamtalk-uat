@@ -4,9 +4,10 @@
 // The 14-day incubation ceiling, "a red incubating test links an open issue" and the per-candidate
 // tally (BT-5718). Hermetic: no Linear, no git, no network.
 import { expect, test } from '@playwright/test';
+import { isGatedTarget } from '../../lib/bench.ts';
 import { renderTally, tallyGate } from '../../lib/gate-tally.ts';
 import type { GateResult } from '../../lib/gate-result.ts';
-import { CEILING_STARTS, incubationProblems, INCUBATION_CEILING_DAYS, landedDates, type IssueFact } from '../../lib/incubation.ts';
+import { CEILING_STARTS, incubationProblems, INCUBATION_CEILING_DAYS, landedDates, reportOnlyByDesign, type IssueFact } from '../../lib/incubation.ts';
 import { parseTargets } from '../../lib/targets.ts';
 
 const TOML = `
@@ -119,4 +120,27 @@ test('the tally counts blocking, incubating-green and incubating-red once per (t
   const md = renderTally(t);
   expect(md).toContain('| incubating | 1 | 1 |');
   expect(md).toContain('smoke/a.test.ts::plain on linux-x86_64 (no linked issue)');
+});
+
+test('the ceiling skips a perf test only where it is report-only by design (owner decision 2026-12-26, BT-7006)', () => {
+  const perf = (over: string) =>
+    parseTargets(
+      TOML.split('[[test]]')[0]!
+        .replace('[targets.macos-arm64]', '[targets.windows-x86_64]\nrunner = "windows-2022"\nrequired = []\n[targets.macos-x86_64]\nrunner = "macos-15-intel"\nrequired = []\n[targets.macos-arm64]') +
+        `[[test]]\nid = "bench/perf.test.ts::a benchmark"\ntargets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]\notp = ["min", "max"]\n${over}\n`,
+    );
+  const now = new Date(Date.parse(`${CEILING_STARTS}T00:00:00Z`) + (INCUBATION_CEILING_DAYS + 1) * 86400000);
+  const over = (t: ReturnType<typeof parseTargets>, nightly?: Parameters<typeof incubationProblems>[0]['nightly']) => incubationProblems({ targets: t, now, landed: new Map(), issues: new Map(), nightly });
+  const graduated = perf('status = "incubating"\nstatus_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }');
+  expect(over(graduated)).toEqual([]);
+  // Still incubating on a target that gates: over the ceiling there.
+  expect(over(perf('status = "incubating"\nstatus_by_target = { linux-x86_64 = "blocking" }')).join()).toContain('over the 14-day ceiling');
+  // Another test incubating on the same two targets is over it: the exemption is perf's.
+  const other = { ...graduated, test: graduated.test.map((e) => ({ ...e, id: 'smoke/a.test.ts::not perf' })) };
+  expect(over(other).join()).toContain('smoke/a.test.ts::not perf: incubating for');
+  // The exemption is of the clock only: a red there still needs its open Bug.
+  expect(over(graduated, new Map([['bench/perf.test.ts::a benchmark', new Map([['windows-x86_64', 'red' as const]])]])).join()).toContain('red on windows-x86_64');
+  // It follows the perf gate's own list of targets, not one of its own.
+  const t = graduated.test[0]!;
+  for (const x of t.targets) expect(reportOnlyByDesign(t, x), x).toBe(!isGatedTarget(x));
 });
