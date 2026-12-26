@@ -9,12 +9,11 @@
  *
  * The report job does not take a perf job's word for its gate. It recomputes every
  * statistic and the gate from the raw samples (lib/bench.ts verifyRecord), against its own
- * checkout's bench/thresholds.toml and the runner class perf.yml declares, with the
- * multiplier override ignored (CI). A breach it finds is a red of that benchmark's test
+ * checkout's bench/thresholds.toml. A breach it finds is a red of that benchmark's test
  * (class `performance`) whatever the perf job reported, and counts like any red: it fails
  * the verdict only if the test is `blocking` on that leg (it graduated there).
  */
-import { BENCHMARKS, fmt, MEASURED_RUNS, resolveMultiplier, verifyRecord } from './bench.ts';
+import { BENCHMARKS, fmt, MEASURED_RUNS, verifyRecord } from './bench.ts';
 import { FAILURE_CLASS_ANNOTATION } from './classify.ts';
 import { evaluateLeg, renderLeg, type GateResult, type PlaywrightReport } from './gate-result.ts';
 import type { MatrixLeg } from './resolve.ts';
@@ -151,7 +150,8 @@ export interface PerfReport {
    * `fail` iff a leg fails: a blocking perf test red (a breach included) or not run, an
    * unlisted test, or a record error where a perf test is blocking. `inconclusive` when no
    * leg fails but a leg where a perf test is blocking left no report or a report with global
-   * errors (the runner, not the toolchain: as a gate leg with no result, ADR § 10).
+   * errors (the runner, not the toolchain: as a gate leg with no result, ADR § 10), or where a
+   * blocking perf test passed with no ratio to judge.
    */
   verdict: 'pass' | 'fail' | 'inconclusive';
   /** Every leg reported every benchmark, with no errors. */
@@ -177,8 +177,6 @@ export function buildPerfReport(inputs: PerfLegInput[], targets: TargetsFile, th
   const decided: Array<Record<string, string>> = [];
   let complete = true;
   const inconclusiveLegs = new Set<number>();
-  // The trusted multiplier: from the thresholds file for perf.yml's runner class; CI, so no override.
-  const multiplier = resolveMultiplier(thresholds, CI_RUNNER_CLASS, { CI: 'true' });
 
   for (const input of inputs) {
     const identity = { target: input.leg.target, otp: input.leg.otp_role };
@@ -214,7 +212,7 @@ export function buildPerfReport(inputs: PerfLegInput[], targets: TargetsFile, th
       let row: PerfRow;
       try {
         if (text.length > MAX_FILE) throw new Error('larger than the limit');
-        const v = verifyRecord(JSON.parse(text), { target: identity.target, runnerClass: CI_RUNNER_CLASS, thresholds, multiplier });
+        const v = verifyRecord(JSON.parse(text), { target: identity.target, runnerClass: CI_RUNNER_CLASS, thresholds });
         row = { target: identity.target, record: v.record, problems: v.problems };
       } catch (e) {
         errors.push(`${input.leg.name}: record ${name} is malformed: ${(e as Error).message.split('\n')[0]}`);
@@ -248,11 +246,16 @@ export function buildPerfReport(inputs: PerfLegInput[], targets: TargetsFile, th
     }
 
     // Graduation (graduate.yml reads these results) needs a GATED green: a benchmark that
-    // passed while its gate was report-only (no threshold yet, BT-5407) is recorded as
-    // `skipped`, so a perf test cannot graduate to blocking before it has a threshold.
+    // passed while its gate was report-only (a target that never gates, or no previous release
+    // to compare with) is recorded as `skipped`, so it cannot count towards graduation. If the
+    // test is blocking here, nothing was judged: the leg is inconclusive, never a pass.
+    let unjudged = false;
     for (const row of rows.slice(firstRow)) {
       const id = testIdFor(row.record.benchmark, targets);
-      if (id && res.results[id] === 'passed' && row.record.gate.state === 'report-only') res.results[id] = 'skipped';
+      if (id && res.results[id] === 'passed' && row.record.gate.state === 'report-only') {
+        res.results[id] = 'skipped';
+        if (statusOn(targets.test.find((t) => t.id === id)!, identity.target) === 'blocking') unjudged = true;
+      }
     }
 
     res.errors.push(...errors);
@@ -260,7 +263,7 @@ export function buildPerfReport(inputs: PerfLegInput[], targets: TargetsFile, th
     const recordErrors = res.errors.length && !unobserved;
     const gating = res.blocking_failures.length || res.blocking_not_run.length || res.unlisted.length || (recordErrors && blockingHere.length);
     res.verdict = gating ? 'fail' : 'pass';
-    if (!gating && unobserved && blockingHere.length) inconclusiveLegs.add(legs.length);
+    if (!gating && ((unobserved && blockingHere.length) || unjudged)) inconclusiveLegs.add(legs.length);
     legs.push(res);
     decided.push(legDecided);
   }
@@ -270,13 +273,13 @@ export function buildPerfReport(inputs: PerfLegInput[], targets: TargetsFile, th
   const table = rows
     .sort((a, b) => (a.target + a.record.benchmark < b.target + b.record.benchmark ? -1 : 1))
     .map(({ target, record: r }) =>
-      `| ${target} | ${md(r.benchmark)} | ${fmt(r.candidate.p50)} | ${fmt(r.candidate.p75)} | ${fmt(r.candidate.p95)} | ${r.baseline ? `${fmt(r.baseline.p50)} (${md(r.baseline.version)})` : `– (${md(r.baselineNote ?? 'none')})`} | ${r.ratio === null ? '–' : r.ratio.toFixed(3)} | ${r.gate.limit === undefined ? '–' : fmt(r.gate.limit)} | ${state(r)} |`,
+      `| ${target} | ${md(r.benchmark)} | ${fmt(r.candidate.p50)} | ${fmt(r.candidate.p75)} | ${fmt(r.candidate.p95)} | ${r.baseline ? `${fmt(r.baseline.p50)} (${md(r.baseline.version)})` : `– (${md(r.baselineNote ?? 'none')})`} | ${r.ratio === null ? '–' : r.ratio.toFixed(3)} | ${r.gate.limit === undefined ? '–' : r.gate.limit} | ${state(r)} |`,
     );
   const legParts = legs.map(renderLeg);
   const summary = [
     `## User-level perf: ${verdict.toUpperCase()}${complete ? '' : ' (incomplete: a leg reported nothing or reported errors)'}`,
     '',
-    `${MEASURED_RUNS} measured runs per benchmark (after warmups), in ms. The paired ratio is candidate/previous stable, per iteration (a diagnostic; it never gates). Gating: p75 <= threshold x multiplier on linux-x86_64 and macos-arm64; report-only while bench/thresholds.toml has no threshold (calibration, BT-5321b).`,
+    `${MEASURED_RUNS} measured runs per benchmark (after warmups), in ms. The paired ratio is candidate/previous stable, the median over the iterations. Gating: ratio <= ${thresholds.ratio_limit} on linux-x86_64 and macos-arm64; report-only elsewhere, and with no previous release to compare with.`,
     '',
     `- breaches: **${breaches.length}**`,
     '',

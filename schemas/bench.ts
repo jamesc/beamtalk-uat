@@ -3,12 +3,12 @@
 
 /**
  * User-level performance (ADR 0154 § 8, BT-5321): the record one benchmark writes, and
- * `bench/thresholds.toml`. The method (iterations, percentiles, the gate formula) lives in
+ * `bench/thresholds.toml`. The method (iterations, percentiles, the paired ratio, the gate) lives in
  * `lib/bench.ts`, whose constants the governance tripwire watches.
  *
  * A record is written by the isolated perf job (it builds and runs registry code, so it is
  * untrusted) and read AS DATA by the perf report job, which recomputes every statistic and
- * the gate from the raw samples and its own checkout's thresholds.
+ * the gate from the raw samples and its own checkout's limit.
  */
 import { z } from 'zod';
 import { MEASURED_RUNS, WARMUP_RUNS } from '../lib/bench.ts';
@@ -57,15 +57,10 @@ export type GateState = z.infer<typeof GateState>;
 
 export const GateOutcome = z.object({
   state: GateState,
-  /** Which percentile the gate judged (lib/bench.ts GATE_PERCENTILE), and its value. */
-  percentile: z.number().int().min(1).max(100),
-  observed: Ms,
-  /** threshold[benchmark][target], when there is one. */
-  threshold: Ms.optional(),
-  /** multiplier[runner_class], when there is one. */
-  multiplier: z.number().positive().finite().optional(),
-  /** threshold x multiplier: the most p75 may be. */
-  limit: Ms.optional(),
+  /** The paired ratio the gate judged; null when there was nothing to compare with. */
+  ratio: z.number().positive().finite().nullable(),
+  /** The most the ratio may be (`ratio_limit`); absent on a target that never gates. */
+  limit: z.number().positive().finite().optional(),
   /** Why the gate is report-only, or how it was decided. */
   reason: z.string().min(1),
 });
@@ -86,7 +81,7 @@ const recordShape = <S extends typeof BenchSide | typeof UntrustedBenchSide>(sid
     baseline: side.nullable(),
     /** Why there is no baseline (none resolved, or it failed to run). */
     baselineNote: z.string().optional(),
-    /** Median of the per-iteration candidate/baseline ratios. A diagnostic only, never gated. */
+    /** Median of the per-iteration candidate/baseline ratios: what the gate judges. */
     ratio: z.number().positive().finite().nullable(),
     gate: GateOutcome,
   })
@@ -98,17 +93,10 @@ export const UntrustedBenchRecord = recordShape(UntrustedBenchSide);
 export type BenchRecord = z.infer<typeof BenchRecord>;
 
 /**
- * `bench/thresholds.toml` (owner-gated, CODEOWNERS). Empty until calibration: every
- * benchmark is then report-only. A name that is not a benchmark is an error, so a typo
- * cannot silently leave a benchmark ungated.
+ * `bench/thresholds.toml` (owner-gated, CODEOWNERS): the gate's one limit, required, so an
+ * empty file cannot silently leave every benchmark ungated.
  *
- *   [multiplier]                 runner_class = factor (> 0)
- *   [threshold."compile.cold"]   <target> = milliseconds (> 0)
+ *   ratio_limit = 1.5     the most the candidate's time may be, over the previous release's (> 1)
  */
-export const ThresholdsFile = z
-  .object({
-    multiplier: z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]*$/), z.number().positive().finite()).default({}),
-    threshold: z.record(BenchmarkName, z.partialRecord(TargetName, z.number().positive().finite())).default({}),
-  })
-  .strict();
+export const ThresholdsFile = z.object({ ratio_limit: z.number().gt(1).finite() }).strict();
 export type ThresholdsFile = z.infer<typeof ThresholdsFile>;

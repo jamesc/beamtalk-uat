@@ -15,7 +15,7 @@
 
 # Zod schemas: loosening one is weakening.
 /schemas/**               @jamesc
-# Thresholds and multipliers (arrives with BT-5321; owned from day one).
+# The perf gate's limit (BT-5407).
 /bench/thresholds.toml    @jamesc
 # Targets, OTP legs, exclusions and incubating/blocking status.
 /targets.toml             @jamesc

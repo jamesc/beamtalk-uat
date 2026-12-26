@@ -58,7 +58,7 @@ on `PATH` is that major.
 | `lib/release.ts`, `lib/node.ts`, `lib/tls.ts`, `lib/erlterm.ts` | Build a release and drive its launcher (`bin/<n>`, `bin/<n>.cmd`); node readiness, bounded exit and the per-test private epmd; a test CA + `ssl_dist` option file via `openssl`; a reader for the Erlang terms `rpc` prints. |
 | `lib/registry.ts`, `lib/canary.ts` | J9: the registry index (latest tag, `min-beamtalk`, sharding), the consumer and `--warnings-as-errors` passes, and the per-package records. |
 | `lib/j9-report.ts`, `scripts/j9-report.ts` | The J9 report job: reads the isolated jobs' artifacts as data and computes the result. |
-| `lib/bench.ts`, `bench/thresholds.toml` | User-level perf (BT-5321): the method (2 warmup + 5 measured runs, p50/p75/p95, the gate `p75 <= threshold x multiplier` on linux-x86_64 and macos-arm64; its constants are governed) and the owner-gated thresholds (empty: report-only until BT-5407 calibrates them). |
+| `lib/bench.ts`, `bench/thresholds.toml` | User-level perf (BT-5321): the method (2 warmup + 5 measured runs, p50/p75/p95, the gate on the ratio to the previous stable release, on linux-x86_64 and macos-arm64; its constants are governed) and the gate's owner-gated limit (`ratio_limit = 1.5`, BT-5407). |
 | `tests/bench/`, `lib/perf.ts`, `fixtures/bench_app` | The 14 measurements (project `bench`, `@perf @thirdparty`), the candidate and the previous stable release measured interleaved, and the in-VM actor/cluster fixture. |
 | `.github/workflows/perf.yml`, `lib/perf-report.ts`, `scripts/perf-report.ts` | One isolated perf job per target (`permissions: {}`, no secrets) and the trusted report job that recomputes every gate from the raw samples. |
 | `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) + `j9` -> `result` (success/failure/inconclusive). Also weekly on `latest`. |
@@ -151,7 +151,7 @@ in the first column; `tests/harness/external.test.ts` checks that each is listed
 | OTP downloads: erlang.org, builds.hex.pm, erlef/otp_builds, brew, asdf | J1 | a setup step fails | `provisioning()` (BT-5450); a *documented* install step that runs and fails is `docs`, one cut off or that cannot spawn is `infra` (`documentedStepClass`) |
 | beamtalk.dev and the promoted release's assets | J1 unflagged | never, on purpose | the project's own install path after a promotion: a red is the priority-2 Bug users would hit |
 | A registry package's repository | J9 | not a test red | the J9 report records the ref as untested (`lib/canary.ts`, `lib/j9-report.ts`) |
-| The registry under perf's `deps add` (buccaneer) | perf | report-only until `bench/thresholds.toml` is calibrated (BT-5407) | `perf.yml` |
+| The registry under perf's `deps add` (buccaneer) | perf | a red of `registry.resolve.*` when the candidate cannot resolve; when only the previous release cannot, there is no ratio and the benchmark is report-only | `perf.yml` |
 | Release downloads in the `resolve` job | every leg | a rolling release that moved is `superseded`; a tagged one is an integrity failure | `lib/resolve.ts`; a leg with no report is `infra` (`lib/triage.ts`) |
 
 ## Governance
@@ -232,7 +232,9 @@ Owner decisions of 2026-12-02 (ADR 0154 § 10 records them):
    daily, because Linear is not reachable from a PR's checks). The clock runs from the commit that added
    the test, or from the day its last linked issue closed, and never before 2026-12-07, the day the
    check landed (`CEILING_STARTS`), so the first overdue is 2026-12-22.
-6. **Perf** stays report-only until BT-5407 calibrates `bench/thresholds.toml`.
+6. **Perf** graduates by the same bar, on linux-x86_64 and macos-arm64 only: there a green is a ratio to
+   the previous release within `bench/thresholds.toml`'s limit (BT-5407). On a report-only target, or with
+   no previous release measured, its green counts as skipped.
 
 Each gate run's step summary ends with a tally of (test, target) observations: blocking and incubating,
 green and red, with the incubating reds listed (`lib/gate-tally.ts`), so a red that cannot fail the gate
@@ -400,13 +402,18 @@ its result like a J9 shard's. Local run: `npm run uat:j3`.
 registry) and `lsp.hover`/`.completion`/`.definition`. Each is a duration in ms.
 
 - **Method** (`lib/bench.ts`, governed): 2 warmup + 5 measured runs; nearest-rank p50, p75,
-  p95; the gate `p75 <= threshold[benchmark][target] x multiplier[runner_class]`, only on
-  linux-x86_64 and macos-arm64. `BEAMTALK_UAT_BENCH_MULTIPLIER` overrides the multiplier
-  locally and is ignored under `CI`.
-- **Paired ratio**: the previous stable release (resolved and verified by the resolve job)
+  p95, reported.
+- **The gate: the paired ratio** (owner decision on BT-5407). The previous stable release (resolved and verified by the resolve job)
   runs interleaved with the candidate, iteration by iteration, alternating which goes
-  first. The report shows the median of the per-iteration ratios. A diagnostic: it never
-  gates.
+  first. The median of the five per-iteration ratios must be at most `ratio_limit` (1.5) in
+  `bench/thresholds.toml`, on linux-x86_64 and macos-arm64; macos-x86_64 and windows-x86_64 are
+  report-only. A slow runner slows both sides, so it mostly cancels out. There are no fixed
+  limits in ms.
+- **No ratio**: with no previous release, or one that cannot run the scenario, a benchmark is
+  report-only: skipped for graduation, and `inconclusive` once its test is `blocking`.
+- **What it cannot see**: a slow drift over several releases, each below 1.5x. A release that
+  deliberately does more work in a measured step breaches until it becomes the baseline (0.7.0's
+  `ping`, which began to wait for the applications to start, was such a case for `release.start`).
 - **Where**: `perf.yml`, three dedicated jobs per target that run nothing else (`[[perf.leg]]`:
   linux and macos-arm64 every nightly; every target on a release candidate and the weekly
   run; never edge). Two benchmarks, `lifecycle.new_build_test` and `repl.eval_rtt`, run in a
@@ -416,13 +423,10 @@ registry) and `lsp.hover`/`.completion`/`.definition`. Each is a duration in ms.
   against its own `bench/thresholds.toml`.
 - **Result**: a breach is a `performance` red (triage files a performance Bug). It fails the
   gate result only once the test has graduated to `blocking` on that target.
-- **Report-only until calibrated**: `bench/thresholds.toml` is empty, so every gate is
-  `report-only`. BT-5407 proposes the thresholds from 10 report-only nightlies (observed
-  p75 x 1.25, rounded up) for the owner to approve.
 - ci.yml's non-required **Perf suite vs edge** runs the linux leg against edge on a PR that
   changes the perf code, so a measurement meets a real toolchain before merge.
-- Local run: `BEAMTALK_UAT_BASELINE=v0.6.0 npm run uat:perf` (no `BEAMTALK_UAT_BASELINE`:
-  no ratio).
+- Local run: `BEAMTALK_UAT_BASELINE=v0.10.0 npm run uat:perf` (no `BEAMTALK_UAT_BASELINE`:
+  no ratio, so report-only).
 
 ## The promotion handshake (ADR 0154 § 10 step 3, BT-5314)
 

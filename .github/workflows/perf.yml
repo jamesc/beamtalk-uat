@@ -21,8 +21,8 @@
 #
 # The verdict is NOT computed there. The `report` job (contents: read) reads those artifacts
 # as data (scripts/perf-report.ts) and recomputes every statistic and the gate from the raw
-# samples against THIS checkout's bench/thresholds.toml. Report-only until calibration
-# (BT-5321b): with no thresholds every gate is `report-only`.
+# samples against THIS checkout's bench/thresholds.toml: the ratio to the previous release,
+# measured in the same job. `report-only` on macos-x86_64 and windows-x86_64, and with no ratio.
 #
 # BT-5380, as in j9.yml: ON LINUX the install, the baseline and the suite run as `uat-thirdparty`
 # (no sudo, no groups, its own copy of the workspace, an allowlisted environment), and only the
@@ -388,7 +388,7 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
-      # The records, recomputed: what BT-5321b's calibration reads from 10 nightlies.
+      # The records, recomputed.
       - name: Upload the perf summary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -184,8 +184,8 @@ async function main(): Promise<void> {
 
 /**
  * Resolve the previous stable release into BASELINE_DIR (assets + manifest, every hash
- * checked as for the candidate). The ratio is a diagnostic, so any failure is a warning and
- * the perf jobs run without a baseline. Returns the baseline's tag, or ''.
+ * checked as for the candidate). Any failure is a warning: the perf jobs run without a
+ * baseline, and are then report-only (inconclusive for a blocking perf test). Returns the baseline's tag, or ''.
  */
 async function resolveBaseline(version: string): Promise<string> {
   try {

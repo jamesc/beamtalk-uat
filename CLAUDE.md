@@ -361,10 +361,15 @@ dedicated third-party user: BT-5380, above). Never pass
 - **The method is governed.** Every top-level `UPPER_SNAKE` constant in `lib/bench.ts` is
   watched by the tripwire: runs, percentiles, `GATED_TARGETS`, the list of `BENCHMARKS`.
   Changing one is weakening unless the owner asks.
-- **Thresholds and multipliers** live in the owner-gated `bench/thresholds.toml`. It is empty
-  (report-only) until BT-5407 calibrates it. Raising a threshold or a multiplier is weakening.
+- **The gate is the ratio to the previous stable release** (owner decision on BT-5407), measured in
+  the same job, run by run; the median of the five pairs must be at most `ratio_limit` (1.5) in the
+  owner-gated `bench/thresholds.toml`. Raising it is weakening. There are no fixed limits in ms.
+  With no ratio (no previous release, or it cannot run the scenario) a benchmark is report-only: no
+  green for graduation, and `inconclusive`, never `success`, once the test is `blocking`.
+- **What it cannot see:** a slow drift over several releases, each below the limit. And a release
+  that deliberately does more work in a measured step breaches until it becomes the baseline.
 - **Never trust a perf job's own gate.** perf.yml's report job recomputes every statistic and
-  gate from the raw samples (`verifyRecord`), against its own checkout's thresholds.
+  gate from the raw samples (`verifyRecord`), against its own checkout's limit.
 - A breach is class `performance`. Like any perf red, it is incubating until the test
   graduates on that target.
 

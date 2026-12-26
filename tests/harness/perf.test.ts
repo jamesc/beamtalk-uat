@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { BENCHMARKS, buildRecord, GATED_TARGETS, MULTIPLIER_ENV } from '../../lib/bench.ts';
+import { BENCHMARKS, buildRecord, GATED_TARGETS, loadThresholds } from '../../lib/bench.ts';
 import { classify } from '../../lib/classify.ts';
 import { runVerdict } from '../../lib/gate-result.ts';
 import { UatEnv } from '../../lib/env.ts';
@@ -109,8 +109,8 @@ test('perf.yml: dedicated jobs with no permissions, no secrets, no cache, data-o
   expect(/case "\$SUITE_GREP" in ([^)]+)\)/.exec(perfJob)![1]).toBe(ISOLATED_SUITES.perf.grep);
   // the runner class the report judges with
   expect(perfJob).toContain(`BEAMTALK_UAT_RUNNER_CLASS: ${CI_RUNNER_CLASS}`);
-  // ...never the multiplier override
-  expect(yml).not.toContain(MULTIPLIER_ENV);
+  // ...and nothing that could loosen the gate
+  expect(yml).not.toContain('BEAMTALK_UAT_BENCH_MULTIPLIER');
   // uploads only report data, under the name the report reads
   // (the artifact name carries the part unless it is `rest`, BT-5891)
   const nameExpr = /name: (perf-report-\$\{\{.*)/.exec(perfJob)![1]!;
@@ -174,8 +174,14 @@ test('every benchmark has exactly one test, listed incubating on every target', 
 // ── the trusted report ─────────────────────────────────────────────────────
 
 const LEG: MatrixLeg = buildPerfMatrix(ALL, 'weekly')[0]!;
-const NONE: ThresholdsFile = { multiplier: {}, threshold: {} };
-const GATED: ThresholdsFile = { multiplier: { [CI_RUNNER_CLASS]: 1 }, threshold: { 'lsp.hover': { 'linux-x86_64': 20 } } };
+const LIMIT: ThresholdsFile = { ratio_limit: 1.5 };
+
+/** targets.toml with one perf test graduated to blocking. */
+function graduated(id: string) {
+  const from = `id = "${id}"\n# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).\nstatus = "incubating"`;
+  expect(realTargets).toContain(from);
+  return parseTargets(realTargets.replace(from, `id = "${id}"\nstatus = "blocking"`));
+}
 
 /** A report.json in Playwright's shape: every perf test with `status` (default expected). */
 function perfReport(status: Partial<Record<string, 'expected' | 'unexpected'>> = {}): string {
@@ -189,46 +195,57 @@ function perfReport(status: Partial<Record<string, 'expected' | 'unexpected'>> =
   return JSON.stringify({ suites: [{ title: PERF_FILE, file: PERF_FILE, specs }] });
 }
 
-/** Every benchmark's record (report-only, as a perf job with empty thresholds writes it). */
+type Samples = { warmup: number[]; samples: number[] };
+const runsOf = (ms: number): Samples => ({ warmup: [ms, ms], samples: [ms, ms, ms, ms, ms] });
+/** One benchmark's record: a candidate `times` as slow as a 10 ms baseline (null: no baseline). */
+const recordOf = (b: (typeof BENCHMARKS)[number], times: number | null, target: 'linux-x86_64' | 'windows-x86_64' = 'linux-x86_64') =>
+  buildRecord({
+    benchmark: b,
+    measures: 'x',
+    target,
+    runnerClass: CI_RUNNER_CLASS,
+    versions: { candidate: 'beamtalk 0.7.0', baseline: 'beamtalk 0.6.0' },
+    runs: { candidate: runsOf(times === null ? 10 : 10 * times), ...(times === null ? { baselineError: 'iteration 1: nope' } : { baseline: runsOf(10) }) },
+    thresholds: LIMIT,
+  });
+
+/** Every benchmark's record, each as fast as the previous release unless `over` says otherwise. */
 function records(over: Partial<Record<string, unknown>> = {}): Record<string, string> {
   const out: Record<string, string> = {};
   for (const b of BENCHMARKS) {
-    const rec =
-      over[b] ??
-      buildRecord({
-        benchmark: b,
-        measures: 'x',
-        target: 'linux-x86_64',
-        runnerClass: CI_RUNNER_CLASS,
-        versions: { candidate: 'beamtalk 0.7.0', baseline: 'beamtalk 0.6.0' },
-        runs: { candidate: { warmup: [40, 40], samples: [30, 30, 30, 40, 40] }, baseline: { warmup: [10, 10], samples: [10, 10, 10, 10, 10] } },
-        thresholds: NONE,
-        multiplier: { source: 'none' },
-      });
+    const rec = over[b] ?? recordOf(b, 1);
     out[`${b}.json`] = JSON.stringify(rec);
   }
   return out;
 }
 
-test('report-only: every benchmark reported, the paired ratio shown, nothing gates', () => {
-  const r = buildPerfReport([{ leg: LEG, report: perfReport(), records: records() }], loadTargets(), NONE);
+test('every benchmark reported, with its ratio, limit and gate', () => {
+  const r = buildPerfReport([{ leg: LEG, report: perfReport(), records: records({ 'lsp.hover': recordOf('lsp.hover', 1.4) }) }], loadTargets(), LIMIT);
   expect(r.verdict).toBe('pass');
   expect(r.complete).toBe(true);
   expect(r.breaches).toEqual([]);
   expect(r.rows).toHaveLength(14);
-  expect(r.rows[0]!.record.ratio).toBe(3);
-  expect(r.summary).toContain('| linux-x86_64 | lsp.hover | 30.0 | 40.0 | 40.0 | 10.0 (beamtalk 0.6.0) | 3.000 | – | report-only |');
+  expect(r.summary).toContain('| linux-x86_64 | lsp.hover | 14.0 | 14.0 | 14.0 | 10.0 (beamtalk 0.6.0) | 1.400 | 1.5 | ✅ pass |');
+  // a target that never gates stays report-only, however slow the candidate
+  const win = buildPerfMatrix(ALL, 'weekly').find((l) => l.target === 'windows-x86_64')!;
+  const slow = Object.fromEntries(BENCHMARKS.map((b) => [`${b}.json`, JSON.stringify(recordOf(b, 3, 'windows-x86_64'))]));
+  const w = buildPerfReport([{ leg: win, report: perfReport(), records: slow }], loadTargets(), LIMIT);
+  expect(w.breaches).toEqual([]);
+  expect(w.summary).toContain('| windows-x86_64 | lsp.hover | 30.0 | 30.0 | 30.0 | 10.0 (beamtalk 0.6.0) | 3.000 | – | report-only |');
 });
 
-test('the report job recomputes the gate: a breach is a performance red, incubating until graduated', () => {
+test('the report job recomputes the gate: a slowdown over 1.5x is a performance red, incubating until graduated', () => {
   const hover = testIdFor('lsp.hover', loadTargets())!;
-  const inputs: PerfLegInput[] = [{ leg: LEG, report: perfReport(), records: records() }];
-  const r = buildPerfReport(inputs, loadTargets(), GATED);
-  // The perf job wrote report-only and its test passed; the trusted thresholds say breach.
-  expect(r.breaches).toEqual(['[linux-x86_64] lsp.hover: breach: p75 40.0 ms vs 20.0 ms x 1 (thresholds) = 20.0 ms']);
+  // The perf job says its slow record passed; the report job recomputes a breach from the samples.
+  const slow = recordOf('lsp.hover', 1.6);
+  const lying = { ...slow, ratio: 1, gate: { ...slow.gate, ratio: 1, state: 'pass', reason: 'fine' } };
+  const inputs: PerfLegInput[] = [{ leg: LEG, report: perfReport(), records: records({ 'lsp.hover': lying }) }];
+  const r = buildPerfReport(inputs, loadTargets(), LIMIT);
+  const why = "breach: 1.600x the previous release's time, limit 1.5x";
+  expect(r.breaches).toEqual([`[linux-x86_64] lsp.hover: ${why}`]);
   expect(r.legs[0]!.incubating_failures).toEqual([hover]);
   expect(r.legs[0]!.failure_classes![hover]).toBe('performance');
-  expect(r.legs[0]!.errors).toContain(`${LEG.name}: lsp.hover: gate: the record says report-only, recomputed breach (breach: p75 40.0 ms vs 20.0 ms x 1 (thresholds) = 20.0 ms)`);
+  expect(r.legs[0]!.errors).toContain(`${LEG.name}: lsp.hover: gate: the record says pass, recomputed breach (${why})`);
   // incubating: reported, never the verdict (third-party code must not block another way)
   expect(r.verdict).toBe('pass');
   // triage files it as a performance Bug: the re-serialised report carries the red
@@ -237,26 +254,39 @@ test('the report job recomputes the gate: a breach is a performance red, incubat
   const reds = extractReds(t!.report as never, loadTargets(), { target: 'linux-x86_64', otp: 'min' }, 1);
   expect(reds.map((x) => [x.test, x.cls, x.status])).toEqual([[hover, 'performance', 'incubating']]);
   // Graduated on linux, the same breach fails the verdict: a release-candidate breach blocks.
-  const grad = realTargets.replace(`id = "${hover}"\n# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).\nstatus = "incubating"`, `id = "${hover}"\nstatus = "blocking"`);
-  expect(grad).not.toBe(realTargets);
-  const g = buildPerfReport(inputs, parseTargets(grad), GATED);
+  const g = buildPerfReport(inputs, graduated(hover), LIMIT);
   expect(g.legs[0]!.blocking_failures).toEqual([hover]);
   expect(g.verdict).toBe('fail');
   expect(runVerdict({ resolve: 'success', planned: [], found: [], perf: { job: 'success', verdict: g.verdict } }).result).toBe('failure');
+});
+
+test('a blocking perf test with no ratio to judge is inconclusive, never a pass', () => {
+  const hover = testIdFor('lsp.hover', loadTargets())!;
+  const inputs: PerfLegInput[] = [{ leg: LEG, report: perfReport(), records: records({ 'lsp.hover': recordOf('lsp.hover', null) }) }];
+  const r = buildPerfReport(inputs, graduated(hover), LIMIT);
+  expect(r.breaches).toEqual([]);
+  expect(r.legs[0]!.results[hover]).toBe('skipped');
+  expect(r.verdict).toBe('inconclusive');
+  expect(r.summary).toContain('| – (the baseline failed: iteration 1: nope) | – | 1.5 | report-only |');
+  // incubating: nothing to be inconclusive about
+  expect(buildPerfReport(inputs, loadTargets(), LIMIT).verdict).toBe('pass');
+  // a red of the blocking test itself still fails
+  const both = buildPerfReport([{ ...inputs[0]!, report: perfReport({ 'lsp.hover': 'unexpected' }) }], graduated(hover), LIMIT);
+  expect(both.verdict).toBe('fail');
 });
 
 test('the report is incomplete when a benchmark did not run or left no record, and a malformed record is an error', () => {
   const recs = records();
   delete recs['cluster.send.json'];
   recs['lsp.hover.json'] = '{"benchmark": "lsp.hover"}';
-  const r = buildPerfReport([{ leg: LEG, report: perfReport(), records: recs }], loadTargets(), NONE);
+  const r = buildPerfReport([{ leg: LEG, report: perfReport(), records: recs }], loadTargets(), LIMIT);
   expect(r.complete).toBe(false);
   expect(r.verdict).toBe('pass'); // all incubating
   const errs = r.legs[0]!.errors.join('\n');
   expect(errs).toMatch(/record lsp\.hover\.json is malformed/);
   expect(errs).toContain(`${testIdFor('cluster.send', loadTargets())} passed but wrote no record`);
   // no report at all
-  const none = buildPerfReport([{ leg: LEG, records: {} }], loadTargets(), NONE);
+  const none = buildPerfReport([{ leg: LEG, records: {} }], loadTargets(), LIMIT);
   expect(none.legs[0]!.errors[0]).toMatch(/no report\.json/);
   expect(none.complete).toBe(false);
 });
@@ -304,16 +334,16 @@ test('the run verdict: a failed perf verdict fails the run; an unobserved one is
 
 test('a perf leg that left no report is inconclusive once a perf test is blocking there, never a failure, and triage sees it as infra', () => {
   const hover = testIdFor('lsp.hover', loadTargets())!;
-  const grad = parseTargets(realTargets.replace(`id = "${hover}"\n# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).\nstatus = "incubating"`, `id = "${hover}"\nstatus = "blocking"`));
+  const grad = graduated(hover);
   const inputs: PerfLegInput[] = [{ leg: LEG, records: {} }];
-  const r = buildPerfReport(inputs, grad, NONE);
+  const r = buildPerfReport(inputs, grad, LIMIT);
   expect(r.legs[0]!.blocking_not_run).toEqual([]);
   expect(r.verdict).toBe('inconclusive');
   expect(runVerdict({ resolve: 'success', planned: [], found: [], perf: { job: 'failure', verdict: r.verdict } }).result).toBe('inconclusive');
   // a report with only a global error (the global timeout) is the same
-  expect(buildPerfReport([{ leg: LEG, report: JSON.stringify({ suites: [], errors: [{ message: 'Timed out waiting 9000s' }] }), records: {} }], grad, NONE).verdict).toBe('inconclusive');
+  expect(buildPerfReport([{ leg: LEG, report: JSON.stringify({ suites: [], errors: [{ message: 'Timed out waiting 9000s' }] }), records: {} }], grad, LIMIT).verdict).toBe('inconclusive');
   // all incubating: nothing to be inconclusive about
-  expect(buildPerfReport(inputs, loadTargets(), NONE).verdict).toBe('pass');
+  expect(buildPerfReport(inputs, loadTargets(), LIMIT).verdict).toBe('pass');
   // triage: a global error, so an `infra` red (one re-run of the failed jobs)
   const [t] = perfTriageLegs(inputs, r, { channel: 'nightly' });
   const reds = extractReds(t!.report as never, grad, { target: 'linux-x86_64', otp: 'min' }, 1);
@@ -321,20 +351,17 @@ test('a perf leg that left no report is inconclusive once a perf test is blockin
   // ...while a blocking test missing from a report that otherwise ran is still "did not run"
   const partial = JSON.parse(perfReport());
   partial.suites[0].specs = partial.suites[0].specs.filter((x: { title: string }) => !x.title.startsWith('lsp.hover: '));
-  const p = buildPerfReport([{ leg: LEG, report: JSON.stringify(partial), records: records() }], grad, NONE);
+  const p = buildPerfReport([{ leg: LEG, report: JSON.stringify(partial), records: records() }], grad, LIMIT);
   expect(p.legs[0]!.blocking_not_run).toEqual([hover]);
   expect(p.verdict).toBe('fail');
 });
 
 test('a perf test cannot graduate while its gate is report-only: its green is recorded as skipped for graduation', () => {
   const hover = testIdFor('lsp.hover', loadTargets())!;
-  const ro = buildPerfReport([{ leg: LEG, report: perfReport(), records: records() }], loadTargets(), NONE);
+  const ro = buildPerfReport([{ leg: LEG, report: perfReport(), records: records({ 'lsp.hover': recordOf('lsp.hover', null) }) }], loadTargets(), LIMIT);
   expect(ro.legs[0]!.results[hover]).toBe('skipped');
-  // with a threshold it is gated, and a gated pass is a pass (it can start its streak)
-  const fast = { ...GATED, threshold: { 'lsp.hover': { 'linux-x86_64': 1000 } } };
-  const gated = buildPerfReport([{ leg: LEG, report: perfReport(), records: records() }], loadTargets(), fast);
-  expect(gated.legs[0]!.results[hover]).toBe('passed');
-  expect(gated.legs[0]!.results[testIdFor('lsp.completion', loadTargets())!]).toBe('skipped');
+  // a gated pass is a pass (it can start its streak)
+  expect(ro.legs[0]!.results[testIdFor('lsp.completion', loadTargets())!]).toBe('passed');
   // ...and a report-only skip is never a blocking "did not run"
   expect(ro.legs[0]!.blocking_not_run).toEqual([]);
 });
@@ -384,7 +411,7 @@ test('a baseline whose set-up hangs past its guard only loses the baseline', asy
           if (s.role === 'baseline') await new Promise((r) => setTimeout(r, 2_000));
         },
         sample: async () => 5,
-      }, { thresholds: NONE, env: {} });
+      }, { thresholds: LIMIT, env: {} });
     } finally {
       (perf.SETUP_STEP as { timeoutMs: number }).timeoutMs = guard;
     }
@@ -427,7 +454,7 @@ for (const [line, skipped] of [
         baselineSince: CLUSTER_SEND_BASELINE_SINCE,
         setup: async (s) => void setups.push(s.role),
         sample: async (s) => (samples.push(s.role), 7),
-      }, { thresholds: NONE, env: {} });
+      }, { thresholds: LIMIT, env: {} });
       const rec = JSON.parse(await readFile(join(out, 'bench', 'cluster.send.json'), 'utf8'));
       // The candidate is untouched either way: the same set-up and the same 2 + 5 runs.
       expect(setups.filter((r) => r === 'candidate')).toHaveLength(1);
@@ -483,7 +510,7 @@ test('runBenchmark interleaves, writes the record, and turns a breach into a per
     // No baseline prepared: the record says why, and only the candidate runs.
     const calls: string[] = [];
     const info = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
-    await runBenchmark(uat, info, { benchmark: 'lsp.hover', measures: 'x', setup: async (s) => s.role, sample: async (s, c, i) => (calls.push(`${c}${i}`), 10 + i) }, { thresholds: NONE, env: {} });
+    await runBenchmark(uat, info, { benchmark: 'lsp.hover', measures: 'x', setup: async (s) => s.role, sample: async (s, c, i) => (calls.push(`${c}${i}`), 10 + i) }, { thresholds: LIMIT, env: {} });
     expect(calls).toEqual(['candidate0', 'candidate1', 'candidate2', 'candidate3', 'candidate4', 'candidate5', 'candidate6']);
     const rec = JSON.parse(await readFile(join(out, 'bench', 'lsp.hover.json'), 'utf8'));
     expect(rec.candidate.samples).toEqual([12, 13, 14, 15, 16]);
@@ -491,15 +518,19 @@ test('runBenchmark interleaves, writes the record, and turns a breach into a per
     expect(rec.baselineNote).toMatch(/no baseline prepared/);
     expect(rec.runnerClass).toBe('local');
     expect(info.annotations.find((a) => a.type === 'perf')?.description).toMatch(/^lsp\.hover on .*: p50 14\.0 \/ p75 15\.0 \/ p95 16\.0 ms; no baseline/);
-    // A breach on a gated target (a local run, so the override applies): red, class performance.
-    const gated: ThresholdsFile = { multiplier: {}, threshold: { 'lsp.hover': { 'linux-x86_64': 1, 'macos-arm64': 1 } } };
-    const info2 = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
-    const run = runBenchmark(uat, info2, { benchmark: 'lsp.hover', measures: 'x', sample: async () => 50 }, { thresholds: gated, env: { [MULTIPLIER_ENV]: '1' } });
-    if ((GATED_TARGETS as readonly string[]).includes(hostTarget())) {
-      await expect(run).rejects.toThrow(/breach/);
-      expect(classify(info2.annotations)).toBe('performance');
-    } else {
-      await run; // a report-only target never breaches
+    expect(rec.gate.state).toBe('report-only');
+    // The test's own proof that a real slowdown is caught: the same work on both sides, except that
+    // the candidate takes 1.6x as long. 1.4x passes.
+    await writeFile(join(out, 'baseline.json'), JSON.stringify({ toolchain: { bin: '/opt/b/bin/beamtalk', version: 'beamtalk 0.6.0', selector: 'v0' } }));
+    for (const times of [1.4, 1.6]) {
+      const info2 = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
+      const run = runBenchmark(uat, info2, { benchmark: 'lsp.hover', measures: 'x', sample: async (s, _c, i) => (50 + i) * (s.role === 'candidate' ? times : 1) }, { thresholds: loadThresholds(), env: {} });
+      if (times > 1.5 && (GATED_TARGETS as readonly string[]).includes(hostTarget())) {
+        await expect(run).rejects.toThrow(/breach: 1\.600x the previous release's time, limit 1\.5x/);
+        expect(classify(info2.annotations)).toBe('performance');
+      } else {
+        await run; // a report-only target never breaches
+      }
     }
   } finally {
     if (saved === undefined) delete process.env.BEAMTALK_UAT_DIR;
@@ -615,7 +646,7 @@ test('replTimings measures start-up and an eval round trip from the REPL output'
 
 test('a perf triage leg carries the candidate sha when the report job has it (BT-5630)', () => {
   const inputs: PerfLegInput[] = [{ leg: LEG, report: perfReport(), records: records() }];
-  const r = buildPerfReport(inputs, loadTargets(), GATED);
+  const r = buildPerfReport(inputs, loadTargets(), LIMIT);
   const [t] = perfTriageLegs(inputs, r, { channel: 'nightly', version: '0.7.0-nightly+abc1234', tag: 'nightly', sha: 'c'.repeat(40) });
   expect((t!.gate as { toolchain: { sha?: string } }).toolchain.sha).toBe('c'.repeat(40));
   const [u] = perfTriageLegs(inputs, r, { channel: 'nightly' });
@@ -656,9 +687,9 @@ test('each benchmark\'s measure step is sized from its own per-command budgets',
     const step = uat.step.bind(uat);
     uat.step = (async (name: string, fn: () => Promise<unknown>, opts: { timeoutMs?: number } = {}) => (seen.set(name, opts.timeoutMs), step(name, fn, opts))) as typeof uat.step;
     const info = { annotations: [] as Array<{ type: string; description?: string }>, project: { outputDir: out } };
-    await runBenchmark(uat, info, { benchmark: 'lsp.hover', measures: 'x', sample: async () => 5 }, { thresholds: NONE, env: {} });
+    await runBenchmark(uat, info, { benchmark: 'lsp.hover', measures: 'x', sample: async () => 5 }, { thresholds: LIMIT, env: {} });
     expect(seen.get('lsp.hover: 2 warmup + 5 measured runs, interleaved')).toBe(measureBudgetMs('lsp.hover', 1));
-    await runBenchmark(uat, info, { benchmark: 'lifecycle.new_build_test', measures: 'x', sample: async () => 5 }, { thresholds: NONE, env: {} });
+    await runBenchmark(uat, info, { benchmark: 'lifecycle.new_build_test', measures: 'x', sample: async () => 5 }, { thresholds: LIMIT, env: {} });
     expect(seen.get('lifecycle.new_build_test: 2 warmup + 5 measured runs, interleaved')).toBe(measureBudgetMs('lifecycle.new_build_test', 1));
   } finally {
     if (saved === undefined) delete process.env.BEAMTALK_UAT_DIR;
@@ -830,14 +861,15 @@ test('BT-5891: the report job merges a target\'s parts into one leg: one gate re
   expect(merged).toHaveLength(1);
   expect(merged[0]!.leg.part).toBe('rest');
   expect(Object.keys(merged[0]!.records).sort()).toEqual(BENCHMARKS.map((b) => `${b}.json`).sort());
-  const r = buildPerfReport(merged, loadTargets(), NONE);
+  const r = buildPerfReport(merged, loadTargets(), LIMIT);
   expect(r.legs).toHaveLength(1);
   expect(r.verdict).toBe('pass');
   expect(r.complete).toBe(true);
   expect(r.rows).toHaveLength(14);
   // a breach in a solo part's benchmark is decided by the report job, as before
-  const slow = buildPerfReport(mergePerfParts(partInputs()), loadTargets(), { multiplier: { [CI_RUNNER_CLASS]: 1 }, threshold: { 'repl.eval_rtt': { 'linux-x86_64': 20 } } });
-  expect(slow.breaches).toEqual(['[linux-x86_64] repl.eval_rtt: breach: p75 40.0 ms vs 20.0 ms x 1 (thresholds) = 20.0 ms']);
+  const slowParts = partInputs().map((p) => ('repl.eval_rtt.json' in p.records ? { ...p, records: { ...p.records, 'repl.eval_rtt.json': JSON.stringify(recordOf('repl.eval_rtt', 2)) } } : p));
+  const slow = buildPerfReport(mergePerfParts(slowParts), loadTargets(), LIMIT);
+  expect(slow.breaches).toEqual(["[linux-x86_64] repl.eval_rtt: breach: 2.000x the previous release's time, limit 1.5x"]);
   // a matrix without parts (or one leg per target) is unchanged
   const one: PerfLegInput[] = [{ leg: LEG, report: perfReport(), records: records() }];
   expect(mergePerfParts(one)).toEqual(one);
@@ -851,15 +883,15 @@ test('BT-5891: a part that left no report makes the leg unobserved, never a gree
   const evalRtt = testIdFor('repl.eval_rtt', targets)!;
   for (const missing of [undefined, 'not json']) {
     const merged = mergePerfParts(partInputs({ report: { 'eval-rtt': missing }, drop: ['repl.eval_rtt'] }));
-    const r = buildPerfReport(merged, targets, NONE);
+    const r = buildPerfReport(merged, targets, LIMIT);
     expect(r.complete, String(missing)).toBe(false);
     expect(r.legs[0]!.errors.some((e) => e.includes('repl.eval_rtt') || e.includes('eval-rtt')), String(missing)).toBe(true);
     expect(r.legs[0]!.results[evalRtt]).toBeUndefined();
     expect(r.legs[0]!.blocking_not_run).toEqual([]);
   }
   // with that test blocking, the leg is inconclusive (the runner's failure), not a pass
-  const blocking = parseTargets(realTargets.replace(`id = "${evalRtt}"\n# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).\nstatus = "incubating"`, `id = "${evalRtt}"\nstatus = "blocking"`));
-  const r = buildPerfReport(mergePerfParts(partInputs({ report: { 'eval-rtt': undefined }, drop: ['repl.eval_rtt'] })), blocking, NONE);
+  const blocking = graduated(evalRtt);
+  const r = buildPerfReport(mergePerfParts(partInputs({ report: { 'eval-rtt': undefined }, drop: ['repl.eval_rtt'] })), blocking, LIMIT);
   expect(r.verdict).toBe('inconclusive');
   // every part missing is a leg with no report at all
   const none = mergePerfParts(partInputs({ report: { rest: undefined, 'new-build': undefined, 'eval-rtt': undefined } }));
@@ -879,7 +911,7 @@ test('BT-5892: a part\'s report spec for a benchmark that is not its own is drop
   const titles = (JSON.parse(merged[0]!.report!).suites as Array<{ specs: Array<{ title: string }> }>).flatMap((s) => s.specs.map((x) => x.title));
   // the foreign spec is gone from new-build's contribution; lsp.hover's own spec (from `rest`) stays once
   expect(titles.filter((t) => t === foreign)).toHaveLength(1);
-  const r = buildPerfReport(merged, targets, NONE);
+  const r = buildPerfReport(merged, targets, LIMIT);
   expect(r.complete).toBe(false);
   expect(r.legs[0]!.errors.join('\n')).toContain(`spec "${foreign}" is not one of this job's benchmarks; not read`);
 });
@@ -888,7 +920,7 @@ test('BT-5891: a part\'s record for a benchmark that is not its own is dropped, 
   const full = records();
   const merged = mergePerfParts(partInputs({ extra: { 'new-build': { 'lsp.hover.json': full['lsp.hover.json']! } } }));
   expect(Object.keys(merged[0]!.records)).toHaveLength(14);
-  const r = buildPerfReport(merged, loadTargets(), NONE);
+  const r = buildPerfReport(merged, loadTargets(), LIMIT);
   expect(r.complete).toBe(false);
   expect(r.legs[0]!.errors.join('\n')).toContain('record lsp.hover.json is not one of this job\'s benchmarks; not read');
 });

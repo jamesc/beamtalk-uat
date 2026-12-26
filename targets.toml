@@ -183,8 +183,8 @@ cadences = ["nightly", "release", "weekly"]
 # `bench` project, `@perf`). The measurements build and run registry code, so perf.yml is
 # isolated like j9.yml (permissions: {}, no secrets, ADR § 7), and a trusted report job reads
 # its records as data. Edge runs skip perf: no perf leg has the edge-hourly cadence
-# (lib/targets.ts refuses one). linux-x86_64 and macos-arm64 run every nightly (calibration
-# needs 10 report-only nightlies, BT-5321b) and are the only targets that ever gate
+# (lib/targets.ts refuses one). linux-x86_64 and macos-arm64 run every nightly
+# and are the only targets that ever gate
 # (lib/bench.ts GATED_TARGETS); macos-x86_64 and windows-x86_64 stay report-only, weekly and
 # on release candidates.
 
@@ -2592,7 +2592,7 @@ issues = ["BT-5405"]
 
 [[test]]
 id = "bench/perf.test.ts::compile.cold: build --force of hello_web and its registry deps, offline"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2600,7 +2600,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::compile.warm: build of hello_web after editing one source file, offline"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2608,7 +2608,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lifecycle.new_build_test: new, build and test a fresh project"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2616,7 +2616,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::repl.startup: from `beamtalk repl` to the first prompt, no workspace running"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2624,7 +2624,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::repl.eval_rtt: one evaluation in a REPL on a running workspace"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2632,7 +2632,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::release.start: from bin/<name> foreground to the first answered ping"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2640,7 +2640,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::actor.throughput: 100000 casts to one actor, then a sync send"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2648,7 +2648,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::actor.latency: 10000 sync sends to one actor"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2656,7 +2656,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::cluster.send: 1000 sync sends to an actor on another node"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 # Its baseline is recorded unavailable while the baseline release predates BT-5408 (< 0.7.0):
 # lib/bench.ts CLUSTER_SEND_BASELINE_SINCE (owner decision on BT-5657, option a).
 status = "incubating"
@@ -2666,7 +2666,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::registry.resolve.cold: deps add buccaneer with an empty cache"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2674,7 +2674,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::registry.resolve.warm: deps add buccaneer with the cache already filled"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2682,7 +2682,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lsp.hover: hover on a class name"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2690,7 +2690,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lsp.completion: completion inside a method body"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
@@ -2698,7 +2698,7 @@ issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lsp.definition: go to the definition of a class"
-# Report-only until calibration (BT-5321b); runs only in perf.yml (targets.toml [[perf.leg]]).
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]

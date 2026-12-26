@@ -10,7 +10,7 @@
  *   BEAMTALK_UAT_BASELINE      a selector for a local run: vX.Y.Z | latest | local:<path>
  *
  * Neither, or an install that fails, means no baseline: the benchmarks run without a
- * paired ratio (a diagnostic), and say why. This never fails the job.
+ * paired ratio, say why, and are report-only. This never fails the job.
  */
 import { prepareBaseline } from '../lib/perf.ts';
 
