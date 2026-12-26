@@ -9,7 +9,7 @@
  */
 import type { NightlyOutcome } from '../scripts/governance/linked-issues.ts';
 import { isGatedTarget } from './bench.ts';
-import { inIsolatedSuite, statusOn, type TargetsFile } from './targets.ts';
+import { gatesOn, inIsolatedSuite, statusOn, type TargetsFile } from './targets.ts';
 
 export const INCUBATION_CEILING_DAYS = 14;
 
@@ -66,6 +66,16 @@ type Entry = TargetsFile['test'][number];
  */
 export const reportOnlyByDesign = (t: Entry, target: Entry['targets'][number]): boolean => inIsolatedSuite(t, 'perf') && !isGatedTarget(target);
 
+/**
+ * The targets whose incubation the ceiling counts for `t`: those it runs on. A target every OTP role of
+ * which is excluded has no run to graduate on, so its default status says nothing (BT-7006). A test
+ * excluded everywhere never runs at all: all its targets count, so it stays flagged.
+ */
+const clockTargets = (t: Entry): Entry['targets'] => {
+  const runs = t.targets.filter((x) => (['min', 'max'] as const).some((o) => gatesOn(t, x, o)));
+  return runs.length ? runs : t.targets;
+};
+
 const later = (a: string, b: string) => (a > b ? a : b);
 
 /**
@@ -77,7 +87,7 @@ export function incubationProblems(i: IncubationInput): string[] {
   const entries = [
     ...i.targets.test
       .filter((t) => t.status !== 'advisory' && t.targets.some((x) => statusOn(t, x) === 'incubating'))
-      .map((t) => ({ id: t.id, issues: t.issues, clock: t.targets.some((x) => statusOn(t, x) === 'incubating' && !reportOnlyByDesign(t, x)), red: t.targets.filter((x) => statusOn(t, x) === 'incubating' && i.nightly?.get(t.id)?.get(x) === 'red') })),
+      .map((t) => ({ id: t.id, issues: t.issues, clock: clockTargets(t).some((x) => statusOn(t, x) === 'incubating' && !reportOnlyByDesign(t, x)), red: t.targets.filter((x) => statusOn(t, x) === 'incubating' && i.nightly?.get(t.id)?.get(x) === 'red') })),
     ...i.targets.security.test.filter((t) => t.status === 'incubating').map((t) => ({ id: t.id, issues: t.issues, clock: true, red: [] as string[] })),
   ];
   for (const e of entries) {

@@ -144,3 +144,22 @@ test('the ceiling skips a perf test only where it is report-only by design (owne
   const t = graduated.test[0]!;
   for (const x of t.targets) expect(reportOnlyByDesign(t, x), x).toBe(!isGatedTarget(x));
 });
+
+test('the ceiling does not count a target the test is excluded on, and still counts every one it runs on (BT-7006)', () => {
+  const now = new Date(Date.parse(`${CEILING_STARTS}T00:00:00Z`) + (INCUBATION_CEILING_DAYS + 1) * 86400000);
+  const over = (entry: string) => {
+    const targets = parseTargets(`${TOML.split('[[test]]')[0]!}[[test]]\nid = "smoke/a.test.ts::x"\nstatus = "incubating"\ntargets = ["linux-x86_64", "macos-arm64"]\notp = ["min", "max"]\n${entry}`);
+    return incubationProblems({ targets, now, landed: new Map(), issues: new Map() }).length;
+  };
+  const exclude = (target: string, otp = '') => `[[test.exclude]]\ntarget = "${target}"\n${otp}reason = "no build there"\n`;
+  const graduated = 'status_by_target = { linux-x86_64 = "blocking" }\n';
+  // Blocking wherever it runs: nothing is left to graduate.
+  expect(over(graduated + exclude('macos-arm64'))).toBe(0);
+  // Not excluded, or only on one OTP role: it still runs there, so it still counts.
+  expect(over(graduated)).toBe(1);
+  expect(over(graduated + exclude('macos-arm64', 'otp = "min"\n'))).toBe(1);
+  // Incubating where it does run: the exclusion elsewhere does not hide it.
+  expect(over(exclude('macos-arm64'))).toBe(1);
+  // Excluded everywhere: it never runs, so it stays flagged.
+  expect(over(exclude('linux-x86_64') + exclude('macos-arm64'))).toBe(1);
+});
