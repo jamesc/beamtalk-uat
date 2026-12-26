@@ -148,12 +148,13 @@ git = "https://github.com/jamesc/beamtalk-examples.git"
 # ── J3 registry packages (ADR 0154 § 5, § 6; BT-5317) ──────────────────────
 # J3 builds and runs registry packages (buccaneer, catalina, hpack): THIRD-PARTY code, so it
 # runs in j9.yml's isolated jobs like J9 (ADR § 7), one job per leg, never in a gate leg.
-# `cadences` as for [[j9.leg]]: edge-hourly (linux), nightly and the weekly run.
+# `cadences` as for [[j9.leg]]: edge-hourly, nightly, a release candidate (ADR § 10: all four
+# layers; BT-7006) and the weekly run.
 
 [[j3.leg]]
 target = "linux-x86_64"
 otp = "min"
-cadences = ["edge-hourly", "nightly", "weekly"]
+cadences = ["edge-hourly", "nightly", "release", "weekly"]
 
 # ── Adversarial, isolated (BT-5319, ADR 0154 § 7) ─────────────────────────────
 # The adversarial tests that point the toolchain at a malicious registry or index entry

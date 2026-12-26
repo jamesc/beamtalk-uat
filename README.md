@@ -388,7 +388,7 @@ cuts the network (every proxy variable at a dead port): the locked project still
 from its cache, and an uncached `deps add` fails, naming the package and the network.
 
 J3 runs registry code, so it is `@thirdparty` and runs only in `j9.yml`, on its own leg
-(`[[j3.leg]]`: linux, min-major; edge-hourly, nightly, weekly). The J9 report job reads
+(`[[j3.leg]]`: linux, min-major; edge-hourly, nightly, release, weekly). The J9 report job reads
 its result like a J9 shard's. Local run: `npm run uat:j3`.
 
 ## User-level perf (ADR 0154 § 8, BT-5321)
