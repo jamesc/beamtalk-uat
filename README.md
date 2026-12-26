@@ -233,7 +233,8 @@ Owner decisions of 2026-12-02 (ADR 0154 § 10 records them):
    the test, or from the day its last linked issue closed, and never before 2026-12-07, the day the
    check landed (`CEILING_STARTS`), so the first overdue is 2026-12-22. A perf test's clock does not count
    a target where perf is report-only by design (`GATED_TARGETS` in `lib/bench.ts`): it can never be
-   green there (owner decision 2026-12-26, BT-7006).
+   green there (owner decision 2026-12-26, BT-7006). Nor does any test's clock count a target it is
+   excluded on, where it never runs.
 6. **Perf** graduates by the same bar, on linux-x86_64 and macos-arm64 only: there a green is a ratio to
    the previous release within `bench/thresholds.toml`'s limit (BT-5407). On a report-only target, or with
    no previous release measured, its green counts as skipped.
