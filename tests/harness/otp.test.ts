@@ -125,6 +125,18 @@ test('documentedStepClass: a missing installer or a timeout is infra, a failing 
   expect(documentedStepClass(r(2, 'kerl: configure failed\n'))).toBe('docs');
 });
 
+test("documentedStepClass: Homebrew's own download losing the network is infra; an HTTP answer or any other brew error is docs (BT-7210)", async () => {
+  const { documentedStepClass } = await import('../../lib/otp.ts');
+  const curl = (code: number) =>
+    `\u001b[31mError:\u001b[0m Failure while executing; \`/usr/bin/env /opt/homebrew/Library/Homebrew/shims/shared/curl --disable --fail --speed-limit 100 --speed-time 5 https://formulae.brew.sh/api/internal/packages.arm64_sequoia.jws.json\` exited with ${code}. Here's the output:\n`;
+  const cls = (stderr: string) => documentedStepClass({ code: 1, stderr, timedOut: false });
+  for (const code of [6, 7, 28, 52, 56]) expect(cls(`Warning: The following taps are not trusted:\n${curl(code)}`), `curl ${code}`).toBe('infra');
+  expect(cls(curl(22)), 'an HTTP error is an answer').toBe('docs');
+  expect(cls(curl(286)), 'not a prefix match').toBe('docs');
+  expect(cls(`${curl(28)}Error: No available formula with the name "erlang@29".\n`), 'another error beside it').toBe('docs');
+  expect(cls('Error: Failure while executing; `/usr/bin/make install` exited with 28.\n'), 'not a download').toBe('docs');
+});
+
 test('J1 classes its OTP provisioning: the documented install by documentedStepClass, the second OTP infra (BT-5450)', () => {
   const src = readFileSync(join(import.meta.dirname, '..', 'journeys', 'j1-install.test.ts'), 'utf8');
   const documented = /test\('J1: the documented OTP install provides a supported erl'[\s\S]*?\n\}\);/.exec(src)?.[0] ?? '';
