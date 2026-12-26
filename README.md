@@ -213,6 +213,10 @@ Owner decisions of 2026-12-02 (ADR 0154 § 10 records them):
    `status_by_target` therefore differs while a target catches up. Code: `lib/graduation.ts`
    `heldBack`/`findGraduations`; each run's title gives its channel. A dry run prints how many
    (test, target) pairs each condition holds back, so the missing runs are visible.
+   Which runs count (BT-7006): a test of an isolated suite (J9, J3, perf, the isolated adversarial
+   tests) is counted over the runs that include that suite's leg there, so an edge gate run, which never
+   runs it, is not one of its runs. `graduate.yml` runs daily and when a release candidate's gate run
+   completes: edge runs push the candidate out of a target's last 10 within hours.
 2. **Order.** J8 and J10 first (user-data risk); then `cli/release` with `adversarial/signals` and
    `locks`; then J5; then the security tests; then the remaining Layer-1 contracts and adversarial tests.
    The bot applies the bar to every test, so the order is the order they are expected to meet it, not a

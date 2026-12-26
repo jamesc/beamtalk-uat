@@ -13,7 +13,7 @@ import type { TargetName } from '../schemas/index.ts';
 import { TargetName as TargetNameSchema } from '../schemas/index.ts';
 import { FAILURE_CLASSES } from './classify.ts';
 import { parseLegResultArtifact, type GateResult, type Outcome } from './gate-result.ts';
-import { gatesOn, parseTargets, statusOn } from './targets.ts';
+import { gatesOn, inIsolatedSuite, ISOLATED_SUITES, ISOLATED_TEST_SUITES, parseTargets, PROMOTION_PROJECT, statusOn, type IsolatedSuite, type TargetsFile } from './targets.ts';
 
 export const GRADUATION_STREAK = 10;
 
@@ -50,12 +50,57 @@ export function targetOutcome(run: NightlyRun, id: string, target: TargetName): 
 /** What is known of each linked issue: `open`, or `closed`. An issue not in the map is unknown. */
 export type IssueStates = ReadonlyMap<string, 'open' | 'closed'>;
 
+type TestEntry = TargetsFile['test'][number];
+
+/**
+ * The gate-run channels that run `entry` on `target` (BT-7006): those of the legs of its suite that
+ * it gates on. An isolated suite (J9, J3, perf, the isolated adversarial tests) has legs of its own,
+ * and its `edge-hourly` cadence is edge-hourly.yml's, never a gate run's: an edge gate run has a leg
+ * on the target but does not run the test, so it says nothing about it. J1 unflagged runs in no gate run.
+ */
+export function gateChannels(targets: TargetsFile, entry: TestEntry, target: TargetName): Set<RunChannel> {
+  if (entry.id.startsWith(`${PROMOTION_PROJECT}/`)) return new Set();
+  const here = <L extends { target: TargetName; otp: 'min' | 'max' }>(legs: L[]) => legs.filter((l) => l.target === target && gatesOn(entry, l.target, l.otp));
+  const suites = [...Object.keys(ISOLATED_SUITES), ...Object.keys(ISOLATED_TEST_SUITES)] as IsolatedSuite[];
+  const suite = suites.find((s) => inIsolatedSuite(entry, s));
+  const on = new Set<string>(suite ? here(targets[suite].leg).flatMap((l) => l.cadences) : here(targets.leg).flatMap((l) => l.channels));
+  return new Set((['edge', 'nightly', 'release'] as const).filter((c) => on.has(c)));
+}
+
+/** Does `run` count for a test that runs on `target` in the runs of `channels`? */
+function countsFor(run: NightlyRun, target: TargetName, channels?: ReadonlySet<RunChannel>): boolean {
+  if (channels && run.channel && !channels.has(run.channel)) return false;
+  // A run with no result at all (it crashed before any leg reported) is red for every target.
+  return run.legs.length === 0 || run.legs.some((l) => l.target === target);
+}
+
+/**
+ * Whether graduation still needs a run of `channel`, given the newer runs already read (BT-7006): some
+ * incubating (test, target) that such a run would run has fewer than `streak` runs that count. Edge
+ * runs start every 20 minutes and skip some targets, so a fixed number of the newest runs never
+ * reaches back to ten runs of those targets; older edge runs are skipped instead.
+ */
+export function needsRun(targets: TargetsFile, history: NightlyRun[], channel: RunChannel, streak = GRADUATION_STREAK): boolean {
+  const wanted = new Map<string, [TargetName, Set<RunChannel>]>();
+  for (const e of targets.test) {
+    if (e.status === 'advisory') continue;
+    for (const t of e.targets) {
+      if (statusOn(e, t) === 'blocking') continue;
+      const channels = gateChannels(targets, e, t);
+      if (channels.has(channel)) wanted.set(`${t} ${[...channels].join()}`, [t, channels]);
+    }
+  }
+  return [...wanted.values()].some(([t, channels]) => history.filter((r) => countsFor(r, t, channels)).length < streak);
+}
+
 /**
  * Why `entry` is held back from graduating on a target, or null when the bar is met
  * (owner decision on BT-5718, 2026-12-02): the newest GRADUATION_STREAK runs that ran a leg on the
  * target are all green for the test, at least one is a release-candidate run (the rest edge or
  * nightly), no linked issue is open, and no result is flaky (see {@link targetOutcome}).
  * A linked issue whose state is unknown holds the test: never a silent pass.
+ * `channels` ({@link gateChannels}) are the runs that run the test there; a run of another channel
+ * is not one of its runs. A run of these channels without a result for the test is not green.
  */
 export function heldBack(
   entry: { id: string; issues: readonly string[] },
@@ -63,11 +108,12 @@ export function heldBack(
   history: NightlyRun[],
   issueStates: IssueStates,
   streak = GRADUATION_STREAK,
+  channels?: ReadonlySet<RunChannel>,
 ): string | null {
   const open = entry.issues.filter((i) => issueStates.get(i) !== 'closed');
   if (open.length) return `linked issue ${open.join(', ')} is open or its state is unknown`;
-  // A run with no result at all (it crashed before any leg reported) is red for every target.
-  const onTarget = history.filter((r) => r.legs.length === 0 || r.legs.some((l) => l.target === target));
+  if (channels && !channels.has('release')) return `no release-candidate run has a leg for it on ${target}`;
+  const onTarget = history.filter((r) => countsFor(r, target, channels));
   const recent = onTarget.slice(0, streak);
   if (recent.length < streak) return `${recent.length} of ${streak} runs on ${target}`;
   const notGreen = recent.find((r) => targetOutcome(r, entry.id, target) !== 'passed');
@@ -90,7 +136,7 @@ export function findGraduations(targetsText: string, history: NightlyRun[], issu
     for (const target of entry.targets) {
       if (statusOn(entry, target) === 'blocking') continue;
       if (!(['min', 'max'] as const).some((o) => gatesOn(entry, target, o))) continue;
-      if (heldBack(entry, target, history, issueStates, streak) === null) out.push({ id: entry.id, target });
+      if (heldBack(entry, target, history, issueStates, streak, gateChannels(targets, entry, target)) === null) out.push({ id: entry.id, target });
     }
   }
   return out;
