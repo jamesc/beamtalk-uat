@@ -10,7 +10,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CLASS, annotateDownstream, FAILURE_CLASSES, annotateFailureClass, classify, normaliseError } from '../../lib/classify.ts';
-import { loadTargets } from '../../lib/targets.ts';
+import { TARGETS_TOML } from '../../lib/targets.ts';
+import { asIncubating } from './incubating.ts';
 import {
   bodyFor,
   commentFor,
@@ -37,7 +38,7 @@ import {
 const ROOT = join(import.meta.dirname, '..', '..');
 const FIX = join(import.meta.dirname, 'fixtures', 'triage');
 const TEST_ID = 'smoke/plumbing.test.ts::beamtalk new scaffolds a project that builds';
-const targets = loadTargets();
+const targets = parseTargets(asIncubating(readFileSync(TARGETS_TOML, 'utf8'), TEST_ID));
 const fixture = (dir: string, leg: string): DetailedReport => JSON.parse(readFileSync(join(FIX, dir, leg, 'test-results', 'report.json'), 'utf8'));
 const LEG = { target: 'linux-x86_64', otp: 'min' } as const;
 

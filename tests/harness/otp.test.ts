@@ -176,7 +176,7 @@ test('J1 checks the erl on PATH is the documented install, classed docs, linked 
   );
   const toml = readFileSync(join(import.meta.dirname, '..', '..', 'targets.toml'), 'utf8');
   const entry = /id = "journeys\/j1-install\.test\.ts::J1: the documented OTP install provides a supported erl"[\s\S]*?(?=\n\[\[)/.exec(toml)?.[0] ?? '';
-  expect(entry).toMatch(/^status = "incubating"$/m);
+  expect(entry).toMatch(/^status = "(incubating|blocking)"$/m); // it may graduate (BT-7006)
   // The entry must keep linking these open Bugs. triage.yml's bot may link more (an added link never
   // weakens the gate), so the list is checked to contain them, not to equal them.
   const issues = /^issues = \[(.*)\]$/m.exec(entry)?.[1] ?? '';

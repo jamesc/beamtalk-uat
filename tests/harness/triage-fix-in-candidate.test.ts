@@ -32,12 +32,13 @@ import {
   type ToolchainFacts,
 } from '../../lib/triage.ts';
 import { parseTargets, TARGETS_TOML } from '../../lib/targets.ts';
+import { asIncubating } from './incubating.ts';
 import { commitLookup } from '../../scripts/triage/github.ts';
 import { linearClient } from '../../scripts/triage/linear.ts';
 
 const FIX = join(import.meta.dirname, 'fixtures', 'triage');
 const TEST_ID = 'smoke/plumbing.test.ts::beamtalk new scaffolds a project that builds';
-const targetsText = readFileSync(TARGETS_TOML, 'utf8');
+const targetsText = asIncubating(readFileSync(TARGETS_TOML, 'utf8'), TEST_ID);
 const withLinks = (...issues: string[]) => parseTargets(linkIssues(targetsText, issues.map((issue) => ({ id: TEST_ID, issue }))));
 const report = (): DetailedReport => JSON.parse(readFileSync(join(FIX, 'in', 'report-linux-x86_64-otp28-1-1', 'test-results', 'report.json'), 'utf8'));
 const redsOn = (targets = withLinks('BT-5395')) => markFlaky(extractReds(report(), targets, { target: 'linux-x86_64', otp: 'min' }, 1), () => false);

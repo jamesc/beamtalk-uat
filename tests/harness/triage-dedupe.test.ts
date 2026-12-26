@@ -20,13 +20,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as triage from '../../lib/triage.ts';
 import { linkIssues, markFlaky, planTriage, executeTriage, extractReds, type CommitLookup, type DetailedReport, type LinearClient, type LinearIssue, type NewIssue, type Red, type RunContext } from '../../lib/triage.ts';
-import { loadTargets, parseTargets, TARGETS_TOML } from '../../lib/targets.ts';
+import { parseTargets, TARGETS_TOML } from '../../lib/targets.ts';
+import { asIncubating } from './incubating.ts';
 import { linearClient } from '../../scripts/triage/linear.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const FIX = join(import.meta.dirname, 'fixtures', 'triage');
 const TEST_ID = 'smoke/plumbing.test.ts::beamtalk new scaffolds a project that builds';
-const targetsText = readFileSync(TARGETS_TOML, 'utf8');
+const targetsText = asIncubating(readFileSync(TARGETS_TOML, 'utf8'), TEST_ID);
+const loadTargets = () => parseTargets(targetsText);
 /** targets.toml with TEST_ID linking `issues`. */
 const withLinks = (...issues: string[]) => parseTargets(linkIssues(targetsText, issues.map((issue) => ({ id: TEST_ID, issue }))));
 const report = (): DetailedReport => JSON.parse(readFileSync(join(FIX, 'in', 'report-linux-x86_64-otp28-1-1', 'test-results', 'report.json'), 'utf8'));

@@ -27,10 +27,10 @@ import { appendFileSync, lstatSync, mkdtempSync, readdirSync, readFileSync, writ
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GateResult } from '../../lib/gate-result.ts';
-import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, GRADUATION_STREAK, graduationBody, graduationList, heldBack, isGraduationArtifact, mergeLegs, parseGateResultFile, type IssueStates, type NightlyRun, type RunChannel } from '../../lib/graduation.ts';
+import { applyGraduations, applySecurityGraduations, findGraduations, findSecurityGraduations, gateChannels, GRADUATION_STREAK, graduationBody, graduationList, heldBack, isGraduationArtifact, mergeLegs, needsRun, parseGateResultFile, type IssueStates, type NightlyRun, type RunChannel } from '../../lib/graduation.ts';
 import { ghGateRunsApi, securityHistory } from '../../lib/security-tie.ts';
 import { ghRecordsApi, readRecords } from '../../lib/provenance.ts';
-import { loadTargets, statusOn, TARGETS_TOML } from '../../lib/targets.ts';
+import { loadTargets, statusOn, TARGETS_TOML, type TargetsFile } from '../../lib/targets.ts';
 import { linearClient } from '../triage/linear.ts';
 import { CLOSED } from './linked-issues.ts';
 
@@ -57,30 +57,45 @@ function* walk(dir: string): Generator<string> {
 /** The largest gate-result file read: one leg's results are a few hundred KiB at most. */
 const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 
-/** Runs read at most: a target needs GRADUATION_STREAK runs of its own, and edge runs skip some targets. */
-const MAX_RUNS = 80;
+/** Runs listed: GitHub's most for a filtered list, about three weeks of runs (an edge run every 20 minutes). */
+const LISTED_RUNS = 1000;
 
 /**
- * Completed gate runs (edge, nightly, release), newest first, until every target has read
- * `limit` runs of its own. Only runs a `beamtalk-artifact` dispatch started count (a manual run is
+ * Runs downloaded at most, so that a target that never gets `limit` runs of its own cannot make
+ * this job read the whole list and time out. Only older runs are lost, so reaching it can hold a
+ * test back but never graduate one.
+ */
+const MAX_DOWNLOADS = 150;
+
+/**
+ * Completed gate runs (edge, nightly, release), newest first, until every (test, target) has read
+ * `limit` runs of its own (BT-7006, lib/graduation.ts needsRun): older edge runs are not
+ * downloaded once the targets they run have theirs, and the nightlies and releases before them
+ * still are. Only runs a `beamtalk-artifact` dispatch started count (a manual run is
  * not a candidate), and cancelled (superseded) runs are not candidates. A failed run that produced no
  * result at all is a RED run: it breaks the streak of every target.
  */
-function gateHistory(limit: number, targetNames: string[]): NightlyRun[] {
+function gateHistory(limit: number, targets: TargetsFile): NightlyRun[] {
   const rows = JSON.parse(
-    // 200: each nightly and release also adds a `Gate · security results` run (BT-5320).
-    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', '200', '--json', 'databaseId,displayTitle,conclusion,event,attempt']),
+    gh(['run', 'list', '--workflow', 'gate.yml', '--status', 'completed', '--limit', String(LISTED_RUNS), '--json', 'databaseId,displayTitle,conclusion,event,attempt']),
   ) as RunRow[];
   const nightlies = rows.filter((r) => /^Gate · (nightly|edge|release)\b/.test(r.displayTitle) && r.event === 'repository_dispatch' && ['success', 'failure'].includes(r.conclusion));
   const history: NightlyRun[] = [];
-  const enough = () => targetNames.every((t) => history.filter((r) => r.legs.length === 0 || r.legs.some((l) => l.target === t)).length >= limit);
+  let downloads = 0;
   for (const row of nightlies) {
-    if (history.length >= MAX_RUNS || enough()) break;
     const channel = /^Gate · (nightly|edge|release)\b/.exec(row.displayTitle)![1] as RunChannel;
+    if (!needsRun(targets, history, channel, limit)) continue;
+    if (++downloads > MAX_DOWNLOADS) {
+      console.log(`::warning title=graduation::stopped after ${MAX_DOWNLOADS} runs; a (test, target) with fewer than ${limit} of its own among them is held back`);
+      break;
+    }
     const dir = mkdtempSync(join(tmpdir(), `gate-${row.databaseId}-`));
     try {
       gh(['run', 'download', String(row.databaseId), '--pattern', 'gate-result-*', '--dir', dir]);
-    } catch {
+    } catch (e) {
+      // Any other failure (auth, network) fails this job: a run must not drop out of the count unseen.
+      // The wording is gh's own (scripts/governance/nightlies.ts relies on it too); if gh changes it, this job goes red.
+      if (!/no valid artifacts found/i.test(String((e as { stderr?: unknown }).stderr ?? '') + String((e as Error).message ?? ''))) throw e;
       // No artifacts. `success` is a skipped night (rolling release not published): not a
       // night. `failure` died before any leg reported: a red night that breaks the streak.
       if (row.conclusion === 'failure') history.push({ runId: row.databaseId, channel, legs: [] });
@@ -132,7 +147,7 @@ async function issueStates(ids: string[]): Promise<IssueStates> {
 const dry = process.argv.includes('--dry-run');
 const text = readFileSync(TARGETS_TOML, 'utf8');
 const targets = loadTargets();
-const history = gateHistory(GRADUATION_STREAK, Object.keys(targets.targets));
+const history = gateHistory(GRADUATION_STREAK, targets);
 console.log(`gate runs with results: ${history.length} (${history.filter((r) => r.channel === 'release').length} release candidates); need ${GRADUATION_STREAK} per target, one a release candidate`);
 const linked = [...new Set(targets.test.filter((t) => t.status !== 'advisory').flatMap((t) => t.issues))];
 const states = await issueStates(linked);
@@ -143,9 +158,9 @@ for (const e of targets.test) {
   if (e.status === 'advisory') continue;
   for (const t of e.targets) {
     if (statusOn(e, t) === 'blocking' || grads.some((g) => g.id === e.id && g.target === t)) continue;
-    const why = heldBack(e, t, history, states);
+    const why = heldBack(e, t, history, states, GRADUATION_STREAK, gateChannels(targets, e, t));
     if (!why) continue;
-    const kind = why.startsWith('linked issue') ? 'an open (or unknown) linked issue' : /^\d+ of \d+ runs/.test(why) ? `fewer than ${GRADUATION_STREAK} runs on the target` : why.startsWith('no release') ? 'no release-candidate run in its last 10' : 'a run in its last 10 where the test was not green';
+    const kind = why.startsWith('linked issue') ? 'an open (or unknown) linked issue' : /^\d+ of \d+ runs/.test(why) ? `fewer than ${GRADUATION_STREAK} runs on the target` : why.startsWith('no release-candidate run has') ? 'having no leg in a release-candidate run' : why.startsWith('no release') ? 'no release-candidate run in its last 10' : 'a run in its last 10 where the test was not green';
     held.set(kind, (held.get(kind) ?? 0) + 1);
   }
 }
