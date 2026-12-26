@@ -1747,6 +1747,19 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-6429"]
 
+# J6 framing (BT-5414): what stays of j6-interim when it goes.
+[[test]]
+id = "journeys/j6-framing.test.ts::J6 framing: beamtalk-lsp over hand-rolled Content-Length framing answers hover, completion, definition and documentSymbol"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-framing.test.ts::J6 framing: beamtalk-mcp over hand-rolled newline framing evaluates in the live workspace, with the project loaded"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # ── J6 Live development (BT-5322, ADR 0154 § 6) ───────────────────────────
 # New tests land incubating (BT-5314). They will absorb journeys/j6-interim.test.ts, which
 # stays (blocking) until these graduate: owner decision, see the BT-5322 follow-up issue.
