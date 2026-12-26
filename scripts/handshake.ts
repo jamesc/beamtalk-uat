@@ -14,13 +14,13 @@
 //   SECURITY_RECORD  the candidate's recorded security results, if any (handshake-security.ts)
 //   OUT_DIR          where dispatch.json is written (default: handshake)
 //
-// Once a security test is `blocking` (targets.toml, this checkout), a release candidate's result
-// folds in its security verdict: absent or mismatched results are `inconclusive` (BT-5433).
+// A release candidate's result folds in its security verdict: absent or mismatched results are a
+// `failure` (BT-7006); a red is one once the test is `blocking` (targets.toml, this checkout; BT-5433).
 //
 // GITHUB_OUTPUT: sha, run_id, status (true/false), context, state, description, dispatch (true/false).
 // Exits 1 when the input is unusable (no input, a malformed payload): beamtalk hears nothing,
 // so the run must be red and say why.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeOutput } from '../lib/gh-output.ts';
 import { HandshakeInput, planHandshake } from '../lib/handshake.ts';
@@ -56,10 +56,13 @@ const plan = planHandshake({
   result: input.result,
   runId,
   runConclusion: process.env.CANDIDATE_CONCLUSION || process.env.RUN_CONCLUSION || '',
-  security: payload.success ? securityGate(loadTargets(), record, payload.data.sha) : undefined,
+  security: payload.success ? securityGate(loadTargets(), record, payload.data.sha, input.security_dispatch) : undefined,
 });
 
-if (plan.note) console.log(`::warning title=handshake::${cmd(plan.note)}`);
+if (plan.note) {
+  console.log(`::warning title=handshake::${cmd(plan.note)}`);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Handshake\n\n${plan.note.replace(/[\r\n]+/g, ' ')}\n`);
+}
 if (plan.skip) {
   console.log(`::${plan.error ? 'error' : 'notice'} title=handshake::${cmd(plan.skip)}`);
   output('status', 'false');

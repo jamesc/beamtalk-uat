@@ -38,7 +38,8 @@
 #            The gate is the ratio to that release; its limit is in bench/thresholds.toml (BT-5407).
 #   security-dispatch   (BT-5320, ADR § 7) for a release or nightly `beamtalk-artifact` payload,
 #            starts the PRIVATE security run: repository_dispatch `beamtalk-artifact` (the same
-#            payload) to jamesc/beamtalk-uat-security. Skips cleanly without its token.
+#            payload) to jamesc/beamtalk-uat-security. A release candidate whose security run was
+#            not started fails `result`, whatever the reason; a nightly reports it (BT-7006).
 #   security-results    (BT-5320) a `security-results` dispatch FROM that private run: the
 #            candidate's sha (BT-5433) and pass, fail or skip per security test ID, nothing else
 #            (schemas/dispatch.ts). Checked against targets.toml [[security.test]]; only a
@@ -531,7 +532,7 @@ jobs:
   # one), and evaluates each leg's raw report against its own targets.toml.
   result:
     name: Gate result
-    needs: [resolve, gate, j9-report, perf]
+    needs: [resolve, gate, j9-report, perf, security-dispatch]
     if: always() && github.event.action != 'security-results'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -593,6 +594,9 @@ jobs:
           MANIFEST_SHA256: ${{ needs.resolve.outputs.manifest_sha256 }}
           HANDSHAKE_OUT: ${{ github.event_name == 'repository_dispatch' && github.event.action == 'beamtalk-artifact' && 'handshake-input' || '' }}
           HANDSHAKE_EVENT: ${{ github.event_name }}
+          # BT-7006: how starting the private security run ended; empty when that job died first.
+          SECURITY_DISPATCH: ${{ needs.security-dispatch.outputs.state }}
+          SECURITY_HTTP: ${{ needs.security-dispatch.outputs.http }}
           HANDSHAKE_PAYLOAD: ${{ toJSON(github.event.client_payload) }}
           GH_TOKEN: ${{ github.token }}
         run: npx tsx scripts/gate-verdict.ts
@@ -743,7 +747,9 @@ jobs:
   # This only starts that run (the same payload, to jamesc/beamtalk-uat-security); its result
   # comes back later as a `security-results` dispatch (next job). UAT_SECURITY_DISPATCH_TOKEN:
   # fine-grained, jamesc/beamtalk-uat-security only, Contents: Read and write (POST /dispatches
-  # needs it). Without it, a notice and nothing else. It never affects this run's result.
+  # needs it). It never fails this run by itself: it says how it ended (`state`: started, no-secret or
+  # refused; empty when it died first), and the `result` job fails a RELEASE candidate whose security
+  # run was not started (owner decision 2026-12-26, BT-7006). A nightly only reports it.
   # Only after resolve verified the payload (not superseded, not skipped), on its checked channel.
   # `continue-on-error` on the JOB: a timeout or runner failure here never fails the Gate run.
   security-dispatch:
@@ -757,20 +763,31 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
+    outputs:
+      state: ${{ steps.send.outputs.state }}
+      http: ${{ steps.send.outputs.http }}
     steps:
-      - name: repository_dispatch beamtalk-artifact to jamesc/beamtalk-uat-security
+      - id: send
+        name: repository_dispatch beamtalk-artifact to jamesc/beamtalk-uat-security
         env:
           GH_TOKEN: ${{ secrets.UAT_SECURITY_DISPATCH_TOKEN }}
           PAYLOAD_JSON: ${{ toJSON(github.event.client_payload) }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::notice title=security run not started::UAT_SECURITY_DISPATCH_TOKEN is not set"
+            echo "state=no-secret" >> "$GITHUB_OUTPUT"
+            echo "::warning title=security run not started::UAT_SECURITY_DISPATCH_TOKEN is not set (fine-grained, jamesc/beamtalk-uat-security only, Contents: Read and write)"
             exit 0
           fi
           jq -n --argjson p "$PAYLOAD_JSON" '{event_type: "beamtalk-artifact", client_payload: $p}' > security-dispatch.json
-          gh api repos/jamesc/beamtalk-uat-security/dispatches --input security-dispatch.json \
-            || { echo "::warning::dispatch refused: the token needs Contents: Read and write on jamesc/beamtalk-uat-security"; exit 1; }
+          # Only the HTTP status is kept of a refusal: nothing else the API answers is printed.
+          if ! gh api repos/jamesc/beamtalk-uat-security/dispatches --input security-dispatch.json > /dev/null 2> dispatch.err; then
+            http="$(grep -Eo 'HTTP [0-9]{3}' dispatch.err | head -n 1 | cut -d' ' -f2 || true)"
+            { echo "state=refused"; echo "http=${http}"; } >> "$GITHUB_OUTPUT"
+            echo "::warning title=security run not started::dispatch refused (HTTP ${http:-none}): the token needs Contents: Read and write on jamesc/beamtalk-uat-security"
+            exit 1
+          fi
+          echo "state=started" >> "$GITHUB_OUTPUT"
           echo "started the private security run"
 
   # BT-5320: the private security run's results. Data only (schemas/dispatch.ts

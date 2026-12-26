@@ -17,14 +17,14 @@
 # sends a fresh dispatch with the final result. A cancelled run (superseded, or a newer
 # nightly) sends nothing.
 #
-# PRIVATE SECURITY RESULTS (BT-5433, owner decision 2026-12-01: tie them by `sha`). Once any
-# `[[security.test]]` in targets.toml is `blocking`, a release candidate's `uat-gate` folds in its
-# security verdict: the newest `security-results` record for the payload's sha recorded since the
-# candidate's run was created (gate.yml's `security-results` job), and `inconclusive` while there
-# is none. When the results arrive after the candidate's run completed, their own
+# PRIVATE SECURITY RESULTS (BT-5433, owner decision 2026-12-01: tie them by `sha`). A release
+# candidate's `uat-gate` folds in its security verdict: the newest `security-results` record for the payload's sha recorded since the
+# candidate's run was created (gate.yml's `security-results` job), and `failure` while there
+# is none, whatever the tests' status (owner decision 2026-12-26, BT-7006). A red counts once its
+# test is `blocking`. When the results arrive after the candidate's run completed, their own
 # `Gate · security results` run completes too: this workflow then finds the candidate's run by
 # that sha and sends a fresh `uat-gate` for it (scripts/handshake-security.ts,
-# lib/security-tie.ts). While every security test is `incubating`, nothing changes.
+# lib/security-tie.ts). A nightly without results is reported, never failed.
 #
 # SECRET (owner decision: one token), read by name: BEAMTALK_STATUS_TOKEN, fine-grained,
 # jamesc/beamtalk only, with Commit statuses: Read and write AND Contents: Read and write
@@ -121,7 +121,7 @@ jobs:
         run: npx tsx scripts/handshake-input.ts
 
       # BT-5433: the candidate's security results, tied by its sha. For a candidate's run, the
-      # newest record for its sha (none: `inconclusive` once a security test is blocking). For a
+      # newest record for its sha (none: `failure`, BT-7006). For a
       # `Gate · security results` run, the release candidate run with that sha, planned again.
       # Artifacts are data: parsed and Zod-checked, never executed.
       - name: Tie the security results to the candidate

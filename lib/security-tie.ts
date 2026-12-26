@@ -9,8 +9,8 @@
  * `security-results` job checks the payload and records it, re-serialised from the parsed data, as
  * the `security-results` artifact of its own `Gate · security results` run. Two readers look it up
  * here, as DATA (Zod-checked, never executed):
- *   - handshake.yml folds the candidate's security verdict into `uat-gate` once a security test
- *     is `blocking`: when the candidate's run completes (`findSecurityRecord`), and again when
+ *   - handshake.yml folds the candidate's security verdict into `uat-gate` (none recorded is a
+ *     `failure`, BT-7006): when the candidate's run completes (`findSecurityRecord`), and again when
  *     the results arrive after it (`findCandidateRun`);
  *   - graduate.yml counts green nightlies per security test ID by the nightly's sha
  *     (`listSecurityRecords`).

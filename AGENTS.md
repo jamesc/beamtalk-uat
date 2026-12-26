@@ -125,7 +125,7 @@ yours to file with the Linear MCP; the full recipe is in `CLAUDE.md`. A red in a
 
 Only `blocking` tests decide a gate run, and the result is one of three values:
 - `success`.
-- `failure`.
+- `failure`; also for a release candidate whose private security tests did not run (BT-7006).
 - `inconclusive`: only `infra` reds, a leg with no result, or a report error. It is
   re-run once.
 
