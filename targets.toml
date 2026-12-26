@@ -985,6 +985,7 @@ issues = ["BT-6592"]
 [[test]]
 id = "journeys/j8-upgrade.test.ts::J8: upgrade from the previous release: same project builds, tests and releases; --upgrade-from is clean; old state is harmless"
 status = "incubating"
+status_by_target = { macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5667", "BT-5877"]
@@ -2407,7 +2408,7 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/j7-liveview.test.ts::J7: the published IDE archive attaches to a workspace of the same release; eval, the System Browser and a method edited in the IDE are live in the workspace"
 status = "incubating"
-status_by_target = { macos-x86_64 = "blocking" }
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking", macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 channels = ["nightly", "release"]
@@ -2419,7 +2420,7 @@ reason = "no IDE host build (ADR 0091)"
 [[test]]
 id = "journeys/j7-liveview.test.ts::J7: a class-side method edited and compiled in the published IDE is live on the class side of the workspace"
 status = "incubating"
-status_by_target = { macos-x86_64 = "blocking" }
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking", macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 channels = ["nightly", "release"]
@@ -2433,7 +2434,7 @@ reason = "no IDE host build (ADR 0091)"
 [[test]]
 id = "journeys/j7-liveview.test.ts::J7: bin/server <workspace-id> attaches straight after beamtalk run . reports the workspace started"
 status = "incubating"
-status_by_target = { macos-x86_64 = "blocking" }
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking", macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 channels = ["nightly", "release"]
