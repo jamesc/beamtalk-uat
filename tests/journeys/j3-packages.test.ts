@@ -13,6 +13,8 @@
 //   4. run . (`Started hello_web v` on stderr, then HTTP polling)
 //   offline: HTTPS_PROXY at a dead port; the locked project builds from its cache, and an
 //            unlocked `deps add` fails with a message that says why.
+//   escript: a command-line tool that uses `http` from the registry, built with
+//            `build --escript` and run without beamtalk, fetches from a local server (BT-7271).
 //
 // Step 8: `run .` starts a background workspace and RETURNS (J2, BT-5372), so the
 // documented way to stop the service is `workspace stop`, not Ctrl+C.
@@ -29,17 +31,21 @@
 // (`uat.privateEpmdForAll()`, as J2) and checks its workspace registered there, not on the
 // shared epmd. The leak check stays scoped to this test's workspaces as well.
 //
-// THIS RUNS THIRD-PARTY CODE (buccaneer, catalina and hpack are their authors' code). In
+// THIS RUNS THIRD-PARTY CODE (buccaneer, catalina, hpack, http and mint are their authors' code). In
 // CI it runs only in the isolated job (.github/workflows/j9.yml: `permissions: {}`, no
 // secrets, ADR § 7), selected by `@j3`. It carries `@thirdparty`, which every other
 // workflow excludes. Never add it to a job that has a token permission or a secret.
 
 import { existsSync } from 'node:fs';
 import { cp, readdir, readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { externalFailure, hostReachable, looksLikeNetworkFailure } from '../../lib/classify.ts';
-import { expect, ownWorkspaceIds, plain, remainingWorkspaceProcs, scaffold, snapshot, test, workspaceRegistrations, type RunResult, type Uat } from '../../lib/index.ts';
+import { expect, ownWorkspaceIds, plain, remainingWorkspaceProcs, scaffold, snapshot, test, workspaceRegistrations, writeSource, type RunResult, type Uat } from '../../lib/index.ts';
 import { refusesConnections, waitForHttp, type HttpResponse } from '../../lib/http.ts';
+import { pathKey, pathWithout } from '../../lib/otp.ts';
+import { findOnPath } from '../../lib/proc.ts';
 import { deadProxyEnv, DEFAULT_REGISTRY, parseLockfile } from '../../lib/registry.ts';
 import type { Lockfile } from '../../schemas/index.ts';
 import { parse } from 'smol-toml';
@@ -58,9 +64,8 @@ const DEAD_PORT = 9;
 // cold build, a service start and a rebuild, each bounded by its own step guard below.
 // The test budget sits above the sum of the HTTP journey's step guards (~33.5 min with the default 60 s guards), so a
 // slow step is named by its own guard and `workspace stop` still runs; never the test clock.
-// Both tests in order (~51 min worst case) stay inside j9.yml's 75-min global timeout.
-// `default` mode: the two tests run in order in one worker, and a red in the first does not
-// skip the second.
+// The three tests in order (~64 min worst case) stay inside j9.yml's 75-min global timeout.
+// `default` mode: the tests run in order in one worker, and a red in one does not skip the next.
 test.describe.configure({ mode: 'default', timeout: 36 * 60_000 });
 const NET = { timeoutMs: 180_000 };
 const BUILD = { timeoutMs: 300_000 };
@@ -72,17 +77,23 @@ async function lockfile(dir: string): Promise<Lockfile> {
   return parseLockfile(await readFile(join(dir, 'beamtalk.lock'), 'utf8'));
 }
 
+/**
+ * After a `deps add` from the live registry: the network under it failing is infra (BT-5723), but
+ * only when the harness cannot reach the registry either: the candidate's own TLS or proxy handling
+ * failing while the host is up is the candidate's red. A 4xx answer keeps its class too.
+ */
+async function classifyRegistryNetwork(r: RunResult): Promise<void> {
+  if (r.code !== 0 && (r.timedOut || looksLikeNetworkFailure(r.stdout + r.stderr)) && !(await hostReachable(DEFAULT_REGISTRY))) {
+    externalFailure(test.info(), 'registry-network');
+  }
+}
+
 /** `new --app`, `deps add buccaneer` from the real registry, the fixture overlaid on src/. */
 async function project(uat: Uat): Promise<string> {
   const dir = await uat.step('new --app', async () => scaffold(uat, NAME, { app: true }));
   await uat.step('deps add buccaneer (the real registry)', async () => {
     const r = await uat.bt(['deps', 'add', 'buccaneer'], { cwd: dir, timeoutMs: NET.timeoutMs - 10_000 });
-    // The network under the live registry failing is infra (BT-5723), but only when the harness
-    // cannot reach the registry either: the candidate's own TLS or proxy handling failing while the
-    // host is up is the candidate's red. A 4xx answer keeps its class too.
-    if (r.code !== 0 && (r.timedOut || looksLikeNetworkFailure(r.stdout + r.stderr)) && !(await hostReachable(DEFAULT_REGISTRY))) {
-      externalFailure(test.info(), 'registry-network');
-    }
+    await classifyRegistryNetwork(r);
     expect(r.code, out(r)).toBe(0);
     expect(r.stdout + r.stderr).toMatch(/buccaneer/);
     const toml = await readFile(join(dir, 'beamtalk.toml'), 'utf8');
@@ -251,4 +262,63 @@ test('J3: offline, a locked project builds from cache and an unlocked deps add f
     expect(err, 'says the network is why').toMatch(/connect|network|offline|unreachable|unable to access|proxy/i);
     expect(await snapshot(dir, ['_build']), 'a failed deps add leaves beamtalk.toml and beamtalk.lock alone').toEqual(before);
   }, { timeoutMs: 150_000 });
+});
+
+// The entry point of the escript test: one GET with the published HTTPClient. `body` is a String
+// or, when it is not UTF-8, a Binary, hence `displayString`.
+const FETCHER = `/// Entry point: prints the body of one GET to the URL given as the first argument.
+Object subclass: Fetcher
+
+  class main: args :: List(String) -> Nil =>
+    response := (HTTPClient get: args first) unwrap
+    Console printLine: "body: " ++ response body displayString
+`;
+
+// BT-7271 (BT-6911: `build --escript` once left every dependency out and said nothing). J2 builds an
+// escript without dependencies; this one needs the published `http` and its closure inside the file.
+test('J3: an escript that uses http from the registry fetches from a local server with no beamtalk on PATH', { tag: ['@j3', '@thirdparty'] }, async ({ uat }) => {
+  const dir = await uat.step('new', async () => scaffold(uat, 'fetcher'));
+
+  await uat.step('deps add http (the real registry)', async () => {
+    const r = await uat.bt(['deps', 'add', 'http'], { cwd: dir, timeoutMs: NET.timeoutMs - 10_000 });
+    await classifyRegistryNetwork(r);
+    expect(r.code, out(r)).toBe(0);
+    const http = (await lockfile(dir)).package.find((p) => p.name === 'http');
+    expect(http?.registry, 'http resolved through the registry').toBeDefined();
+  }, NET);
+
+  const file = join(dir, 'fetch');
+  await uat.step('build --escript --entry "Fetcher main:" creates the file', async () => {
+    await writeSource(dir, 'src/fetcher.bt', FETCHER);
+    const r = await uat.bt(['build', '--escript', '--entry', 'Fetcher main:', '-o', 'fetch'], { cwd: dir, timeoutMs: BUILD.timeoutMs - 10_000 });
+    expect(r.code, out(r)).toBe(0);
+    expect(existsSync(file), `${file} must exist`).toBe(true);
+  }, BUILD);
+
+  await uat.step('run without beamtalk on PATH, it prints the body the server sent', async () => {
+    // Everything a user has except the toolchain, as in J2: Erlang stays, beamtalk goes.
+    const base = uat.env.childEnv();
+    const key = pathKey(base);
+    const path = pathWithout('beamtalk', base[key] ?? '');
+    expect(findOnPath('beamtalk', path), 'the escript must run without beamtalk on PATH').toBeUndefined();
+    expect(findOnPath('escript', path), 'escript (part of Erlang) must stay on PATH').toBeDefined();
+
+    const body = `hello from node ${Date.now()}`;
+    const seen: string[] = [];
+    const server = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      res.end(body);
+    });
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/greeting`;
+      const r = await uat.run('escript', [file, url], { cwd: uat.env.tmp, env: { [key]: path }, timeoutMs: 80_000 });
+      expect(r.code, out(r)).toBe(0);
+      expect(r.stdout, out(r)).toContain(`body: ${body}`);
+      expect(seen, 'requests the server got').toEqual(['GET /greeting']);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }, { timeoutMs: 90_000 });
 });

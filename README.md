@@ -394,7 +394,9 @@ must print the `Started hello_web v` banner on stderr, and `GET /` on `$PORT` mu
 `200 hello from beamtalk` (`lib/http.ts`, which never reads a proxy). Then `workspace stop`
 must leave nothing behind, followed by `deps update` and a warm rebuild. A second test
 cuts the network (every proxy variable at a dead port): the locked project still builds
-from its cache, and an uncached `deps add` fails, naming the package and the network.
+from its cache, and an uncached `deps add` fails, naming the package and the network. A third (BT-7271) builds an escript that
+uses `http` from the registry and runs it with no `beamtalk` on PATH: it must print the body of
+`HTTPClient get:` from a server on loopback.
 
 J3 runs registry code, so it is `@thirdparty` and runs only in `j9.yml`, on its own leg
 (`[[j3.leg]]`: linux, min-major; edge-hourly, nightly, release, weekly). The J9 report job reads

@@ -26,6 +26,7 @@ const WF = (f: string) => readFileSync(join(ROOT, '.github', 'workflows', f), 'u
 const J3 = ISOLATED_SUITES.j3.file;
 const J3_HTTP = `${J3}::J3: a registry package serves HTTP from new --app, through deps update and a warm rebuild, and stops cleanly`;
 const J3_OFFLINE = `${J3}::J3: offline, a locked project builds from cache and an unlocked deps add fails clearly`;
+const J3_ESCRIPT = `${J3}::J3: an escript that uses http from the registry fetches from a local server with no beamtalk on PATH`;
 
 const ALL = { toolchains: { 'linux-x86_64': 'a', 'macos-arm64': 'b', 'macos-x86_64': 'c', 'windows-x86_64': 'd' }, otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
 const j3Legs = (c: Parameters<typeof buildJ9Matrix>[1]) => buildJ9Matrix(ALL, c).filter((l) => l.suite === 'j3');
@@ -86,14 +87,15 @@ test("j9.yml greps the leg's own suite, from the matrix through the environment,
 
 // ── the report job: each leg is scoped to its suite ─────────────────────────
 
-function j3Report(results: Partial<Record<'http' | 'offline', 'expected' | 'unexpected'>>): string {
+/** A J3 leg's report; the escript test (BT-7271) passed unless a case says otherwise. */
+function j3Report(results: Partial<Record<'http' | 'offline' | 'escript', 'expected' | 'unexpected'>>): string {
   const spec = (title: string, s: 'expected' | 'unexpected' | undefined) => (s ? [{ title, file: J3, tests: [{ status: s }] }] : []);
   return JSON.stringify({
     suites: [
       {
         title: J3,
         file: J3,
-        specs: [...spec(J3_HTTP.split('::')[1]!, results.http), ...spec(J3_OFFLINE.split('::')[1]!, results.offline)],
+        specs: [...spec(J3_HTTP.split('::')[1]!, results.http), ...spec(J3_OFFLINE.split('::')[1]!, results.offline), ...spec(J3_ESCRIPT.split('::')[1]!, results.escript ?? 'expected')],
       },
     ],
   });
@@ -434,7 +436,7 @@ test('registryProblem accepts local registries and refuses a network URL, the re
 test('targets.toml lists J3 incubating on its leg only, with the Bugs that keep it red', () => {
   const t = loadTargets();
   const j3 = t.test.filter((x) => x.id.startsWith(`${J3}::`));
-  expect(j3.map((x) => x.id).sort()).toEqual([J3_HTTP, J3_OFFLINE].sort());
+  expect(j3.map((x) => x.id).sort()).toEqual([J3_HTTP, J3_OFFLINE, J3_ESCRIPT].sort());
   for (const x of j3) {
     // It lands incubating and may graduate (BT-7006); it is never advisory.
     expect(['incubating', 'blocking'], x.id).toContain(x.status);
