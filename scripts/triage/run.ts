@@ -167,6 +167,7 @@ async function main(): Promise<void> {
     repo,
     runId,
     attempt: latest,
+    conclusion: arg('conclusion'),
     runUrl,
     releaseRepo: 'jamesc/beamtalk',
     toolchain: (t) => facts.get(t) ?? null,

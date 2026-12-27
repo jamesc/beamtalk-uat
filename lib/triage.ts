@@ -271,6 +271,8 @@ export interface RunContext {
   repo: string; // owner/name of beamtalk-uat
   runId: number;
   attempt: number;
+  /** How the run concluded, when known: a `success` run has no failed job to re-run. */
+  conclusion?: string;
   runUrl: string;
   /** Where the released artifacts live, for the public artifact link. */
   releaseRepo: string;
@@ -327,7 +329,7 @@ export type Action =
  * Decide what each red needs. `superseded` files nothing; the first `infra` red of a
  * run is re-run once and only a repeat notifies; everything else files (or comments).
  */
-export function planTriage(reds: Array<Red & { flaky: boolean }>, ctx: Pick<RunContext, 'attempt'>): Action[] {
+export function planTriage(reds: Array<Red & { flaky: boolean }>, ctx: Pick<RunContext, 'attempt' | 'conclusion'>): Action[] {
   const out: Action[] = [];
   const infra: Red[] = [];
   for (const r of uniqueByFingerprint(reds)) {
@@ -342,7 +344,9 @@ export function planTriage(reds: Array<Red & { flaky: boolean }>, ctx: Pick<RunC
   // in the run fails the gate (a blocking, unlisted or leg red of a failing class): then every failed
   // leg failed for infra alone, and a leg with a real blocking red is never re-run. Otherwise
   // the run is already a failure, and its infra reds go to the owner instead.
-  if (infra.length && reds.some(failsTheGate)) for (const r of infra) out.push({ kind: 'notify', red: { ...r, flaky: false } });
+  // A run that concluded `success` has no failed job (its infra reds are incubating or advisory), and
+  // GitHub refuses to re-run it: the refusal failed the triage job and skipped its later jobs.
+  if (infra.length && (ctx.conclusion === 'success' || reds.some(failsTheGate))) for (const r of infra) out.push({ kind: 'notify', red: { ...r, flaky: false } });
   else if (infra.length) out.unshift({ kind: 'rerun', reds: infra });
   return out;
 }
