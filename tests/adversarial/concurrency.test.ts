@@ -10,7 +10,8 @@
 //     output holds every method and compiles.
 //
 // The fixture (fixtures/counter_load) is an actor whose `bump` answers `#v1`; the test rewrites
-// it to `#v2` on disk and syncs while the load runs. Each test runs every child, the MCP
+// it to `#v2` on disk and syncs while the load runs, and the load goes on until the new method has
+// answered a fixed number of messages after the sync, however long that sync took. Each test runs every child, the MCP
 // workspace included (BT-5396 shipped), on its own epmd (`uat.privateEpmdForAll()`), and the
 // leak check is also scoped to this test's HOME.
 
@@ -24,16 +25,26 @@ import { stageFixture } from '../../lib/release.ts';
 import { runningWorkspaces } from '../../lib/signals.ts';
 
 const SENDERS = 4;
-// Each sender sends BATCHES batches of SIZE messages with a PAUSE_MS pause after each:
+// Each sender sends at least BATCHES batches of SIZE messages with a PAUSE_MS pause after each:
 // 4 x 40 per 10 ms is 16k msg/s nominal; with the round trips, a little over 10k msg/s, for ~5 s (each sender is paced to absolute deadlines, BT-5484).
 const BATCHES = 500;
 const SIZE = 40;
 const PAUSE_MS = 10;
 /** The rate the load must reach (ADR 0154 § 7: "4 senders drive 10k msg/s"). */
 const RATE = 10_000;
+/** The least the senders send. They go on past it until they are told to stop. */
 const TOTAL = SENDERS * BATCHES * SIZE;
+/** How long `Workspace sync` may take: the limit of its own call. */
+const SYNC_MS = 120_000;
+/**
+ * The most batches a sender sends: 30 s more than the sync may take. The load ended at BATCHES
+ * before, after ~5 s, and a sync that took 7 s on a busy Intel Mac met no load any more.
+ */
+const LIMIT = (SYNC_MS + 30_000) / PAUSE_MS;
 /** Replies tallied before the edit lands: the load is under way (a twentieth of it, ~0.4 s at the rate). */
 const UNDER_WAY = TOTAL / 20;
+/** Replies from `#v2` tallied after the sync has returned, before the senders are told to stop. */
+const AFTER_SYNC = UNDER_WAY;
 
 /**
  * Stop every session, each even when another's stop throws (a workspace node that outlived
@@ -45,7 +56,7 @@ async function stopAll(sessions: McpSession[]): Promise<void> {
   if (failures.length > 0) throw new Error(`stopping the MCP sessions failed:\n${failures.join('\n')}`);
 }
 
-/** `[a, b, c, d]` (an evaluate result) as numbers. */
+/** `[a, b, c]` (an evaluate result) as numbers. */
 function numbers(text: string): number[] {
   const m = /\[([\d,\s]+)\]|#\(([\d,\s]+)\)/.exec(text);
   if (!m) throw new Error(`not a list of numbers: ${JSON.stringify(text.slice(0, 200))}`);
@@ -68,8 +79,8 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
       expect(await ev('t := Tally spawn')).toContain('Tally');
     });
     const started = Date.now();
-    await uat.step(`start ${SENDERS} senders (${TOTAL} messages, ~10k msg/s)`, async () => {
-      expect(await ev(`LoadDriver start: c senders: ${SENDERS} batches: ${BATCHES} size: ${SIZE} pauseMs: ${PAUSE_MS} tally: t`)).toContain(String(SENDERS));
+    await uat.step(`start ${SENDERS} senders (at least ${TOTAL} messages, ~10k msg/s)`, async () => {
+      expect(await ev(`LoadDriver start: c senders: ${SENDERS} batches: ${BATCHES} limit: ${LIMIT} size: ${SIZE} pauseMs: ${PAUSE_MS} tally: t`)).toContain(String(SENDERS));
     });
     await uat.step('once replies are arriving: bump answers #v2 on disk, then Workspace sync', async () => {
       // On an event (BT-5723), not a fixed 1.5 s sleep: the edit lands once the load is visibly
@@ -93,9 +104,27 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
       const text = await readFile(source, 'utf8');
       expect(text).toMatch(/^\s+#v1$/m);
       await writeFile(source, text.replace(/^(\s+)#v1$/m, '$1#v2'));
-      const r = await ev('Workspace sync', 120_000);
+      const syncing = Date.now();
+      const r = await ev('Workspace sync', SYNC_MS);
+      test.info().annotations.push({ type: 'load', description: `Workspace sync took ${((Date.now() - syncing) / 1000).toFixed(1)} s under load` });
       expect(r, 'Workspace sync reported errors').toMatch(/#errors => #\(\)/);
     }, { timeoutMs: 240_000 });
+    await uat.step(`the load goes on until ${AFTER_SYNC} more replies come from the new method, then the senders are told to stop`, async () => {
+      const atSync = numbers(await ev('t report'));
+      let now = atSync;
+      const deadline = Date.now() + 20_000;
+      while (now[1]! - atSync[1]! < AFTER_SYNC && now[3]! === 0 && Date.now() < deadline) {
+        await sleep(25);
+        now = numbers(await ev('t report'));
+      }
+      // Nobody has told them to stop yet: a sender that finished ran into LIMIT, so the load did not outlast the sync.
+      if (now[3]! > 0) {
+        annotateFailureClass(test.info(), 'harness');
+        throw new Error(`${now[3]} of ${SENDERS} senders reached their limit of ${LIMIT} batches before they were told to stop (report ${JSON.stringify(now)})`);
+      }
+      await ev('t endLoad');
+      expect(now[1]! - atSync[1]!, `replies from the new method in the 20 s after the sync (report ${JSON.stringify(now)})`).toBeGreaterThanOrEqual(AFTER_SYNC);
+    });
     let finished = started;
     const report = await uat.step('every sender finishes', async () => {
       const deadline = Date.now() + 120_000; // from here, not from the start: the sync may be slow
@@ -111,26 +140,27 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
     }, { timeoutMs: 240_000 });
     // The load window: from the start call to the poll that saw every sender done (an upper bound).
     const elapsed = (finished - started) / 1000;
-    test.info().annotations.push({ type: 'load', description: `${TOTAL} messages in ${elapsed.toFixed(1)} s, ~${Math.round(TOTAL / elapsed)} msg/s; ${report[0]} from #v1, ${report[1]} from #v2` });
+    test.info().annotations.push({ type: 'load', description: `${report[4]} messages in ${elapsed.toFixed(1)} s, ~${Math.round(report[4]! / elapsed)} msg/s; ${report[0]} from #v1, ${report[1]} from #v2` });
     await uat.step('no message lost, every reply #v1 or #v2, both versions answered, and the actor is alive', async () => {
-      const [v1, v2, other] = report as [number, number, number, number];
+      const [v1, v2, other, , sent] = report as [number, number, number, number, number];
       expect(other, 'replies that were neither #v1 nor #v2').toBe(0);
-      expect(v1 + v2, 'replies received').toBe(TOTAL);
+      expect(sent, 'messages sent').toBeGreaterThanOrEqual(TOTAL);
+      expect(v1 + v2, 'replies received').toBe(sent);
       expect(v1, 'replies from the old method (before the sync)').toBeGreaterThan(0);
       expect(v2, 'replies from the new method (after the sync)').toBeGreaterThan(0);
-      expect(numbers(`[${await ev('c count')}]`)[0], 'messages the actor counted').toBe(TOTAL);
+      expect(numbers(`[${await ev('c count')}]`)[0], 'messages the actor counted').toBe(sent);
       expect(await ev('c bump'), 'the actor serves the new method now').toContain('v2');
       expect(await ev('1 + 1')).toMatch(/\b2\b/);
     });
     await uat.step('no actor is left suspended by the reload: both answer a message', async () => {
       expect(await ev('c isAlive'), 'the reloaded actor').toContain('true');
       expect(await ev('t isAlive'), 'the tally actor').toContain('true');
-      expect(numbers(await ev('t report')).length, 'the tally still answers').toBe(4);
+      expect(numbers(await ev('t report')).length, 'the tally still answers').toBe(5);
     });
     await uat.step(`the load reached ${RATE} msg/s`, async () => {
-      const rate = TOTAL / elapsed;
+      const rate = report[4]! / elapsed;
       if (rate < RATE) annotateFailureClass(test.info(), 'performance');
-      expect(Math.round(rate), `${TOTAL} messages in ${elapsed.toFixed(1)} s`).toBeGreaterThanOrEqual(RATE);
+      expect(Math.round(rate), `${report[4]} messages in ${elapsed.toFixed(1)} s`).toBeGreaterThanOrEqual(RATE);
     });
   } finally {
     await uat.step('stop the server and the workspace', () => mcp.stop(), { timeoutMs: 90_000 });
