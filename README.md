@@ -58,7 +58,7 @@ on `PATH` is that major.
 | `lib/release.ts`, `lib/node.ts`, `lib/tls.ts`, `lib/erlterm.ts` | Build a release and drive its launcher (`bin/<n>`, `bin/<n>.cmd`); node readiness, bounded exit and the per-test private epmd; a test CA + `ssl_dist` option file via `openssl`; a reader for the Erlang terms `rpc` prints. |
 | `lib/registry.ts`, `lib/canary.ts` | J9: the registry index (latest tag, `min-beamtalk`, sharding), the consumer and `--warnings-as-errors` passes, and the per-package records. |
 | `lib/j9-report.ts`, `scripts/j9-report.ts` | The J9 report job: reads the isolated jobs' artifacts as data and computes the result. |
-| `lib/bench.ts`, `bench/thresholds.toml` | User-level perf (BT-5321): the method (2 warmup + 5 measured runs, p50/p75/p95, the gate on the ratio to the previous stable release, on linux-x86_64 and macos-arm64; its constants are governed) and the gate's owner-gated limit (`ratio_limit = 1.5`, BT-5407). |
+| `lib/bench.ts`, `bench/thresholds.toml` | User-level perf (BT-5321): the method (2 warmup + 5 measured runs, 15 for two on macos-arm64, p50/p75/p95, the gate on the ratio to the previous stable release, on linux-x86_64 and macos-arm64; its constants are governed) and the gate's owner-gated limit (`ratio_limit = 1.5`, BT-5407). |
 | `tests/bench/`, `lib/perf.ts`, `fixtures/bench_app` | The 14 measurements (project `bench`, `@perf @thirdparty`), the candidate and the previous stable release measured interleaved, and the in-VM actor/cluster fixture. |
 | `.github/workflows/perf.yml`, `lib/perf-report.ts`, `scripts/perf-report.ts` | One isolated perf job per target (`permissions: {}`, no secrets) and the trusted report job that recomputes every gate from the raw samples. |
 | `.github/workflows/gate.yml` | The gate: `resolve` -> `gate` (target x OTP x shard) + `j9` -> `result` (success/failure/inconclusive). Also weekly on `latest`. |
@@ -409,10 +409,12 @@ its result like a J9 shard's. Local run: `npm run uat:j3`.
 registry) and `lsp.hover`/`.completion`/`.definition`. Each is a duration in ms.
 
 - **Method** (`lib/bench.ts`, governed): 2 warmup + 5 measured runs; nearest-rank p50, p75,
-  p95, reported.
+  p95, reported. On macos-arm64 `release.start` and `actor.throughput` take 15 measured runs
+  (`MORE_MEASURED_RUNS`, owner decision on BT-7254): single runs there vary up to tenfold, so the
+  median of five pairs crossed the limit for an unchanged release.
 - **The gate: the paired ratio** (owner decision on BT-5407). The previous stable release (resolved and verified by the resolve job)
   runs interleaved with the candidate, iteration by iteration, alternating which goes
-  first. The median of the five per-iteration ratios must be at most `ratio_limit` (1.5) in
+  first. The median of the per-iteration ratios must be at most `ratio_limit` (1.5) in
   `bench/thresholds.toml`, on linux-x86_64 and macos-arm64; macos-x86_64 and windows-x86_64 are
   report-only. A slow runner slows both sides, so it mostly cancels out. There are no fixed
   limits in ms.

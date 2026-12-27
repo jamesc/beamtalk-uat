@@ -22,7 +22,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import { ToolchainInfo, type ThresholdsFile } from '../schemas/index.ts';
-import { buildRecord, CLUSTER_SEND_BASELINE_SINCE, loadThresholds, MEASURED_RUNS, measureInterleaved, runnerClass, WARMUP_RUNS, type Benchmark, type Role } from './bench.ts';
+import { buildRecord, CLUSTER_SEND_BASELINE_SINCE, loadThresholds, MEASURED_RUNS, measuredRuns, measureInterleaved, runnerClass, WARMUP_RUNS, type Benchmark, type Role } from './bench.ts';
 import { annotateFailureClass } from './classify.ts';
 import { githubSource } from './github.ts';
 import { candidateVersion, compareSemver } from './registry.ts';
@@ -312,6 +312,8 @@ const MEASURE_CAP_MS = 100 * 60_000;
  * The hang guard of one benchmark's measurement: every warmup and measured run of each
  * toolchain at its full per-command budget, plus a minute, up to {@link MEASURE_CAP_MS}. A slow but healthy runner is
  * never cut off; a step that really hangs is named after at most this long.
+ * It does not grow with lib/bench.ts MORE_MEASURED_RUNS: those runs take seconds (BT-7254), so
+ * they fit many times over in the guard sized for the standard count.
  */
 export function measureBudgetMs(benchmark: Benchmark, sides: 1 | 2): number {
   return Math.min(MEASURE_CAP_MS, (WARMUP_RUNS + MEASURED_RUNS) * sides * SAMPLE_BUDGET_MS[benchmark] + MEASURE_SLACK_MS);
@@ -323,7 +325,7 @@ export const BENCH_TEST_TIMEOUT_MS = 2 * SETUP_STEP.timeoutMs + MEASURE_STEP.tim
 
 /**
  * Measure one benchmark: set up each side, run {@link measureInterleaved} (2 warmup + 5
- * measured, candidate and baseline back to back), write the record and apply the gate.
+ * measured, more where lib/bench.ts measuredRuns says so, candidate and baseline back to back), write the record and apply the gate.
  * A breach is annotated `performance` (triage files a performance Bug) and fails the test.
  */
 export async function runBenchmark<C>(
@@ -360,8 +362,9 @@ export async function runBenchmark<C>(
     }
 
     const sides = { candidate, baseline };
-    const runs = await uat.step(`${spec.benchmark}: 2 warmup + 5 measured runs, interleaved`, () =>
-      measureInterleaved((role, i) => spec.sample(sides[role]!, ctx.get(role) as C, i), { baseline: baseline !== undefined }), { timeoutMs: measureBudgetMs(spec.benchmark, baseline ? 2 : 1) });
+    const measured = measuredRuns(spec.benchmark, target);
+    const runs = await uat.step(`${spec.benchmark}: ${WARMUP_RUNS} warmup + ${measured} measured runs, interleaved`, () =>
+      measureInterleaved((role, i) => spec.sample(sides[role]!, ctx.get(role) as C, i), { baseline: baseline !== undefined, measured }), { timeoutMs: measureBudgetMs(spec.benchmark, baseline ? 2 : 1) });
 
     const thresholds = deps.thresholds ?? loadThresholds();
     const runner = runnerClass(deps.env);

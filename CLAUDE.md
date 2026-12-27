@@ -373,7 +373,8 @@ dedicated third-party user: BT-5380, above). Never pass
   watched by the tripwire: runs, percentiles, `GATED_TARGETS`, the list of `BENCHMARKS`.
   Changing one is weakening unless the owner asks.
 - **The gate is the ratio to the previous stable release** (owner decision on BT-5407), measured in
-  the same job, run by run; the median of the five pairs must be at most `ratio_limit` (1.5) in the
+  the same job, run by run; the median of the five pairs (15 for `release.start` and
+  `actor.throughput` on macos-arm64, BT-7254) must be at most `ratio_limit` (1.5) in the
   owner-gated `bench/thresholds.toml`. Raising it is weakening. There are no fixed limits in ms.
   With no ratio (no previous release, or it cannot run the scenario) a benchmark is report-only: no
   green for graduation, and `inconclusive`, never `success`, once the test is `blocking`.

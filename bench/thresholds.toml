@@ -3,13 +3,13 @@
 #
 # The user-level performance gate's limit (ADR 0154 § 8, BT-5321, BT-5407).
 # OWNER-GATED (CODEOWNERS): raising it is weakening (CLAUDE.md rule 2) and needs the owner. The
-# method itself (2 warmup + 5 measured runs, the paired ratio, the gated targets) is in
-# lib/bench.ts, whose constants the governance tripwire watches.
+# method itself (2 warmup + 5 measured runs, 15 for two benchmarks on macos-arm64, the paired
+# ratio, the gated targets) is in lib/bench.ts, whose constants the governance tripwire watches.
 #
 # The gate:  ratio <= ratio_limit
 #
 # The ratio is the candidate's time divided by the previous stable release's, both measured in the
-# same job, run by run; the median of the five measured pairs is judged. One limit for every
+# same job, run by run; the median of the measured pairs is judged. One limit for every
 # benchmark, on linux-x86_64 and macos-arm64 only (lib/bench.ts GATED_TARGETS); macos-x86_64 and
 # windows-x86_64 are report-only. There are no fixed limits in milliseconds: with no previous
 # release to measure, a benchmark is report-only, and never a green for graduation.
