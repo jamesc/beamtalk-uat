@@ -183,6 +183,8 @@ test('private epmd ports avoid the ephemeral range, are never handed out twice, 
     expect(seen.has(p), `port ${p} handed out twice`).toBe(false);
     seen.add(p);
   }
+  // Give them back: one of these random picks may be the port the last check below expects to be free.
+  for (const p of seen) releaseEpmdPort(p);
   // Below every OS's ephemeral range (Linux 32768+, macOS/Windows 49152+).
   expect(EPMD_PORT_RANGE.max).toBeLessThan(32_768);
   // A port something else is listening on (on every interface) is skipped for the next candidate.

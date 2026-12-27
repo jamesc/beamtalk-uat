@@ -10,6 +10,8 @@ export default defineConfig({
   retries: 0,
   workers: 1,
   reporter: [['json']],
+  // The report is read from stdout, and on a PR this plugin prints there when its `git fetch` is slow.
+  captureGitInfo: { commit: false, diff: false },
   projects: [
     { name: 'setup', testMatch: 'toolchain.setup.ts' },
     { name: 'nested', testMatch: '*.nested.ts', dependencies: ['setup'] },

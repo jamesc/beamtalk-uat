@@ -2291,6 +2291,12 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
+id = "cli/publish.test.ts::publish warns on stderr about a package without min-beamtalk, and publishes it anyway"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
 id = "cli/publish.test.ts::publish with uncommitted changes exits 1 naming them, and creates no tag and no entry"
 status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]

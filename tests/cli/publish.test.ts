@@ -58,6 +58,25 @@ test('publish --dry-run prints the tag and the index entry and changes nothing a
   expect((await git(uat, pkg.dir, 'status', '--porcelain')).stdout).toBe('');
 });
 
+test('publish warns on stderr about a package without min-beamtalk, and publishes it anyway', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  const pkg = await packageWithRemote(uat, 'mypkg');
+  const reg = await registryDir(uat, []);
+  await uat.step('beamtalk new declares min-beamtalk; take it out and commit', async () => {
+    const manifest = await text(join(pkg.dir, 'beamtalk.toml'));
+    expect(manifest).toMatch(/^min-beamtalk\s*=/m);
+    await writeSource(pkg.dir, 'beamtalk.toml', manifest.replace(/^min-beamtalk\s*=.*\n/m, ''));
+    await git(uat, pkg.dir, 'commit', '-q', '-am', 'no min-beamtalk');
+  });
+  await uat.step('beamtalk publish', async () => {
+    const r = await btWithRegistry(uat, reg, ['publish'], pkg.dir);
+    expect(r.code, r.stdout + r.stderr).toBe(0);
+    expect(r.stderr).toMatch(/^warning: .*min-beamtalk/m);
+    expect(r.stdout).toContain('Published mypkg v0.1.0');
+    expect(r.stdout, 'a warning belongs on stderr').not.toContain('min-beamtalk');
+  });
+  expect(await tags(uat, pkg.bare)).toEqual(['v0.1.0']);
+});
+
 test('publish of an already published version exits 1 saying to bump it, and changes nothing more', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const pkg = await packageWithRemote(uat, 'mypkg');
   const reg = await registryDir(uat, []);
