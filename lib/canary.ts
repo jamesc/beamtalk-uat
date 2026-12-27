@@ -61,7 +61,8 @@ const SUMMARY = /^(Failed to compile\b|\d+ test\(s\) failed|\d+ error\(s\)|Build
 /**
  * The first real diagnostic in a failed `build`/`test`: a compile error
  * (`× message` + `╭─[./src/x.bt:72:32]`) or a BUnit failure (`FAIL Class selector: "..."`
- * + `at Class>>selector (test/x.bt)`), whichever comes first. Summary lines
+ * + `at Class>>selector (test/x.bt)`, with or without `Hint: ...` between them), whichever comes
+ * first. Summary lines
  * (`× Failed to compile`, `× 1 test(s) failed`) are used only when nothing better exists.
  */
 export function firstDiagnostic(command: 'build' | 'test', r: Pick<RunResult, 'stdout' | 'stderr' | 'timedOut' | 'code'>, root?: string): Diagnostic {
@@ -81,8 +82,10 @@ export function firstDiagnostic(command: 'build' | 'test', r: Pick<RunResult, 's
     if (fail) {
       let file: string | undefined;
       let lineNo: number | undefined;
-      for (let j = i + 1; j < Math.min(lines.length, i + 12) && /^\s*(at |\()/.test(lines[j]!); j++) {
-        const at = /\(([^()]*\/[^():]+)(?::(\d+))?\)\s*$/.exec(lines[j]!);
+      // The error can go on for lines before the first frame (`Hint: ...` since BT-7238, `Reason: ...`, a
+      // message of several lines), so look at every line of this failure, up to the next one or the summary.
+      for (let j = i + 1; j < lines.length && !/^\s*(FAIL\s|×\s|\d+ file\(s\), )/.test(lines[j]!); j++) {
+        const at = /^\s+at .*\(([^()]*\/[^():]+)(?::(\d+))?\)\s*$/.exec(lines[j]!);
         if (at) {
           file = rel(at[1]!);
           lineNo = at[2] ? Number(at[2]) : undefined;
