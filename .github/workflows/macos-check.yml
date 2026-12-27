@@ -1,0 +1,67 @@
+# THROWAWAY: never merged. Runs the changed ":sync while 4 senders drive 10k msg/s" test on an Intel
+# Mac, on the files of the v0.11.0 candidate (Gate run 52161002066): alone, then next to the test that
+# starts VS Code, which is what slowed `Workspace sync` down there. No secret, no write permission; it
+# feeds no gate, triage or graduation, and it does not replace that run's red.
+name: macOS check (branch only)
+on:
+  push:
+    branches: [claude/macos-check-v0.11.0]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sync:
+    name: sync under load, v0.11.0
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      BEAMTALK_UAT_ARTIFACT_DIR: ${{ github.workspace }}/resolved
+      BEAMTALK_UAT_MANIFEST_SHA256: 2edfc3c8d21e0631f66fbbbb07771b64bad33019500deba7c9eb0f75e293b896
+      BEAMTALK_UAT_OTP: 28
+      BEAMTALK_UAT_TARGET: macos-x86_64
+      BEAMTALK_UAT_OTP_ROLE: min
+      BEAMTALK_UAT_CHANNEL: release
+      BEAMTALK_UAT_COMPLETE: false
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: beamtalk-artifact-52161002066-1
+          run-id: 52161002066
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: resolved
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          otp-version: 28
+          version-type: loose
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install the toolchain from the artifact
+        shell: bash
+        run: npm run install-toolchain
+      - name: Alone 3 times, then next to VS Code 5 times
+        shell: bash
+        run: |
+          mkdir -p out; red=0
+          run() {
+            uptime
+            npx playwright test --project=adversarial --project=editors --trace off --grep "$2" || red=$((red+1))
+            cp test-results/report.json "out/$1.json"
+          }
+          for i in 1 2 3; do run "alone-$i" 'sync while 4 senders'; done
+          for i in 1 2 3 4 5; do run "vscode-$i" 'sync while 4 senders|the candidate .vsix'; done
+          echo "runs with a red: $red of 8"
+          exit "$red"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: macos-check
+          path: out
+          retention-days: 14
