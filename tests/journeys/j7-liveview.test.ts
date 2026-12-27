@@ -13,15 +13,15 @@
 //    expression evaluates in the IDE's REPL; the System Browser lists the project's class;
 //    a method edited and compiled in the IDE is what the workspace runs, checked through the CLI
 //    (`beamtalk run --workspace <id> Greeter run`), not through the IDE that made the change.
-//  - Linux, a release candidate: the same journey with the CANDIDATE image
+//  - Linux, a nightly (since 2026-12-27, BT-7006) or a release candidate: the same journey with the CANDIDATE image
 //    `ghcr.io/jamesc/beamtalk-ide@<ide_image digest>` (ghcr is public: no secret) run with
 //    `--network host` against the installed workspace, loopback-only and without OIDC.
-//  - A channel that publishes no IDE archive (edge) or no image (nightly) has nothing to test:
+//  - A channel that publishes no IDE archive or image (edge) has nothing to test:
 //    the test SKIPS with that reason, never passing vacuously. A channel that MUST publish this
 //    target's archive (targets.toml `ide_required`) and did not is RED (BT-5723), never a skip: it
 //    files a Bug now, and fails the gate once the test is blocking. Windows has no IDE host build (ADR 0091;
 //    targets.toml excludes it). The image is optional even on a release (a payload carries
-//    `ide_image` only when an rc image was pushed, ADR § 3), so its test keeps its skip.
+//    `ide_image` only when an image was pushed, ADR § 3), so its test keeps its skip.
 //
 // Since BT-5396 a workspace node honours `ERL_EPMD_PORT`, so each test runs every child on its
 // own epmd (`uat.privateEpmdForAll()`, BT-5627): the installed workspace, `bin/server` (a child

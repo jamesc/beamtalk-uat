@@ -17,7 +17,7 @@
  *  - The browser: Playwright drives the page. {@link IdePage} only LOCATES things and reads what a
  *    user sees; every expectation is in the test.
  *
- * A channel that publishes no IDE archive (edge) or no image (nightly, a selector run) has nothing
+ * A channel that publishes no IDE archive or image (edge), or a selector run, which has no image, has nothing
  * to test: the locate functions say so and the test skips with that reason, never passing vacuously.
  * A channel that MUST publish the target's archive (targets.toml `ide_required`) and did not is red,
  * never a skip (BT-5723).
@@ -148,7 +148,7 @@ export async function locateIdeImage(
   if ('reason' in m) return { found: false, reason: m.reason };
   const { manifest } = m;
   if (!manifest.ide_image) {
-    return { found: false, reason: `${manifest.channel} ${manifest.tag} carries no ide_image (only a release candidate whose rc image was pushed does)` };
+    return { found: false, reason: `${manifest.channel} ${manifest.tag} carries no ide_image (only the dispatch of a nightly or a release candidate whose image was pushed does)` };
   }
   return { found: true, image: candidateImageRef(manifest.ide_image), tag: manifest.tag };
 }
