@@ -929,7 +929,7 @@ status = "advisory"
 advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking, and a new warning never blocks"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-6104", "BT-6357", "BT-6361", "BT-6885"]
+issues = ["BT-6104", "BT-6357", "BT-6361", "BT-6885", "BT-7253"]
 
 # J9 canary repos (BT-6584): the [[j9.repo]] repositories, at their default branch, every
 # package directory. Unlike a registry package's default branch, this is the only ref these
@@ -2648,7 +2648,7 @@ id = "bench/perf.test.ts::release.start: from bin/<name> foreground to the first
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5407"]
+issues = ["BT-5407", "BT-7254"]
 
 [[test]]
 id = "bench/perf.test.ts::actor.throughput: 100000 casts to one actor, then a sync send"
