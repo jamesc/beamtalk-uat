@@ -1,7 +1,12 @@
 -module(uatprof).
--export([start/1, stop/0, info/0]).
+-export([start/1, stop/0, info/0, fns/0, loop/1]).
 %% Trace calls of the sync's modules in every process, with timestamps, to a text file.
-fns() -> [{file,F} || F <- [read_file_info,read_file,write_file,rename,list_dir,open]] ++ [{beamtalk_compiler_port,port_roundtrip},{beamtalk_repl_eval,do_eval},{beamtalk_repl_eval,compile_expression}] ++ [{beamtalk_workspace_project_sync,F} || F <- [sync_project,check_min_beamtalk,do_sync_project,do_sync_project_clean,settle_stamps,tracked_protocols,handle_deleted_files,protocol_uses,put_off,unsaved_sources,classify_files_by_change,recompile_subclasses]] ++
+mods() -> [beamtalk_workspace_project_sync, beamtalk_workspace_dependency_sync, beamtalk_workspace_build_provenance,
+           beamtalk_workspace_native_build, beamtalk_workspace_meta, beamtalk_compiler_server, beamtalk_compiler_port, beamtalk_compiler,
+           beamtalk_repl_loader, beamtalk_repl_loader_reload, beamtalk_repl_loader_support, beamtalk_repl_loader_recompile,
+           beamtalk_repl_loader_protocol, beamtalk_hot_reload, beamtalk_module_activation, beamtalk_fifo_lock,
+           beamtalk_workspace_project_files, beamtalk_repl_eval, beamtalk_class_guard].
+fns() -> [{beamtalk_workspace_project_sync,F} || F <- [sync_project,check_min_beamtalk,do_sync_project,do_sync_project_clean,settle_stamps,tracked_protocols,handle_deleted_files,protocol_uses,put_off,unsaved_sources,classify_files_by_change,recompile_subclasses]] ++
   [{beamtalk_workspace_dependency_sync,F} || F <- [build_if_changed,load_changed,changed_packages,loaded_package_modules,load_changed_code,changed_files,live_edits,registered_protocols,still_tracked,refresh_metadata,record_order,activate_dependency_modules]] ++
   [{beamtalk_workspace_build_provenance,F} || F <- [collect_stale_dep_provenance,project_provenance_stale]] ++
   [{beamtalk_workspace_native_build,F} || F <- [regenerate_native_class_header,write_native_class_header,compile_native_erl_files]] ++
