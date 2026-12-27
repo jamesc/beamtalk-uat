@@ -985,7 +985,7 @@ issues = ["BT-6592"]
 [[test]]
 id = "journeys/j8-upgrade.test.ts::J8: upgrade from the previous release: same project builds, tests and releases; --upgrade-from is clean; old state is harmless"
 status = "incubating"
-status_by_target = { macos-x86_64 = "blocking" }
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking", macos-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5667", "BT-5877"]
@@ -1753,12 +1753,14 @@ issues = ["BT-6429"]
 [[test]]
 id = "journeys/j6-framing.test.ts::J6 framing: beamtalk-lsp over hand-rolled Content-Length framing answers hover, completion, definition and documentSymbol"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-framing.test.ts::J6 framing: beamtalk-mcp over hand-rolled newline framing evaluates in the live workspace, with the project loaded"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -2300,6 +2302,7 @@ otp = ["min", "max"]
 [[test]]
 id = "cli/publish.test.ts::publish warns on stderr about a package without min-beamtalk, and publishes it anyway"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
