@@ -32,18 +32,21 @@ test('requiredButMissing: red only when there is a release, of a channel that mu
   expect(requiredButMissing(missing('nightly'), [], 'the IDE archive')).toBeNull();
 });
 
-test('targets.toml: a release must publish the .vsix; release and nightly the IDE archive on linux and both macOS', () => {
+test('targets.toml: release and nightly must publish the .vsix, and the IDE archive on linux and both macOS', () => {
   const t = loadTargets();
-  expect(t.editors.vsix_required).toEqual(['release']);
+  expect(t.editors.vsix_required).toEqual(['nightly', 'release']);
   for (const target of ['linux-x86_64', 'macos-arm64', 'macos-x86_64'] as const) expect(t.targets[target]?.ide_required, target).toEqual(['nightly', 'release']);
   expect(t.targets['windows-x86_64']?.ide_required, 'Windows has no IDE host build (ADR 0091)').toEqual([]);
 });
 
-test('a release that failed to publish its .vsix is red; edge, which publishes none, skips', async () => {
+test('a release or nightly that failed to publish its .vsix is red; edge, which publishes none, skips', async () => {
   const required = loadTargets().editors.vsix_required;
   const release = await locateVsix(await resolved('v1.2.3', bundleSet('1.2.3')), undefined);
   expect(release.found).toBe(false);
   expect(requiredButMissing(release, required, 'a .vsix')).toMatch(/the release channel must publish a \.vsix/);
+  const nightly = await locateVsix(await resolved('nightly', bundleSet('nightly')), undefined);
+  expect(nightly.found).toBe(false);
+  expect(requiredButMissing(nightly, required, 'a .vsix')).toMatch(/the nightly channel must publish a \.vsix/);
   const edge = await locateVsix(await resolved('edge', bundleSet('edge')), undefined);
   expect(edge.found).toBe(false);
   expect(requiredButMissing(edge, required, 'a .vsix')).toBeNull();

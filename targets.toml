@@ -34,11 +34,11 @@ ide_required = ["nightly", "release"]
 runner = "windows-2022"
 required = ["nightly", "release"]
 
-# The channels that must publish the VS Code extension (beamtalk release.yml attaches the .vsix to
-# a release; edge and nightly publish none). There a missing .vsix fails the editors test;
+# The channels that must publish the VS Code extension (beamtalk release.yml attaches the .vsix to a
+# release, and nightly.yml to the nightly since 2026-12-27, BT-7006; edge publishes none). There a missing .vsix fails the editors test;
 # elsewhere it skips, saying so (BT-5723). Narrowing it is weakening.
 [editors]
-vsix_required = ["release"]
+vsix_required = ["nightly", "release"]
 
 # One [[leg]] per (target, OTP role) the gate runs. `otp` is "min" or "max" and is
 # resolved against the dispatch payload's otp window, so a window bump in
@@ -2403,11 +2403,11 @@ targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 # ── J7 LiveView IDE (ADR 0154 § 6 J7, § 13; BT-5326) ───────────────────────────
-# The published IDE archive (bin/server <workspace-id>) and, on Linux for a release candidate,
+# The published IDE archive (bin/server <workspace-id>) and, on Linux for a nightly or a release candidate,
 # the candidate image ghcr.io/jamesc/beamtalk-ide@<ide_image digest>, against a workspace of
 # the installed bundle, driven in a browser. A channel that must publish the target's IDE archive
-# (`ide_required`) and did not is red (BT-5723); one with no IDE archive (edge) or no image
-# (nightly, a selector run) skips with that reason. Every new test lands incubating (BT-5314).
+# (`ide_required`) and did not is red (BT-5723); one with no IDE archive or image
+# (edge), or a selector run, which has no image, skips with that reason. Every new test lands incubating (BT-5314).
 # `channels`: J7 belongs to nightly and release runs; edge publishes no IDE, so an edge run does
 # not count these tests (owner decision 2026-12-26, BT-7006).
 
