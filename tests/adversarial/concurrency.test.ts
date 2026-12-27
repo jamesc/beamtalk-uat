@@ -36,11 +36,13 @@ const RATE = 10_000;
 const TOTAL = SENDERS * BATCHES * SIZE;
 /** How long `Workspace sync` may take: the limit of its own call. */
 const SYNC_MS = 120_000;
+/** How long the replies of the new method may take to come in after the sync. */
+const AFTER_SYNC_MS = 20_000;
 /**
- * The most batches a sender sends: 30 s more than the sync may take. The load ended at BATCHES
+ * The most batches a sender sends: 30 s more than the sync and the replies after it may take. The load ended at BATCHES
  * before, after ~5 s, and a sync that took 7 s on a busy Intel Mac met no load any more.
  */
-const LIMIT = (SYNC_MS + 30_000) / PAUSE_MS;
+const LIMIT = (SYNC_MS + AFTER_SYNC_MS + 30_000) / PAUSE_MS;
 /** Replies tallied before the edit lands: the load is under way (a twentieth of it, ~0.4 s at the rate). */
 const UNDER_WAY = TOTAL / 20;
 /** Replies from `#v2` tallied after the sync has returned, before the senders are told to stop. */
@@ -56,7 +58,7 @@ async function stopAll(sessions: McpSession[]): Promise<void> {
   if (failures.length > 0) throw new Error(`stopping the MCP sessions failed:\n${failures.join('\n')}`);
 }
 
-/** `[a, b, c]` (an evaluate result) as numbers. */
+/** A list or tuple of numbers in an evaluate result (`[a, b]`, `#(a, b)`), of any length. */
 function numbers(text: string): number[] {
   const m = /\[([\d,\s]+)\]|#\(([\d,\s]+)\)/.exec(text);
   if (!m) throw new Error(`not a list of numbers: ${JSON.stringify(text.slice(0, 200))}`);
@@ -112,7 +114,7 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
     await uat.step(`the load goes on until ${AFTER_SYNC} more replies come from the new method, then the senders are told to stop`, async () => {
       const atSync = numbers(await ev('t report'));
       let now = atSync;
-      const deadline = Date.now() + 20_000;
+      const deadline = Date.now() + AFTER_SYNC_MS;
       while (now[1]! - atSync[1]! < AFTER_SYNC && now[3]! === 0 && Date.now() < deadline) {
         await sleep(25);
         now = numbers(await ev('t report'));
@@ -123,7 +125,7 @@ test(':sync while 4 senders drive 10k msg/s: no message lost, no crash, every re
         throw new Error(`${now[3]} of ${SENDERS} senders reached their limit of ${LIMIT} batches before they were told to stop (report ${JSON.stringify(now)})`);
       }
       await ev('t endLoad');
-      expect(now[1]! - atSync[1]!, `replies from the new method in the 20 s after the sync (report ${JSON.stringify(now)})`).toBeGreaterThanOrEqual(AFTER_SYNC);
+      expect(now[1]! - atSync[1]!, `replies from the new method in the ${AFTER_SYNC_MS / 1000} s after the sync (report ${JSON.stringify(now)})`).toBeGreaterThanOrEqual(AFTER_SYNC);
     });
     let finished = started;
     const report = await uat.step('every sender finishes', async () => {
