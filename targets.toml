@@ -1020,6 +1020,13 @@ targets = ["linux-x86_64"]
 otp = ["min"]
 notes = ["HTTPS_PROXY (and every other proxy variable) at a dead port: build --force from the project's dependency cache; deps add of an uncached package fails naming it and the network"]
 
+[[test]]
+id = "journeys/j3-packages.test.ts::J3: an escript that uses http from the registry fetches from a local server with no beamtalk on PATH"
+status = "incubating"
+targets = ["linux-x86_64"]
+otp = ["min"]
+notes = ["BT-7271, BT-6911: deps add http (real registry), build --escript, then the escript runs with Erlang only and prints the body of HTTPClient get: from a server on loopback"]
+
 # ── Post-promotion (BT-5314, ADR 0154 § 10) ──────────────────────────────────
 # J1 unflagged: runs ONLY in post-promotion.yml (the `promotion` Playwright project), after
 # beamtalk's promote.yml made a release `latest`. Not a gate test: it never runs on a gate
