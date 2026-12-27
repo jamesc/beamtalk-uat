@@ -11,7 +11,7 @@ permissions:
   actions: read
 jobs:
   sync:
-    name: sync under load, v0.11.0
+    name: trace of sync under load, v0.11.0
     runs-on: macos-15-intel
     timeout-minutes: 40
     env:
@@ -46,22 +46,21 @@ jobs:
       - name: Install the toolchain from the artifact
         shell: bash
         run: npm run install-toolchain
-      - name: Alone 3 times, then next to VS Code 5 times
+      - name: Trace Workspace sync under load, while VS Code starts again and again
         shell: bash
         run: |
-          mkdir -p out; red=0
-          run() {
+          export PROF="$RUNNER_TEMP/prof"; mkdir -p "$PROF" out
+          erlc -o "$PROF" scripts/uatprof.erl
+          ( while :; do npx playwright test --project=editors --trace off --output test-results/vs --grep 'the candidate .vsix' >/dev/null 2>&1; done ) & V=$!
+          for i in 1 2 3 4 5 6; do
             uptime
-            npx playwright test --project=adversarial --project=editors --trace off --grep "$2" || red=$((red+1))
-            cp test-results/report.json "out/$1.json"
-          }
-          for i in 1 2 3; do run "alone-$i" 'sync while 4 senders'; done
-          for i in 1 2 3 4 5; do run "vscode-$i" 'sync while 4 senders|the candidate .vsix'; done
-          echo "runs with a red: $red of 8"
-          exit "$red"
+            TRACE=1 LOAD=1 npx playwright test --project=adversarial --trace off --output test-results/prof --grep zzprof || true
+            cp "$PROF/trace.txt" "out/trace-$i.txt" && python3 scripts/tree.py "out/trace-$i.txt" 300 || true
+          done
+          kill $V || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: macos-check
+          name: macos-trace
           path: out
           retention-days: 14
