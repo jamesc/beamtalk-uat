@@ -124,6 +124,14 @@ test('triage re-runs the failed jobs only when no red in the run fails the gate 
   expect(failsTheGate({ status: 'advisory', cls: 'toolchain' })).toBe(false);
 });
 
+test('triage never re-runs a run that concluded success: it has no failed job, and GitHub refuses', () => {
+  const infra = red({ test: 'journeys/j8.test.ts::infra', cls: 'infra', status: 'incubating' });
+  expect(planTriage([infra, red({ status: 'incubating' })], { attempt: 1, conclusion: 'success' }).map((a) => a.kind)).toEqual(['file', 'notify']);
+  expect(planTriage([infra], { attempt: 1, conclusion: 'failure' }).map((a) => a.kind)).toEqual(['rerun']);
+  // the script hands the run's conclusion to the plan
+  expect(readFileSync(join(ROOT, 'scripts', 'triage', 'run.ts'), 'utf8')).toMatch(/const ctx: RunContext = \{[^}]*\bconclusion: arg\('conclusion'\)/);
+});
+
 // ── 3. the verdict is computed away from the candidate ────────────────────
 
 test('gate.yml: no leg uploads a gate result; the result job reads the legs\' raw reports from its own checkout (BT-5716)', () => {
