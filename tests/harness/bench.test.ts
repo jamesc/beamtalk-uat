@@ -13,6 +13,8 @@ import {
   BENCHMARKS,
   GATED_TARGETS,
   MEASURED_RUNS,
+  measuredRuns,
+  MORE_MEASURED_RUNS,
   REPORT_PERCENTILES,
   RUNNER_CLASS_ENV,
   WARMUP_RUNS,
@@ -310,4 +312,51 @@ test('cluster.send names its peer with String asAtom: Beamtalk has no String asS
   expect(src).not.toMatch(/\basSymbol\b/);
   const clusterSend = /class clusterSend =>\n([\s\S]*?)\n\n/.exec(src)?.[1] ?? '';
   expect(clusterSend).toContain('(Node named: (System getEnv: "BENCH_PEER") asAtom) unwrap');
+});
+
+// ── BT-7254: more measured runs where five pairs are too few ─────────────────────────────
+
+test('release.start and actor.throughput take 15 measured runs on macos-arm64, everything else 5 (BT-7254)', () => {
+  expect(MORE_MEASURED_RUNS).toEqual({ 'macos-arm64': { 'release.start': 15, 'actor.throughput': 15 } });
+  for (const target of ['linux-x86_64', 'macos-arm64', 'macos-x86_64', 'windows-x86_64'] as const) {
+    for (const b of BENCHMARKS) {
+      const more = target === 'macos-arm64' && (b === 'release.start' || b === 'actor.throughput');
+      expect(measuredRuns(b, target), `${b} on ${target}`).toBe(more ? 15 : MEASURED_RUNS);
+    }
+  }
+  // the tripwire watches the new constant, the whole of it
+  const src = readFileSync(join(ROOT, BENCH_FILE), 'utf8');
+  const watched = benchConstants(src).get('MORE_MEASURED_RUNS');
+  expect(watched).toContain("'release.start':15");
+  expect(benchConstants(src.replace("'actor.throughput': 15", "'actor.throughput': 3")).get('MORE_MEASURED_RUNS')).not.toBe(watched);
+});
+
+test('with 15 measured runs both toolchains run 17 times, alternating, and the record needs all 15 (BT-7254)', async () => {
+  const calls: string[] = [];
+  const runs15 = await measureInterleaved(async (role, i) => (calls.push(`${role[0]}${i}`), 100 + i), { baseline: true, measured: 15 });
+  expect(calls).toHaveLength(2 * (WARMUP_RUNS + 15));
+  expect(calls.slice(0, 4)).toEqual(['c0', 'b0', 'b1', 'c1']);
+  expect(calls.slice(-2)).toEqual(['c16', 'b16']);
+  expect(runs15.candidate.samples).toHaveLength(15);
+  expect(runs15.baseline).toEqual(runs15.candidate);
+
+  const mac = { benchmark: 'release.start' as const, target: 'macos-arm64' as const };
+  const trusted = { target: 'macos-arm64' as const, runnerClass: 'github-hosted', thresholds: LIMIT };
+  const r = rec({ ...mac, runs: runs15 });
+  expect(verifyRecord(r, trusted)).toMatchObject({ problems: [], record: { ratio: 1, gate: { state: 'pass', limit: 1.5 } } });
+  // five runs are not enough there, on either side, and 15 are too many anywhere else
+  expect(() => rec(mac)).toThrow(/release\.start on macos-arm64 has exactly 15 measured runs/);
+  expect(() => rec({ runs: runs15 })).toThrow(/exactly 5 measured runs/);
+  expect(() => rec({ ...mac, target: 'linux-x86_64', runs: runs15 })).toThrow(/exactly 5 measured runs/);
+  // the report job counts by its own target: a job that dropped its slow runs cannot pass
+  const five = { samples: [1, 1, 1, 1, 1], p50: 1, p75: 1, p95: 1 };
+  for (const [short, who] of [
+    [{ ...r, candidate: { ...r.candidate, ...five } }, 'candidate'],
+    [{ ...r, baseline: { ...r.baseline!, ...five } }, 'baseline'],
+  ] as const) {
+    const v = verifyRecord(short, trusted);
+    expect(v.record.gate).toMatchObject({ state: 'breach', reason: `invalid record: the ${who} needs 2 warmup and 15 measured runs` });
+    expect(v.problems).toContain(`${who}: 5 measured runs, expected 15`);
+  }
+  expect(verifyRecord({ ...r, target: 'linux-x86_64', candidate: { ...r.candidate, ...five }, baseline: { ...r.baseline!, ...five } }, trusted).record.gate.state).toBe('breach');
 });

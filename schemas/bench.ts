@@ -11,7 +11,7 @@
  * the gate from the raw samples and its own checkout's limit.
  */
 import { z } from 'zod';
-import { MEASURED_RUNS, WARMUP_RUNS } from '../lib/bench.ts';
+import { measuredRuns, WARMUP_RUNS } from '../lib/bench.ts';
 import { TargetName } from './manifest.ts';
 
 /** `area.name`, e.g. `compile.cold`, `registry.resolve.warm`. lib/bench.ts BENCHMARKS is the list. */
@@ -32,15 +32,16 @@ const sideShape = {
 
 /**
  * One toolchain's samples of one benchmark. A record is valid only with the method's run
- * counts: exactly WARMUP_RUNS warmup and MEASURED_RUNS measured runs (lib/bench.ts, read at
- * parse time).
+ * counts: exactly WARMUP_RUNS warmup runs, and exactly the measured runs of its benchmark on its
+ * target (lib/bench.ts `measuredRuns`, read at parse time; checked by {@link BenchRecord}, which
+ * knows both).
  */
 export const BenchSide = z.object({
   ...sideShape,
   /** The warmup runs, in order (reported, never used in a statistic). */
   warmup: z.array(Ms).refine((a) => a.length === WARMUP_RUNS, { error: () => `a record has exactly ${WARMUP_RUNS} warmup runs (lib/bench.ts WARMUP_RUNS)` }),
   /** The measured runs, in order. */
-  samples: z.array(Ms).refine((a) => a.length === MEASURED_RUNS, { error: () => `a record has exactly ${MEASURED_RUNS} measured runs (lib/bench.ts MEASURED_RUNS)` }),
+  samples: z.array(Ms).min(1),
 });
 export type BenchSide = z.infer<typeof BenchSide>;
 
@@ -87,7 +88,15 @@ const recordShape = <S extends typeof BenchSide | typeof UntrustedBenchSide>(sid
   })
   .strict();
 
-export const BenchRecord = recordShape(BenchSide);
+export const BenchRecord = recordShape(BenchSide).superRefine((r, ctx) => {
+  const measured = measuredRuns(r.benchmark, r.target);
+  for (const role of ['candidate', 'baseline'] as const) {
+    const side = r[role];
+    if (side && side.samples.length !== measured) {
+      ctx.addIssue({ code: 'custom', path: [role, 'samples'], message: `a record of ${r.benchmark} on ${r.target} has exactly ${measured} measured runs (lib/bench.ts measuredRuns)` });
+    }
+  }
+});
 /** {@link UntrustedBenchSide}'s record: `verifyRecord`'s parse, nothing else's. */
 export const UntrustedBenchRecord = recordShape(UntrustedBenchSide);
 export type BenchRecord = z.infer<typeof BenchRecord>;

@@ -13,7 +13,7 @@
  * (class `performance`) whatever the perf job reported, and counts like any red: it fails
  * the verdict only if the test is `blocking` on that leg (it graduated there).
  */
-import { BENCHMARKS, fmt, MEASURED_RUNS, verifyRecord } from './bench.ts';
+import { BENCHMARKS, fmt, MEASURED_RUNS, MORE_MEASURED_RUNS, verifyRecord } from './bench.ts';
 import { FAILURE_CLASS_ANNOTATION } from './classify.ts';
 import { evaluateLeg, renderLeg, type GateResult, type PlaywrightReport } from './gate-result.ts';
 import type { MatrixLeg } from './resolve.ts';
@@ -33,6 +33,12 @@ export const CI_RUNNER_CLASS = 'github-hosted';
  */
 export const perfArtifact = (leg: Pick<MatrixLeg, 'target' | 'otp_role' | 'part'>) =>
   `perf-report-${leg.target}-otp${leg.otp_role}${leg.part && leg.part !== 'rest' ? `-${leg.part}` : ''}`;
+
+/** ", 15 for `release.start` on macos-arm64, ..."`: where the method measures more often (BT-7254). */
+const moreRuns = (): string =>
+  Object.entries(MORE_MEASURED_RUNS)
+    .flatMap(([target, of]) => Object.entries(of ?? {}).map(([b, n]) => `, ${n} for \`${b}\` on ${target}`))
+    .join('');
 
 /** The benchmarks a part's job measures: one for a solo part, the others for `rest`. */
 export function benchmarksOfPart(part: PerfPart | undefined): string[] {
@@ -279,7 +285,7 @@ export function buildPerfReport(inputs: PerfLegInput[], targets: TargetsFile, th
   const summary = [
     `## User-level perf: ${verdict.toUpperCase()}${complete ? '' : ' (incomplete: a leg reported nothing or reported errors)'}`,
     '',
-    `${MEASURED_RUNS} measured runs per benchmark (after warmups), in ms. The paired ratio is candidate/previous stable, the median over the iterations. Gating: ratio <= ${thresholds.ratio_limit} on linux-x86_64 and macos-arm64; report-only elsewhere, and with no previous release to compare with.`,
+    `${MEASURED_RUNS} measured runs per benchmark (after warmups)${moreRuns()}, in ms. The paired ratio is candidate/previous stable, the median over the iterations. Gating: ratio <= ${thresholds.ratio_limit} on linux-x86_64 and macos-arm64; report-only elsewhere, and with no previous release to compare with.`,
     '',
     `- breaches: **${breaches.length}**`,
     '',

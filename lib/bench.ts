@@ -13,7 +13,8 @@
  *
  * The method:
  *  - every benchmark is a duration in milliseconds (lower is better);
- *  - {@link WARMUP_RUNS} warmup runs, then {@link MEASURED_RUNS} measured runs;
+ *  - {@link WARMUP_RUNS} warmup runs, then {@link MEASURED_RUNS} measured runs, or more where
+ *    {@link MORE_MEASURED_RUNS} says so (both toolchains alike; {@link measuredRuns});
  *  - p50, p75 and p95 by the nearest-rank method over the measured runs;
  *  - the candidate and the previous stable release are measured INTERLEAVED in the same
  *    job (iteration by iteration, alternating which goes first); the paired ratio is the
@@ -35,6 +36,15 @@ import { BenchRecord, ThresholdsFile, UntrustedBenchRecord, type BenchSide, type
 export const WARMUP_RUNS = 2;
 /** Runs the statistics are computed over. */
 export const MEASURED_RUNS = 5;
+/**
+ * Where {@link MEASURED_RUNS} pairs are too few for a steady median (owner decision on BT-7254:
+ * measure more often, same limit). On macos-arm64 single runs of these two vary up to tenfold
+ * within one job, so the median of five pairs crossed 1.5x for an unchanged release. Never fewer
+ * than MEASURED_RUNS.
+ */
+export const MORE_MEASURED_RUNS: Partial<Record<TargetName, Partial<Record<Benchmark, number>>>> = {
+  'macos-arm64': { 'release.start': 15, 'actor.throughput': 15 },
+};
 /** The percentiles every report shows. */
 export const REPORT_PERCENTILES = [50, 75, 95] as const;
 /** The only targets a breach can fail on (ADR 0154 § 8). Every other target is report-only. */
@@ -74,6 +84,9 @@ export const THRESHOLDS_TOML = fileURLToPath(new URL('../bench/thresholds.toml',
 
 export type Benchmark = (typeof BENCHMARKS)[number];
 export type Role = 'candidate' | 'baseline';
+
+/** The measured runs of `benchmark` on `target`, for the candidate and the previous release alike. */
+export const measuredRuns = (benchmark: string, target: TargetName): number => MORE_MEASURED_RUNS[target]?.[benchmark as Benchmark] ?? MEASURED_RUNS;
 
 // ── Statistics ─────────────────────────────────────────────────────────────
 
@@ -137,7 +150,7 @@ export interface Interleaved {
 }
 
 /**
- * Run {@link WARMUP_RUNS} + {@link MEASURED_RUNS} iterations, each running the candidate
+ * Run {@link WARMUP_RUNS} + `measured` ({@link measuredRuns}) iterations, each running the candidate
  * and (when there is one) the baseline back to back in {@link iterationOrder}. `run`
  * returns one sample in milliseconds. A candidate failure throws (the test is red); a
  * baseline failure discards the WHOLE baseline, its earlier samples included, and stops
@@ -146,11 +159,12 @@ export interface Interleaved {
  */
 export async function measureInterleaved(
   run: (role: Role, iteration: number) => Promise<number>,
-  opts: { baseline: boolean },
+  opts: { baseline: boolean; measured?: number },
 ): Promise<Interleaved> {
   const out: Interleaved = { candidate: { warmup: [], samples: [] } };
   let baseline: Runs | undefined = opts.baseline ? { warmup: [], samples: [] } : undefined;
-  for (let i = 0; i < WARMUP_RUNS + MEASURED_RUNS; i++) {
+  const measured = opts.measured ?? MEASURED_RUNS;
+  for (let i = 0; i < WARMUP_RUNS + measured; i++) {
     for (const role of iterationOrder(i, baseline !== undefined)) {
       const runs = role === 'candidate' ? out.candidate : baseline!;
       let ms: number;
@@ -267,6 +281,8 @@ export function verifyRecord(
   const r = UntrustedBenchRecord.parse(untrusted) as BenchRecord;
   const problems: string[] = [];
   const badCounts: Role[] = [];
+  // By the trusted target, never the one the record names.
+  const measured = measuredRuns(r.benchmark, trusted.target);
   if (!(BENCHMARKS as readonly string[]).includes(r.benchmark)) problems.push(`"${r.benchmark}" is not a benchmark`);
   if (r.target !== trusted.target) problems.push(`recorded on ${r.target}, but the leg is ${trusted.target}`);
   const sides: Array<[Role, BenchSide | null]> = [['candidate', r.candidate], ['baseline', r.baseline]];
@@ -274,8 +290,8 @@ export function verifyRecord(
   for (const [role, s] of sides) {
     if (!s) continue;
     if (s.warmup.length !== WARMUP_RUNS) problems.push(`${role}: ${s.warmup.length} warmup runs, expected ${WARMUP_RUNS}`);
-    if (s.samples.length !== MEASURED_RUNS) problems.push(`${role}: ${s.samples.length} measured runs, expected ${MEASURED_RUNS}`);
-    if (s.warmup.length !== WARMUP_RUNS || s.samples.length !== MEASURED_RUNS) badCounts.push(role);
+    if (s.samples.length !== measured) problems.push(`${role}: ${s.samples.length} measured runs, expected ${measured}`);
+    if (s.warmup.length !== WARMUP_RUNS || s.samples.length !== measured) badCounts.push(role);
     const again = { version: s.version, ...summarize(s.warmup, s.samples) };
     for (const k of ['p50', 'p75', 'p95'] as const) if (again[k] !== s[k]) problems.push(`${role}: ${k} is ${s[k]}, the samples give ${again[k]}`);
     fixed[role] = again;
@@ -286,7 +302,7 @@ export function verifyRecord(
   // target it cannot pass (a job that dropped its slow runs must not get a green), and it is
   // not "no baseline" either.
   if (badCounts.length && isGatedTarget(trusted.target)) {
-    gate = { ...gate, state: 'breach', reason: `invalid record: the ${badCounts.join(' and the ')} needs ${WARMUP_RUNS} warmup and ${MEASURED_RUNS} measured runs` };
+    gate = { ...gate, state: 'breach', reason: `invalid record: the ${badCounts.join(' and the ')} needs ${WARMUP_RUNS} warmup and ${measured} measured runs` };
   }
   if (gate.state !== r.gate.state) problems.push(`gate: the record says ${r.gate.state}, recomputed ${gate.state} (${gate.reason})`);
   return {
