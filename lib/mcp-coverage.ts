@@ -6,6 +6,7 @@
  * lists the server's tools (`tools/list`) and fails on any tool that is in neither set, so a tool
  * added to the server cannot go untested without someone writing it down here.
  */
+import { releasedSince } from './version.ts';
 
 /** Tools with a test: j6-live-dev and j6-interim (the first five), j6-mcp-tools (the rest). */
 export const TESTED_MCP_TOOLS: readonly string[] = [
@@ -15,7 +16,18 @@ export const TESTED_MCP_TOOLS: readonly string[] = [
   'precheck_method', 'try_method', 'save_class', 'load_file', 'reload_class', 'rename_class', 'rename_method', 'remove_method',
   'remove_class', 'unload', 'list_changes', 'dirty_methods', 'recheck_image', 'interrupt',
   'enable_tracing', 'disable_tracing', 'get_traces', 'export_traces', 'enable_stats', 'disable_stats', 'profile',
+  'read_method',
 ];
+
+/** The release that introduced a tool, where that is newer than the oldest one uat runs against. */
+export const MCP_TOOLS_SINCE: Readonly<Record<string, string>> = {
+  read_method: '0.12.0', // BT-7274
+};
+
+/** Is `tool` one that the toolchain of `versionLine` has? */
+export function hasMcpTool(tool: string, versionLine: string): boolean {
+  return releasedSince(versionLine, MCP_TOOLS_SINCE[tool] ?? '0.0.0');
+}
 
 /** Tools exempt from a test, each with the reason. Empty: every tool is tested. */
 export const EXEMPT_MCP_TOOLS: Readonly<Record<string, string>> = {};

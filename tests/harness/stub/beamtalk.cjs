@@ -31,7 +31,7 @@ const COMMANDS = [
   ['clean', 'Remove build artifacts'], ['repl', 'Interactive REPL'], ['check', 'Check source files'], ['fmt', 'Format'],
   ['fmt-check', 'Check formatting'], ['lint', 'Lint'], ['workspace', 'Manage workspaces'], ['test', 'Run tests'],
   ['doctor', 'Check the environment'], ['agents', 'AGENTS.md'], ['deps', 'Dependencies'], ['version', 'Print the version'],
-  ['publish', 'Publish'], ['registry', 'Registry'], ['generate', 'Generate code'], ['doc', 'Docs'],
+  ['publish', 'Publish'], ['registry', 'Registry'], ['generate', 'Generate code'], ['ide', 'Start the IDE'], ['doc', 'Docs'],
   ['type-coverage', 'Type coverage report'],
 ];
 

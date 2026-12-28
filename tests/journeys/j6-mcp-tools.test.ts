@@ -7,8 +7,8 @@
 // failing input exists, an error case: `isError`, naming what is wrong, and no raw Erlang term
 // (`{compile_error,...}`, `{file_not_found,...}`), which is what an agent would be left to parse.
 //
-// Five tests, one workspace each (a workspace boots in seconds, so one per tool would not fit):
-// read-only introspection; code mutation; tracing; stats and profile; and `interrupt` (an evaluation that never ends
+// One workspace per test (a workspace boots in seconds, so one per tool would not fit):
+// read-only introspection; code mutation; method versions; `--access read`; tracing; stats and profile; and `interrupt` (an evaluation that never ends
 // is stopped, and the session still answers). The last test lists the server's tools and fails on
 // one that lib/mcp-coverage.ts neither tests nor exempts.
 
@@ -16,7 +16,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, ownWorkspaceIds, remainingWorkspaceProcs, test, workspaceRegistrations, writeSource, type RunResult, type Uat } from '../../lib/index.ts';
 import { McpAgent } from '../../lib/mcp.ts';
-import { EXEMPT_MCP_TOOLS, TESTED_MCP_TOOLS } from '../../lib/mcp-coverage.ts';
+import { EXEMPT_MCP_TOOLS, hasMcpTool, TESTED_MCP_TOOLS } from '../../lib/mcp-coverage.ts';
 import { stageFixture } from '../../lib/release.ts';
 import { McpProfile } from '../../schemas/mcp-profile.ts';
 import { McpChangeList, McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
@@ -209,6 +209,142 @@ test('J6 MCP tools: the reload_class error for a class whose source file is gone
   });
 });
 
+// ── method versions (BT-7274) ──────────────────────────────────────────────────────
+
+/** A release from before `read_method` (lib/mcp-coverage.ts) must not list it; false then. */
+async function hasReadMethod(uat: Uat, a: McpAgent): Promise<boolean> {
+  const has = hasMcpTool('read_method', uat.toolchain.version);
+  await uat.step(`tools/list ${has ? 'has' : 'does not have'} read_method (${uat.toolchain.version})`, async () => {
+    expect((await a.client.listTools()).tools.some((t) => t.name === 'read_method')).toBe(has);
+  });
+  return has;
+}
+
+/** The method version a reply ends with, on a `Version:` line of its own. */
+function versionIn(text: string): string {
+  const found = [...text.matchAll(/^Version: (\S+)$/gm)];
+  expect(found, `one "Version:" line in:\n${text}`).toHaveLength(1);
+  return found[0]![1]!;
+}
+
+test('J6 MCP tools: method versions (read_method, and save_method with base_version refuses to replace a change made meanwhile)', { tag: TAGS }, async ({ uat }) => {
+  await withAgent(uat, async (a) => {
+    if (!(await hasReadMethod(uat, a))) return;
+    const count = { class: 'Counter', selector: 'count' };
+    const read = async (args: Record<string, unknown> = count) => okText(await a.call('read_method', args));
+    const value = async () => okText(await a.call('evaluate', { code: 'Counter spawn count' })).trim();
+    let first = '';
+
+    await uat.step('read_method answers the source and a version, the same one until the method changes', async () => {
+      const text = await read();
+      expect(text).toContain('/// The current count.\ncount -> Integer => self.count\n');
+      first = versionIn(text);
+      expect(first, 'a method that exists has a version').not.toBe('none');
+      expect(versionIn(await read({ class: 'Counter', selector: '#count' })), 'with a leading #').toBe(first);
+    });
+    await uat.step('save_method takes that version, and answers the new one', async () => {
+      const saved = versionIn(okText(await a.call('save_method', { ...count, body: 'count -> Integer => self.count + 10', base_version: first })));
+      expect(saved).not.toBe(first);
+      const text = await read();
+      expect(text, 'the live edit is what read_method shows').toContain('count -> Integer => self.count + 10');
+      expect(versionIn(text)).toBe(saved);
+      expect(await value()).toBe('10');
+    });
+    await uat.step('somebody changes the method after the agent read it: the save is refused, and their change goes on running', async () => {
+      const stale = versionIn(await read());
+      okText(await a.call('evaluate', { code: 'Counter compile: #count source: "count -> Integer => self.count + 20"' }));
+      const refused = await a.call('save_method', { ...count, body: 'count -> Integer => self.count + 30', base_version: stale });
+      expectToolError(refused, /Counter>>count has changed/);
+      expect(toolText(refused), 'it says what to do').toMatch(/read_method/);
+      expect(await read()).toContain('count -> Integer => self.count + 20');
+      expect(await value()).toBe('20');
+    });
+    await uat.step('after reading again the save goes through', async () => {
+      okText(await a.call('save_method', { ...count, body: 'count -> Integer => self.count + 30', base_version: versionIn(await read()) }));
+      expect(await value()).toBe('30');
+    });
+    await uat.step('try_method gives the method a new version, so a save from before it is refused', async () => {
+      const before = versionIn(await read());
+      okText(await a.call('try_method', { ...count, body: 'count -> Integer => self.count + 40' }));
+      expect(versionIn(await read())).not.toBe(before);
+      expectToolError(await a.call('save_method', { ...count, body: 'count -> Integer => 0', base_version: before }), /Counter>>count has changed/);
+      expect(await value()).toBe('40');
+    });
+    await uat.step('a save without base_version replaces the method, and says that nothing was checked', async () => {
+      const text = okText(await a.call('save_method', { ...count, body: 'count -> Integer => self.count + 50' }));
+      expect(text).toMatch(/without 'base_version'/);
+      expect(versionIn(text)).toBe(versionIn(await read()));
+      expect(await value()).toBe('50');
+    });
+    await uat.step('"none" is the version of a method that is not there: it saves a new one, once', async () => {
+      const fresh = { class: 'Counter', selector: 'fresh' };
+      expect(versionIn(await read(fresh))).toBe('none');
+      okText(await a.call('save_method', { ...fresh, body: 'fresh -> Integer => 1', base_version: 'none' }));
+      expectToolError(await a.call('save_method', { ...fresh, body: 'fresh -> Integer => 2', base_version: 'none' }), /Counter>>fresh has changed/);
+      expect(okText(await a.call('evaluate', { code: 'Counter spawn fresh' })).trim()).toBe('1');
+    });
+    await uat.step('side "class" reads and saves the class-side method of that name, not the instance-side one', async () => {
+      const made = { class: 'Counter', selector: 'made', side: 'class' };
+      const saved = versionIn(okText(await a.call('save_method', { ...made, body: 'class made -> Integer => 7', base_version: 'none' })));
+      const text = await read(made);
+      expect(text).toContain('class made -> Integer => 7');
+      expect(versionIn(text)).toBe(saved);
+      expect(versionIn(await read({ class: 'Counter', selector: 'made' })), 'the instance side has none').toBe('none');
+    });
+    await uat.step('read_method errors name what is wrong', async () => {
+      expectToolError(await a.call('read_method', { class: 'NoSuch', selector: 'x' }), /Unknown class: NoSuch/);
+      expectToolError(await a.call('read_method', { class: 'Counter' }), /selector/);
+      await expect(a.call('read_method', { class: 'Counter', selector: 'two words' })).rejects.toThrow(/invalid selector: 'two words'/);
+    });
+    await uat.step('remove_method and rename_method refuse a side, which they would not follow, and change nothing', async () => {
+      const before = await read();
+      expectToolError(await a.call('remove_method', { ...count, side: 'class' }), /side/);
+      expectToolError(await a.call('rename_method', { ...count, new_selector: 'total', side: 'class' }), /side/);
+      expect(await read()).toBe(before);
+    });
+  });
+});
+
+test('J6 MCP tools: with --access read the reading tools work, and nothing can be run, changed or written', { tag: TAGS }, async ({ uat }) => {
+  await withAgent(uat, async (a, dir) => {
+    if (!(await hasReadMethod(uat, a))) return;
+    let reader: McpAgent | undefined;
+    try {
+      reader = await uat.step('a second client connects to beamtalk-mcp --access read, on the same workspace', () => McpAgent.connect(uat, dir, { args: ['--start', '--access', 'read'], timeoutMs: 110_000 }), SLOW);
+      const r = reader;
+      const count = { class: 'Counter', selector: 'count' };
+      const source = 'count -> Integer => self.count\n';
+      await uat.step('read_method, docs, list_packages, package_classes, precheck_method and recheck_image answer', async () => {
+        expect(okText(await r.call('read_method', count))).toContain(source);
+        expect(okText(await r.call('docs', { class: 'Counter' }))).toMatch(/Counter < Actor[\s\S]*increment/);
+        expect(McpStringList.parse(toolJson(await r.call('list_packages', {})))).toEqual(expect.arrayContaining(['stdlib', 'counter_live']));
+        expect(okText(await r.call('list_packages', { detail: true }))).toMatch(/^counter_live v0\.1\.0 \(1 classes\)/m);
+        expect(McpStringList.parse(toolJson(await r.call('package_classes', { package: 'counter_live' })))).toEqual(['Counter']);
+        okText(await r.call('precheck_method', { ...count, body: 'count -> Integer => 0' }));
+        expect(okText(await r.call('recheck_image', {}))).toMatch(/#checked => \d+/);
+      });
+      await uat.step('evaluate, save_method, try_method, save_class, reload_class, remove_method and flush are refused', async () => {
+        const calls: [string, Record<string, unknown>][] = [
+          ['evaluate', { code: '1 + 1' }],
+          ['save_method', { ...count, body: 'count -> Integer => 0' }],
+          ['try_method', { ...count, body: 'count -> Integer => 0' }],
+          ['save_class', { path: 'src/widget.bt', source: 'Object subclass: Widget\n' }],
+          ['reload_class', { class: 'Counter' }],
+          ['remove_method', count],
+          ['flush', {}],
+        ];
+        for (const [tool, args] of calls) expectToolError(await r.call(tool, args), /access|permission/i);
+      });
+      await uat.step('the method is what it was, for both clients', async () => {
+        for (const client of [a, r]) expect(okText(await client.call('read_method', count))).toContain(source);
+        expect(okText(await a.call('evaluate', { code: 'Counter spawn count' })).trim()).toBe('0');
+      });
+    } finally {
+      await reader?.close();
+    }
+  });
+});
+
 // ── tracing ────────────────────────────────────────────────────────────────────────
 
 test('J6 MCP tools: tracing (enable, get, export, disable)', { tag: TAGS }, async ({ uat }) => {
@@ -296,7 +432,7 @@ test('J6 MCP tools: every tool the server lists has a contract test (or an exemp
   await withAgent(uat, async (a) => {
     await uat.step('tools/list against lib/mcp-coverage.ts', async () => {
       const listed = (await a.client.listTools()).tools.map((t) => t.name).sort();
-      const known = new Set([...TESTED_MCP_TOOLS, ...Object.keys(EXEMPT_MCP_TOOLS)]);
+      const known = new Set([...TESTED_MCP_TOOLS, ...Object.keys(EXEMPT_MCP_TOOLS)].filter((t) => hasMcpTool(t, uat.toolchain.version)));
       expect(listed.filter((t) => !known.has(t)), 'tools with no contract test: add one, and list the tool in lib/mcp-coverage.ts').toEqual([]);
       expect([...known].filter((t) => !listed.includes(t)).sort(), 'tools listed in lib/mcp-coverage.ts that the server no longer has').toEqual([]);
     });

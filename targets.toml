@@ -1875,6 +1875,19 @@ status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
+# BT-7274: method versions over MCP, and the reading tools with read access only (0.12.0 on).
+[[test]]
+id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: method versions (read_method, and save_method with base_version refuses to replace a change made meanwhile)"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: with --access read the reading tools work, and nothing can be run, changed or written"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
 # BT-5722 (sessions and evals: stoppable evals, no leaked sessions, a lost workspace node. Every test lands incubating.)
 
 [[test]]
@@ -3162,3 +3175,34 @@ status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6125: bin/<name> is 0755 (Unix only), both launchers offer foreground/stop/ping/remote_console/eval/rpc/version, neither contains the build path; in-repo cli_release.rs row 14 counterpart"]
+
+# BT-7276: `beamtalk ide` (0.12.0 on), as far as it goes without a browser and a download.
+[[test]]
+id = "cli/ide.test.ts::ide --help prints usage on stdout, with -v too"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/ide.test.ts::ide usage errors exit 2 with the message on stderr and nothing on stdout"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/ide.test.ts::ide without an IDE on this computer says where to get one, exits 1 and starts nothing"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/ide.test.ts::ide refuses a folder with no IDE and an unknown workspace: exit 1, named on stderr, nothing started"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
+
+[[test]]
+id = "cli/ide.test.ts::ide refuses to start when sign-in (OIDC) is set up"
+status = "incubating"
+targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
+otp = ["min", "max"]
