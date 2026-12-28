@@ -147,11 +147,24 @@ async function stopWorkspace(uat: Uat, ws: Workspace) {
 }
 
 /**
- * Open the IDE at `ide.url`, check it is attached to `ws`, that eval round-trips, and that the
- * System Browser shows the project's class. Returns the page for the edit steps.
+ * Open the IDE's start page at `ide.url`, then its old screens; check that these are attached to
+ * `ws`, that eval round-trips, and that the System Browser shows the project's class. Returns the
+ * page for the edit steps.
  */
 async function openAttached(uat: Uat, browser: Browser, ide: RunningIde, ws: Workspace): Promise<IdePage> {
   const page = new IdePage(await browser.newPage({ viewport: { width: 1600, height: 1000 } }));
+
+  await uat.step('the start page is live and shows the project\'s class', async () => {
+    if (!(await page.openStart(ide.url))) {
+      test.info().annotations.push({ type: 'ide-start', description: 'not checked: this IDE has no new start page (up to 0.11.x)' });
+      return;
+    }
+    await expect(page.page, 'the start page is the new one').toHaveURL(/\/next$/);
+    await page.startClass('Greeter').click();
+    await expect(page.page.getByRole('heading', { level: 1, name: 'Greeter' })).toBeVisible();
+    // The method's name comes from the workspace, so the page is attached and not only drawn.
+    await expect(page.page.getByRole('main').getByText('greeting', { exact: true })).toBeVisible();
+  });
 
   await uat.step('the page loads and is attached to the workspace', async () => {
     await page.open(ide.url);
