@@ -8,7 +8,7 @@
 // (`{compile_error,...}`, `{file_not_found,...}`), which is what an agent would be left to parse.
 //
 // One workspace per test (a workspace boots in seconds, so one per tool would not fit):
-// read-only introspection; code mutation; method versions; `--access read`; tracing; stats and profile; and `interrupt` (an evaluation that never ends
+// read-only introspection; code mutation; an unknown class; method versions; `--access read`; tracing; stats and profile; and `interrupt` (an evaluation that never ends
 // is stopped, and the session still answers). The last test lists the server's tools and fails on
 // one that lib/mcp-coverage.ts neither tests nor exempts.
 
@@ -18,6 +18,7 @@ import { expect, ownWorkspaceIds, remainingWorkspaceProcs, test, workspaceRegist
 import { McpAgent } from '../../lib/mcp.ts';
 import { EXEMPT_MCP_TOOLS, hasMcpTool, TESTED_MCP_TOOLS } from '../../lib/mcp-coverage.ts';
 import { stageFixture } from '../../lib/release.ts';
+import { releasedSince } from '../../lib/version.ts';
 import { McpProfile } from '../../schemas/mcp-profile.ts';
 import { McpChangeList, McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
 
@@ -66,6 +67,14 @@ function expectErrorNamed(r: McpToolResult, what: RegExp): void {
 function expectToolError(r: McpToolResult, what: RegExp): void {
   expectErrorNamed(r, what);
   expect(toolText(r), 'the error is a message, not a raw Erlang term').not.toMatch(RAW_TERM);
+}
+
+/**
+ * What a tool answers for a class that does not exist: from 0.12.0 on the same words from every tool,
+ * naming the class, and a hint (BT-7298). An older release is held to `old`, what it said then.
+ */
+function unknownClass(uat: Uat, name: string, old: RegExp): RegExp {
+  return releasedSince(uat.toolchain.version, '0.12.0') ? new RegExp(`^Error: Unknown class: ${name}\\nHint: \\S`) : old;
 }
 
 // ── read-only introspection ─────────────────────────────────────────────────────────
@@ -135,7 +144,7 @@ test('J6 MCP tools: code mutation (precheck, try, save_class, load_file, reload,
     await uat.step('try_method installs a method for evaluation only, and refuses an unknown class', async () => {
       okText(await a.call('try_method', { class: 'Counter', selector: 'twice', body: 'twice -> Integer => self.count * 2' }));
       expect(okText(await a.call('evaluate', { code: 'c := Counter spawn. c increment. c twice' })).trim()).toBe('2');
-      expectToolError(await a.call('try_method', { class: 'NoSuch', selector: 'x', body: 'x => 1' }), /NoSuch.*not found/);
+      expectToolError(await a.call('try_method', { class: 'NoSuch', selector: 'x', body: 'x => 1' }), unknownClass(uat, 'NoSuch', /NoSuch.*not found/));
     });
     await uat.step('save_class queues a new class, which evaluates; a bad source and a path outside the project are errors', async () => {
       expect(okText(await a.call('save_class', { path: 'src/widget.bt', source: 'Object subclass: Widget\n  class hi -> String => "hi"\n' }))).toContain('src/widget.bt');
@@ -160,7 +169,7 @@ test('J6 MCP tools: code mutation (precheck, try, save_class, load_file, reload,
       okText(await a.call('load_file', { path: 'src/widget.bt' }));
       okText(await a.call('reload_class', { class: 'Widget' }));
       expectToolError(await a.call('load_file', { path: 'src/missing.bt' }), /not found.*missing\.bt/i);
-      expectToolError(await a.call('reload_class', { class: 'Nope' }), /Nope.*not found/);
+      expectToolError(await a.call('reload_class', { class: 'Nope' }), unknownClass(uat, 'Nope', /Nope.*not found/));
     });
     await uat.step('reload_class of a class whose file is gone is a message, not a raw term', async () => {
       await a.call('save_class', { path: 'src/ghost.bt', source: 'Object subclass: Ghost\n  class f => 1\n' });
@@ -205,6 +214,48 @@ test('J6 MCP tools: the reload_class error for a class whose source file is gone
     await uat.step('reload_class of a class whose source file does not exist', async () => {
       await a.call('save_class', { path: 'src/ghost.bt', source: 'Object subclass: Ghost\n  class f => 1\n' });
       expectToolError(await a.call('reload_class', { class: 'Ghost' }), /Ghost|ghost\.bt/);
+    });
+  });
+});
+
+// ── a class that does not exist (BT-7298) ──────────────────────────────────────────
+
+test('J6 MCP tools: every tool that takes a class says the same of one that does not exist, with a hint (BT-7298)', { tag: TAGS }, async ({ uat }) => {
+  const x = { class: 'NoSuch', selector: 'x' };
+  const calls: [string, Record<string, unknown>][] = [
+    ['docs', { class: 'NoSuch' }],
+    ['docs', x],
+    ['read_method', x],
+    ['save_method', { ...x, body: 'x => 1' }],
+    ['save_method', { ...x, body: 'x => 1', base_version: 'none' }],
+    ['try_method', { ...x, body: 'x => 1' }],
+    ['try_method', { ...x, body: 'x => 1', side: 'class' }],
+    ['precheck_method', { ...x, body: 'x => 1' }],
+    ['remove_method', x],
+    ['rename_method', { ...x, new_selector: 'y' }],
+    ['reload_class', { class: 'NoSuch' }],
+    ['remove_class', { class: 'NoSuch' }],
+    ['rename_class', { class: 'NoSuch', new_name: 'Other' }],
+    ['unload', { class: 'NoSuch' }],
+    ['show_codegen', { class: 'NoSuch' }],
+    ['test', { class: 'NoSuch' }],
+    ['flush', { class: 'NoSuch' }],
+  ];
+  // Here `class` filters the calls that were recorded, of classes since removed too: no match is no error.
+  const filters = ['export_traces', 'get_traces'];
+  await withAgent(uat, async (a) => {
+    await uat.step('these calls cover every tool with a "class" input', async () => {
+      const takesClass = (await a.client.listTools()).tools.filter((t) => 'class' in (t.inputSchema.properties ?? {})).map((t) => t.name);
+      expect(takesClass.sort()).toEqual([...new Set([...filters, ...calls.map(([tool]) => tool)])].filter((t) => hasMcpTool(t, uat.toolchain.version)).sort());
+    });
+    await uat.step('each names the class and gives a hint, in the same words', async () => {
+      const said: string[] = [];
+      for (const [tool, args] of calls.filter(([t]) => hasMcpTool(t, uat.toolchain.version))) {
+        const r = await a.call(tool, args);
+        // Every tool that differs, not only the first.
+        if (r.isError !== true || !unknownClass(uat, 'NoSuch', /NoSuch/).test(toolText(r))) said.push(`${tool} ${JSON.stringify(args)}: ${toolText(r)}`);
+      }
+      expect(said, 'tools that say something else of an unknown class').toEqual([]);
     });
   });
 });
