@@ -8,8 +8,10 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { helpCommands } from '../../lib/cli-help.ts';
-import { CLAP_HELP_COMMAND, CLI_COMMANDS, CliCommand } from '../../schemas/cli-commands.ts';
+import { documentedCommands, helpCommands } from '../../lib/cli-help.ts';
+import { hasMcpTool, MCP_TOOLS_SINCE, TESTED_MCP_TOOLS } from '../../lib/mcp-coverage.ts';
+import { releasedSince } from '../../lib/version.ts';
+import { CLAP_HELP_COMMAND, CLI_COMMANDS, CLI_COMMANDS_SINCE, CliCommand } from '../../schemas/cli-commands.ts';
 
 const CLI_TESTS = join(import.meta.dirname, '..', 'cli');
 /** Layer-1 files that test a documented command under another name: file -> the command. */
@@ -74,4 +76,24 @@ test('every documented command has its Layer-1 tests under tests/cli/, and every
     // A second file for one command, named here with the command it tests (BT-5719: the fmt corpus).
     .map((n) => EXTRA_LAYER1_FILES[n] ?? n);
   expect(layer1.filter((n) => !(CLI_COMMANDS as readonly string[]).includes(n)), 'Layer-1 tests/cli/ entries that are not documented commands').toEqual([]);
+});
+
+test('a command or an MCP tool is expected from the release that introduced it, its pre-releases included', () => {
+  for (const [line, has] of [
+    ['beamtalk 0.10.0', false],
+    ['beamtalk 0.11.0', false],
+    ['beamtalk 0.11.1-nightly+abc1234 (2026-12-28)', false],
+    ['beamtalk 0.12.0-edge+82e587e (2026-12-28)', true],
+    ['beamtalk 0.12.0', true],
+    ['beamtalk 1.0.0', true],
+  ] as const) {
+    expect(releasedSince(line, '0.12.0'), line).toBe(has);
+    expect(documentedCommands(line), line).toEqual(CLI_COMMANDS.filter((c) => has || c !== 'ide'));
+    expect(hasMcpTool('read_method', line), line).toBe(has);
+    expect(hasMcpTool('save_method', line), line).toBe(true);
+  }
+  // A version that cannot be read is a failure, never "too old to have it".
+  expect(() => documentedCommands('beamtalk (unknown)')).toThrow(/cannot read a version/);
+  for (const v of [...Object.values(CLI_COMMANDS_SINCE), ...Object.values(MCP_TOOLS_SINCE)]) expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+  for (const t of Object.keys(MCP_TOOLS_SINCE)) expect(TESTED_MCP_TOOLS).toContain(t);
 });

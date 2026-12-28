@@ -5,15 +5,15 @@
 // `cli_help` scenario.
 
 import { existsSync } from 'node:fs';
-import { helpCommands } from '../../lib/cli-help.ts';
+import { documentedCommands, helpCommands } from '../../lib/cli-help.ts';
 import { expect, test } from '../../lib/index.ts';
-import { CLAP_HELP_COMMAND, CLI_COMMANDS } from '../../schemas/cli-commands.ts';
+import { CLAP_HELP_COMMAND } from '../../schemas/cli-commands.ts';
 
 const COMMANDS = ['build', 'run', 'new', 'fmt', 'fmt-check', 'lint', 'test', 'doctor', 'type-coverage'];
-/** The whole documented surface (owner-gated, schemas/cli-commands.ts), not a sample (BT-5723). */
-const SURFACE: readonly string[] = CLI_COMMANDS;
 
 test('--help lists the command surface on stdout and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
+  /** The whole surface this version documents (owner-gated, schemas/cli-commands.ts), not a sample (BT-5723). */
+  const SURFACE: readonly string[] = documentedCommands(uat.toolchain.version);
   for (const flag of ['--help', '-h']) {
     await uat.step(`beamtalk ${flag}`, async () => {
       const r = await uat.bt([flag]);

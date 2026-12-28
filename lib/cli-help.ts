@@ -10,6 +10,13 @@
  * further). The section ends at the first blank line. Anything else is a contract change, so
  * a missing or empty section throws rather than reading as "no commands".
  */
+import { CLI_COMMANDS, CLI_COMMANDS_SINCE, type CliCommand } from '../schemas/cli-commands.ts';
+import { releasedSince } from './version.ts';
+
+/** The commands that the toolchain of `versionLine` documents: all but those a later release introduced. */
+export function documentedCommands(versionLine: string): CliCommand[] {
+  return CLI_COMMANDS.filter((c) => releasedSince(versionLine, CLI_COMMANDS_SINCE[c] ?? '0.0.0'));
+}
 
 /** The command names in the `Commands:` section of `help`, in the order printed. */
 export function helpCommands(help: string): string[] {

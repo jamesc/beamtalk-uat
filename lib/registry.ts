@@ -12,58 +12,15 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parse } from 'smol-toml';
+import { candidateVersion, compareSemver } from './version.ts';
 import { IndexPackage, Lockfile, type IndexVersion } from '../schemas/index.ts';
+
+export { candidateVersion, compareSemver, parseSemver, type Semver } from './version.ts';
 
 export const DEFAULT_REGISTRY = 'https://github.com/jamesc/beamtalk-registry.git';
 
 /** `BEAMTALK_UAT_REGISTRY`: another index (a git URL, or a local directory for development). */
 export const registrySource = (): string => process.env.BEAMTALK_UAT_REGISTRY || DEFAULT_REGISTRY;
-
-// ── semver (just enough: precedence per semver.org § 11, build metadata ignored) ──
-
-export interface Semver {
-  major: number;
-  minor: number;
-  patch: number;
-  pre: string[];
-}
-
-export function parseSemver(v: string): Semver {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
-  if (!m) throw new Error(`not a semantic version: ${JSON.stringify(v)}`);
-  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), pre: m[4] ? m[4].split('.') : [] };
-}
-
-export function compareSemver(a: string | Semver, b: string | Semver): number {
-  const x = typeof a === 'string' ? parseSemver(a) : a;
-  const y = typeof b === 'string' ? parseSemver(b) : b;
-  for (const k of ['major', 'minor', 'patch'] as const) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1;
-  // A pre-release sorts before its release.
-  if (!x.pre.length || !y.pre.length) return x.pre.length === y.pre.length ? 0 : x.pre.length ? -1 : 1;
-  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
-    const p = x.pre[i];
-    const q = y.pre[i];
-    if (p === undefined) return -1;
-    if (q === undefined) return 1;
-    const pn = /^\d+$/.test(p);
-    const qn = /^\d+$/.test(q);
-    if (pn && qn && Number(p) !== Number(q)) return Number(p) < Number(q) ? -1 : 1;
-    if (pn !== qn) return pn ? -1 : 1;
-    if (p !== q) return p < q ? -1 : 1;
-  }
-  return 0;
-}
-
-/**
- * The candidate's version from `beamtalk --version` (`beamtalk 0.6.0-edge+afff161 (2026-11-27)`).
- * This, not the release tag, is what `min-beamtalk` is compared with: an `edge` or
- * `nightly` selector has no version in its tag.
- */
-export function candidateVersion(versionLine: string): string {
-  const m = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)/.exec(versionLine);
-  if (!m) throw new Error(`cannot read a version from ${JSON.stringify(versionLine)}`);
-  return m[1]!;
-}
 
 // ── the index ─────────────────────────────────────────────────────────────
 

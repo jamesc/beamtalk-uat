@@ -25,6 +25,7 @@ export const CLI_COMMANDS = [
   'fmt',
   'fmt-check',
   'generate',
+  'ide',
   'lint',
   'new',
   'publish',
@@ -40,6 +41,11 @@ export const CLI_COMMANDS = [
 
 export const CliCommand = z.enum(CLI_COMMANDS);
 export type CliCommand = z.infer<typeof CliCommand>;
+
+/** The release that introduced a command, where that is newer than the oldest one uat runs against. */
+export const CLI_COMMANDS_SINCE: Readonly<Partial<Record<CliCommand, string>>> = {
+  ide: '0.12.0', // BT-7276
+};
 
 /** clap's own subcommand, listed in `--help` beside the toolchain's commands. */
 export const CLAP_HELP_COMMAND = 'help';
