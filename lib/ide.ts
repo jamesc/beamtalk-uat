@@ -302,8 +302,13 @@ export async function launchBrowser(): Promise<Browser> {
 export class IdePage {
   constructor(readonly page: Page) {}
 
+  /**
+   * Open the IDE's old screens, which this class drives. Since BT-7339 they are at `/classic` and
+   * the start page shows the new ones; up to 0.11.x there is no `/classic` and they are at `/`.
+   */
   async open(url: string, timeoutMs = 30_000): Promise<void> {
-    await this.page.goto(url);
+    const r = await this.page.goto(new URL('/classic', url).href);
+    if (r?.status() === 404) await this.page.goto(url);
     // LiveView marks its root once the socket joins: before that nothing on the page is live.
     await this.page.locator('[data-phx-main].phx-connected').waitFor({ timeout: timeoutMs });
   }
