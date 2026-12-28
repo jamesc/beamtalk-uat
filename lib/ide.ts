@@ -313,6 +313,23 @@ export class IdePage {
     await this.page.locator('[data-phx-main].phx-connected').waitFor({ timeout: timeoutMs });
   }
 
+  /**
+   * Open the start page as a user does. True when it is the new one (BT-7339), false for an IDE
+   * without `/classic` (up to 0.11.x), whose start page is what {@link open} opens.
+   */
+  async openStart(url: string, timeoutMs = 30_000): Promise<boolean> {
+    const classic = await this.page.request.get(new URL('/classic', url).href);
+    if (classic.status() === 404) return false;
+    await this.page.goto(url);
+    await this.page.locator('[data-phx-main].phx-connected').waitFor({ timeout: timeoutMs });
+    return true;
+  }
+
+  /** A class in the start page's list; one that was opened stands under *Recent*, above it, too. */
+  startClass(name: string): Locator {
+    return this.page.getByRole('navigation', { name: 'Classes' }).getByRole('link', { name, exact: true }).last();
+  }
+
   /** The header's attach status, e.g. `attached beamtalk_workspace_<id>@localhost · ...`. */
   attachStatus(): Locator {
     return this.page.getByText(/^attached$/).first().locator('xpath=..');
