@@ -113,7 +113,7 @@ test('J6 MCP tools: introspection (describe, classes, packages, actors, docs, co
     });
     await uat.step('docs answers a class, and names a class that does not exist', async () => {
       expect(okText(await a.call('docs', { class: 'Counter' }))).toMatch(/Counter < Actor[\s\S]*increment/);
-      expectToolError(await a.call('docs', { class: 'NoSuchClass' }), /NoSuchClass.*not found/);
+      expectToolError(await a.call('docs', { class: 'NoSuchClass' }), unknownClass(uat, 'NoSuchClass', /NoSuchClass.*not found/));
     });
     await uat.step('search_examples and complete answer', async () => {
       expect(okText(await a.call('search_examples', { query: 'actor' }))).toMatch(/^## /m);
