@@ -947,6 +947,7 @@ status = "advisory"
 advisory = "ADR 0154 § 10, owner decision 1 (amended): a red only under --warnings-as-errors is a new-warning finding, filed and never blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
+issues = ["BT-7336"]
 
 # ── J5 Two-node cluster (BT-5324, ADR 0154 § 6) ───────────────────────────
 # Two deploys of fixtures/farm_cluster: connect, named send, a class reference over the wire,
