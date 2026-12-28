@@ -241,16 +241,21 @@ test('J6 MCP tools: every tool that takes a class says the same of one that does
     ['test', { class: 'NoSuch' }],
     ['flush', { class: 'NoSuch' }],
   ];
-  // Here `class` filters the calls that were recorded, of classes since removed too: no match is no error.
-  const filters = ['export_traces', 'get_traces'];
+  // Before 0.12.0 these gave an empty answer and no error.
+  const since012: typeof calls = [
+    ['flush', x],
+    ['get_traces', { class: 'NoSuch' }],
+    ['export_traces', { class: 'NoSuch' }],
+  ];
   await withAgent(uat, async (a) => {
     await uat.step('these calls cover every tool with a "class" input', async () => {
       const takesClass = (await a.client.listTools()).tools.filter((t) => 'class' in (t.inputSchema.properties ?? {})).map((t) => t.name);
-      expect(takesClass.sort()).toEqual([...new Set([...filters, ...calls.map(([tool]) => tool)])].filter((t) => hasMcpTool(t, uat.toolchain.version)).sort());
+      expect(takesClass.sort()).toEqual([...new Set([...calls, ...since012].map(([tool]) => tool))].filter((t) => hasMcpTool(t, uat.toolchain.version)).sort());
     });
     await uat.step('each names the class and gives a hint, in the same words', async () => {
       const said: string[] = [];
-      for (const [tool, args] of calls.filter(([t]) => hasMcpTool(t, uat.toolchain.version))) {
+      const asked = [...calls, ...(releasedSince(uat.toolchain.version, '0.12.0') ? since012 : [])];
+      for (const [tool, args] of asked.filter(([t]) => hasMcpTool(t, uat.toolchain.version))) {
         const r = await a.call(tool, args);
         // Every tool that differs, not only the first.
         if (r.isError !== true || !unknownClass(uat, 'NoSuch', /NoSuch/).test(toolText(r))) said.push(`${tool} ${JSON.stringify(args)}: ${toolText(r)}`);

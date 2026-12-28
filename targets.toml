@@ -1880,7 +1880,8 @@ id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: every tool that takes a class
 status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
-# Red on 0.12.0-edge+82e587e: docs, read_method and save_method without base_version use other words.
+# Red on 0.12.0-edge+d5c9604: docs, read_method and save_method without base_version use other words
+# (fixed in 435ddbdc), and flush with a class and a selector gives no error.
 issues = ["BT-7298"]
 
 # BT-7274: method versions over MCP, and the reading tools with read access only (0.12.0 on).
