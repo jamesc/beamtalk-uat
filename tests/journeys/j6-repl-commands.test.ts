@@ -77,7 +77,7 @@ test('J6 REPL commands: bindings, clear, raw-mfa, show-codegen, interrupt, chang
     }, SLOW);
     await uat.step(':test runs the project\'s tests, and names a class that does not exist', async () => {
       expect(await r.eval(':test', 90_000)).toMatch(/TestResult\(\d+ tests?, \d+ passed/);
-      expect(await r.eval(':test NoSuchTestClass', 90_000)).toMatch(/NoSuchTestClass[\s\S]*not found/);
+      expect(await r.eval(':test NoSuchTestClass', 90_000)).toMatch(new RegExp(noSuchClass(uat.toolchain.version, 'NoSuchTestClass', "Class 'NoSuchTestClass' not found")));
     }, { timeoutMs: 200_000 });
     await uat.step(':unload takes a class out; an unknown class is an error with a hint', async () => {
       expect(await r.eval(':unload NoSuchClass')).toMatch(new RegExp(`${noSuchClass(uat.toolchain.version, 'NoSuchClass')}[\\s\\S]*Hint:`));
@@ -87,7 +87,7 @@ test('J6 REPL commands: bindings, clear, raw-mfa, show-codegen, interrupt, chang
     await uat.step(':help lists the commands, and :help <Class> documents one', async () => {
       expect(await r.eval(':help')).toContain(':remove-class');
       expect(await r.eval(':help Integer')).toMatch(/Integer/);
-      expect(await r.eval(':help NoSuchClass')).toMatch(/NoSuchClass.*not found/i);
+      expect(await r.eval(':help NoSuchClass')).toMatch(new RegExp(noSuchClass(uat.toolchain.version, 'NoSuchClass', "Class 'NoSuchClass' not found")));
     });
   });
 });

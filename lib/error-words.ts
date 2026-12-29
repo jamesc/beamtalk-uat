@@ -33,8 +33,19 @@ export function noSuchClass(version: string, name: string, old = `Unknown class:
   return either(version, `${literal(old)}(?!\\w)`, `No class is called ${shown(name)}\\.`);
 }
 
-/** Something was sent `selector`, which it doesn't have; `receiver` is its class, where the test knows it. */
+/**
+ * {@link noSuchClass} with what helps after it, in the text of one error: a hint, or from 0.12.0 on
+ * the near names in place of it (`No class is called \`Nope\`. Did you mean \`Node\`?`).
+ */
+export function noSuchClassWithHelp(version: string, name: string, old?: string): string {
+  return noSuchClass(version, name, old) + either(version, '\\nHint: \\S', ' Did you mean `[A-Z]\\w*`');
+}
+
+/**
+ * Something was sent `selector`, which it doesn't have; `receiver` is its class, where the test
+ * knows it. From 0.12.0 on a message to the class itself says so: "Main class has no `x`."
+ */
 export function noSuchMethod(version: string, selector: string, receiver = ''): string {
   const who = receiver ? `\\b${literal(receiver)} ` : '';
-  return who + either(version, `does not understand '${literal(selector)}'`, `has no ${shown(selector)}\\.`);
+  return who + either(version, `does not understand '${literal(selector)}'`, `${receiver ? '(?:class )?' : ''}has no ${shown(selector)}\\.`);
 }
