@@ -15,11 +15,12 @@ test('an unknown class: a release before 0.12.0 is held to the old words, a late
   expect(now).not.toMatch(new RegExp(noSuchClass(OLD, 'Nope')));
   expect(old).toMatch(new RegExp(noSuchClass(NEW, 'Nope')));
   expect(now).toMatch(new RegExp(noSuchClass(NEW, 'Nope')));
+  expect('Error: No class is called `Nope`. Did you mean `Node`?').toMatch(new RegExp(noSuchClass(NEW, 'Nope')));
   expect("class 'Nope' not found").toMatch(new RegExp(noSuchClass(NEW, 'Nope', "class 'Nope' not found")));
 });
 
 test('an unknown class: words that name another class, or none, fail', () => {
-  for (const text of ['Error: Unknown class: NopeToo', 'Error: No class is called NopeToo.', 'Error: No class is called that.', 'Error: Nope']) {
+  for (const text of ['Error: Unknown class: NopeToo', 'Error: No class is called NopeToo.', 'Error: No class is called that.', 'Error: Nope', 'Error: No class is called `NopeToo`.', 'Error: No class is called `Nope.']) {
     expect(text).not.toMatch(new RegExp(noSuchClass(NEW, 'Nope')));
   }
 });
@@ -31,6 +32,8 @@ test('an unknown method: the same, with the receiver where the test knows it', (
   expect(now).not.toMatch(new RegExp(noSuchMethod(OLD, 'at:put:', 'Main')));
   expect(old).toMatch(new RegExp(noSuchMethod(NEW, 'at:put:', 'Main')));
   expect(now).toMatch(new RegExp(noSuchMethod(NEW, 'at:put:', 'Main')));
+  expect('Error: Main has no `at:put:`. Did you mean `at:`?').toMatch(new RegExp(noSuchMethod(NEW, 'at:put:', 'Main')));
+  expect('Error: Main has no `at:put:`. Did you mean `at:`?').not.toMatch(new RegExp(noSuchMethod(NEW, 'at:', 'Main')));
   expect(now).not.toMatch(new RegExp(noSuchMethod(NEW, 'at:put:', 'Other')));
   expect(now).not.toMatch(new RegExp(noSuchMethod(NEW, 'at:', 'Main')));
 });
