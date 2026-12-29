@@ -937,6 +937,7 @@ issues = ["BT-6104", "BT-6357", "BT-6361", "BT-6885", "BT-7253"]
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canary repos › default branch › consumer: build and test"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 notes = ["BT-6584: the large examples (MAL, Conduit, the Benchmarks Game) in jamesc/beamtalk-examples"]
@@ -1879,6 +1880,7 @@ otp = ["min", "max"]
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: every tool that takes a class says the same of one that does not exist, with a hint (BT-7298)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 # Red on 0.12.0-edge+d738e36: flush with a class and a selector gives no error.
@@ -1888,12 +1890,14 @@ issues = ["BT-7298"]
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: method versions (read_method, and save_method with base_version refuses to replace a change made meanwhile)"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-mcp-tools.test.ts::J6 MCP tools: with --access read the reading tools work, and nothing can be run, changed or written"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
@@ -3189,29 +3193,34 @@ notes = ["BT-6125: bin/<name> is 0755 (Unix only), both launchers offer foregrou
 [[test]]
 id = "cli/ide.test.ts::ide --help prints usage on stdout, with -v too"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/ide.test.ts::ide usage errors exit 2 with the message on stderr and nothing on stdout"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/ide.test.ts::ide without an IDE on this computer says where to get one, exits 1 and starts nothing"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/ide.test.ts::ide refuses a folder with no IDE and an unknown workspace: exit 1, named on stderr, nothing started"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "cli/ide.test.ts::ide refuses to start when sign-in (OIDC) is set up"
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"]
 otp = ["min", "max"]
