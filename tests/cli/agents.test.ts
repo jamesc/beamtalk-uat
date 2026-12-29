@@ -10,6 +10,14 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, scaffold, snapshot, test } from '../../lib/index.ts';
 
+/** `text` with the first heading inside its generated region edited; unchanged if there is none. */
+function editGeneratedRegion(text: string): string {
+  return text.replace(
+    /<!-- beamtalk:template begin -->[\s\S]*?<!-- beamtalk:template end -->/,
+    (region) => region.replace(/^## /m, '## EDITED: '),
+  );
+}
+
 test('agents check on a fresh project says both files are current and exits 0', { tag: ['@max-otp', '@fast'] }, async ({ uat }) => {
   const dir = await scaffold(uat, 'p');
   const before = await snapshot(dir);
@@ -27,7 +35,7 @@ test('agents check exits 1 on a drifted region, naming the file on stdout and th
   const dir = await scaffold(uat, 'p');
   const file = join(dir, 'AGENTS.md');
   const pristine = readFileSync(file, 'utf8');
-  const drifted = pristine.replace('Each `.bt` file holds', 'EDITED: each `.bt` file holds');
+  const drifted = editGeneratedRegion(pristine);
   expect(drifted, 'the drift fixture no longer matches the scaffolded AGENTS.md').not.toBe(pristine);
   writeFileSync(file, drifted);
   const before = await snapshot(dir);
@@ -44,7 +52,7 @@ test('agents refresh restores the generated region and keeps the project notes o
   const dir = await scaffold(uat, 'p');
   const file = join(dir, 'AGENTS.md');
   const pristine = readFileSync(file, 'utf8');
-  const drifted = pristine.replace('Each `.bt` file holds', 'EDITED: each `.bt` file holds');
+  const drifted = editGeneratedRegion(pristine);
   expect(drifted, 'the drift fixture no longer matches the scaffolded AGENTS.md').not.toBe(pristine);
   writeFileSync(file, drifted + '\n# my notes\n');
   await uat.step('beamtalk agents refresh', async () => {
