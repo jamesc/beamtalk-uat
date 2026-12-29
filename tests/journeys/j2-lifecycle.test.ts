@@ -25,6 +25,7 @@ import { join } from 'node:path';
 import { expect, ownWorkspaceIds, remainingWorkspaceProcs, runInPty, scaffold, test, writeSource, type RunResult } from '../../lib/index.ts';
 import { pathKey, pathWithout } from '../../lib/otp.ts';
 import { findOnPath } from '../../lib/proc.ts';
+import { noSuchMethod } from '../../lib/error-words.ts';
 
 const BUILD = { timeoutMs: 200_000 };
 const SLOW = { timeoutMs: 180_000 };
@@ -109,7 +110,7 @@ test('J2: a library goes from new to run', { tag: ['@max-otp', '@fast'] }, async
   await uat.step('run of a selector that does not exist exits 1 with the error on stderr', async () => {
     const r = await uat.bt(['run', 'Smoke', 'nosuch'], { cwd: dir, ...SLOW });
     expect(r.code).toBe(1);
-    expect(r.stderr).toContain("does not understand 'nosuch'");
+    expect(r.stderr).toMatch(new RegExp(noSuchMethod(uat.toolchain.version, 'nosuch')));
   }, BUILD);
 });
 

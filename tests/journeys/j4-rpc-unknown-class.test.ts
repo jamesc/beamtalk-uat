@@ -10,6 +10,7 @@ import { out } from '../../lib/adversarial.ts';
 import { expect, test } from '../../lib/index.ts';
 import { epmdPortEnv, waitForClient } from '../../lib/node.ts';
 import { Release, buildRelease, stageFixture } from '../../lib/release.ts';
+import { noSuchClass } from '../../lib/error-words.ts';
 
 const BUILD_STEP = { timeoutMs: 180_000 };
 const START_STEP = { timeoutMs: 120_000 };
@@ -37,7 +38,7 @@ test('release rpc to an unknown class hints without pointing at a REPL (BT-6123)
       const r = await rel.rpc('NoSuchClassBt6123 run');
       const text = `${r.stdout}\n${r.stderr}`;
       expect(r.code, out(r)).not.toBe(0);
-      expect(text, out(r)).toMatch(/Unknown class: NoSuchClassBt6123/);
+      expect(text, out(r)).toMatch(new RegExp(noSuchClass(uat.toolchain.version, 'NoSuchClassBt6123')));
       expect(text, out(r)).toMatch(/Hint:/i);
       expect(text, `the hint points at a REPL or workspace:\n${out(r)}`).not.toMatch(REPL_ADVICE);
     } finally {

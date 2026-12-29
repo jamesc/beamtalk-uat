@@ -14,6 +14,7 @@ import { EXEMPT_REPL_COMMANDS, TESTED_REPL_COMMANDS } from '../../lib/repl-cover
 import { stageFixture } from '../../lib/release.ts';
 import { plain } from '../../lib/project.ts';
 import { ReplSession } from '../../lib/repl.ts';
+import { noSuchClass } from '../../lib/error-words.ts';
 
 const TAGS = ['@max-otp', '@j6'];
 const SLOW = { timeoutMs: 120_000 };
@@ -79,7 +80,7 @@ test('J6 REPL commands: bindings, clear, raw-mfa, show-codegen, interrupt, chang
       expect(await r.eval(':test NoSuchTestClass', 90_000)).toMatch(/NoSuchTestClass[\s\S]*not found/);
     }, { timeoutMs: 200_000 });
     await uat.step(':unload takes a class out; an unknown class is an error with a hint', async () => {
-      expect(await r.eval(':unload NoSuchClass')).toMatch(/Unknown class: NoSuchClass[\s\S]*Hint:/);
+      expect(await r.eval(':unload NoSuchClass')).toMatch(new RegExp(`${noSuchClass(uat.toolchain.version, 'NoSuchClass')}[\\s\\S]*Hint:`));
       expect(await r.eval(':unload Counter')).toMatch(/Counter.*removed/);
       expect(await r.eval('Counter spawn'), 'an unloaded class no longer spawns').toMatch(/^Error: |Unresolved class|not found/);
     });
