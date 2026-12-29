@@ -8,7 +8,7 @@
 
 import { expect, test } from '@playwright/test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,10 +18,23 @@ import { combineResults, renderSecuritySummary, securityDispatchFrom, securityGa
 import { findCandidateRun, findSecurityRecord, securityHistory, type GateRun, type GateRunsApi } from '../../lib/security-tie.ts';
 import { loadTargets, parseTargets } from '../../lib/targets.ts';
 import { SecurityResultsPayload } from '../../schemas/dispatch.ts';
+import { asBlocking, asIncubating } from './incubating.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const gate = readFileSync(join(ROOT, '.github', 'workflows', 'gate.yml'), 'utf8');
 const BASE = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+/** The real targets.toml with every security test `incubating`: the bot may have graduated any of them. */
+const INCUBATING = asIncubating(BASE, ...parseTargets(BASE).security.test.map((t) => t.id));
+const TSX = pathToFileURL(join(ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
+
+/** A checkout holding what scripts/security-results.ts reads, with `targetsText` as its targets.toml. */
+function checkoutWith(targetsText: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'sec-checkout-'));
+  for (const d of ['lib', 'schemas', 'scripts', 'package.json']) cpSync(join(ROOT, d), join(dir, d), { recursive: true });
+  symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'junction');
+  writeFileSync(join(dir, 'targets.toml'), targetsText);
+  return dir;
+}
 /** The candidate's commit, echoed by the private run (BT-5433). */
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
@@ -89,17 +102,22 @@ test('the summary shows ID, category, status and outcome only', () => {
 });
 
 test('scripts/security-results.ts: green for an incubating red, red for a contract error, never echoes a bad payload', () => {
+  const incubating = checkoutWith(INCUBATING);
+  const graduated = checkoutWith(asBlocking(INCUBATING, 'SEC-L07'));
   const all = Object.fromEntries(loadTargets().security.test.map((t) => [t.id, 'pass']));
-  const run = (payload: unknown) => {
+  const run = (payload: unknown, root = incubating) => {
     try {
       // node itself, not `npx` (npx.cmd on Windows: execFileSync cannot start it without a shell)
-      return { code: 0, out: execFileSync(process.execPath, ['--import', 'tsx', 'scripts/security-results.ts'], { cwd: ROOT, env: { ...process.env, PAYLOAD_JSON: JSON.stringify(payload), GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' }) };
+      return { code: 0, out: execFileSync(process.execPath, ['--import', TSX, 'scripts/security-results.ts'], { cwd: root, env: { ...process.env, PAYLOAD_JSON: JSON.stringify(payload), GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' }) };
     } catch (e) {
       const err = e as { status: number; stdout: string };
       return { code: err.status, out: err.stdout };
     }
   };
   expect(run({ run_id: 3, sha: SHA, results: { ...all, 'SEC-L07': 'fail' } }).code).toBe(0);
+  // The same red once the test is blocking.
+  expect(run({ run_id: 3, sha: SHA, results: { ...all, 'SEC-L07': 'fail' } }, graduated).code).toBe(1);
+  expect(run({ run_id: 3, sha: SHA, results: all }, graduated).code).toBe(0);
   expect(run({ run_id: 3, sha: SHA, results: { 'SEC-D01': 'pass' } }).code).toBe(1);
   for (const payload of [
     { run_id: 3, sha: SHA, results: { 'SEC-D01': 'DETAIL-XYZ' } },
@@ -111,6 +129,7 @@ test('scripts/security-results.ts: green for an incubating red, red for a contra
     expect(bad.code, JSON.stringify(payload)).toBe(1);
     expect(bad.out, JSON.stringify(payload)).not.toContain('DETAIL-XYZ');
   }
+  for (const d of [incubating, graduated]) rmSync(d, { recursive: true, force: true });
 });
 
 test('gate.yml: a security-results dispatch runs only its own job, as data, with no secret', () => {
@@ -172,9 +191,10 @@ test('the results payload carries the candidate sha: required, a git sha, nothin
 test('scripts/security-results.ts records exactly {run_id, sha, results} from the parsed payload, and nothing for a bad one', () => {
   const all = Object.fromEntries(loadTargets().security.test.map((t) => [t.id, 'pass']));
   const dir = mkdtempSync(join(tmpdir(), 'sec-record-'));
+  const root = checkoutWith(INCUBATING);
   const run = (payload: unknown) => {
     try {
-      return { code: 0, out: execFileSync(process.execPath, ['--import', 'tsx', 'scripts/security-results.ts'], { cwd: ROOT, env: { ...process.env, PAYLOAD_JSON: JSON.stringify(payload), GITHUB_STEP_SUMMARY: '', RECORD_DIR: dir }, encoding: 'utf8' }) };
+      return { code: 0, out: execFileSync(process.execPath, ['--import', TSX, 'scripts/security-results.ts'], { cwd: root, env: { ...process.env, PAYLOAD_JSON: JSON.stringify(payload), GITHUB_STEP_SUMMARY: '', RECORD_DIR: dir }, encoding: 'utf8' }) };
     } catch (e) {
       const err = e as { status: number; stdout: string };
       return { code: err.status, out: err.stdout };
@@ -196,7 +216,7 @@ test('scripts/security-results.ts records exactly {run_id, sha, results} from th
       expect(() => readFileSync(join(dir, 'security-results.json')), JSON.stringify(payload)).toThrow();
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    for (const d of [dir, root]) rmSync(d, { recursive: true, force: true });
   }
 });
 
@@ -371,14 +391,14 @@ test('securityGate counts what a gate result counts: an incubating test not repo
 });
 
 test('a security graduation keeps the rest of the status line', () => {
-  const text = BASE.replace(/(id = "SEC-D02"\ncategory = "distribution"\n)status = "incubating"/, '$1status = "incubating" # kept');
+  const text = INCUBATING.replace(/(id = "SEC-D02"\ncategory = "distribution"\n)status = "incubating"/, '$1status = "incubating" # kept');
   expect(text).toContain('status = "incubating" # kept');
   expect(applySecurityGraduations(text, ['SEC-D02'])).toContain('status = "blocking" # kept');
 });
 
 test('graduation: 10 consecutive green nightlies by sha make a security test blocking; pending newest nights wait', () => {
-  const text = BASE;
-  const ids = loadTargets().security.test.filter((t) => t.status === 'incubating').map((t) => t.id);
+  const text = INCUBATING;
+  const ids = parseTargets(text).security.test.filter((t) => t.status === 'incubating').map((t) => t.id);
   const green = (i: number): SecurityNight => ({ runId: i, sha: i.toString(16).padStart(40, '0'), results: Object.fromEntries(ids.map((id) => [id, 'pass'])) });
   const ten = Array.from({ length: 10 }, (_, i) => green(100 - i));
   expect(findSecurityGraduations(text, ten).sort()).toEqual([...ids].sort());
@@ -445,7 +465,6 @@ test('why the security run was not started, and what to do: the secret by name, 
   expect(securityGate(incubatingOnly(), undefined, SHA, 'started').why).toMatch(/never began, is still running, timed out or was cancelled/);
 });
 
-const TSX = pathToFileURL(join(ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
 function script(name: string, dir: string, env: Record<string, string>): { out: string; stdout: string; summary: string; code: number | null } {
   const files = { GITHUB_OUTPUT: join(dir, `${name}.out`), GITHUB_STEP_SUMMARY: join(dir, `${name}.md`) };
   for (const f of Object.values(files)) writeFileSync(f, '');

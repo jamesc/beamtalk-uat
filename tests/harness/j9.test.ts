@@ -45,9 +45,16 @@ import { isGraduationArtifact, parseGateResultFile } from '../../lib/graduation.
 import { childEnv, installRoot, isResultFile, lockdownPlan, THIRDPARTY_HOME, THIRDPARTY_USER, THIRDPARTY_WS } from '../../lib/thirdparty-user.ts';
 import { parsePlaywrightReport } from '../../lib/untrusted.ts';
 import type { CanaryRecord, IndexPackage, Manifest } from '../../schemas/index.ts';
+import { asBlocking, asIncubating, graduatingIds } from './incubating.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const WF = (f: string) => readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
+/** The real targets.toml with every J9 test that can graduate `incubating`, except `blocking`. */
+function j9Targets(...blocking: string[]) {
+  const real = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+  const text = asIncubating(real, ...graduatingIds(real, ISOLATED_SUITES.j9.file));
+  return parseTargets(blocking.length ? asBlocking(text, ...blocking) : text);
+}
 
 const MINT = `name = "mint"
 description = "Pure-Beamtalk HTTP client"
@@ -355,7 +362,7 @@ test('edge-hourly runs J9 on linux in 4 shards; weekly adds every target; an edg
 });
 
 test('the report classifies reds, records commits, and an incubating J9 red never fails the verdict', () => {
-  const targets = loadTargets();
+  const targets = j9Targets();
   const [l1, l2, l3, l4] = legs();
   const inputs: LegInput[] = [
     { leg: l1!, report: j9Report({ 'latest tag/consumer': 'unexpected' }), records: { 'mint-tag.json': record({ consumer: { ok: false, build: 1, test: null, noTests: false, first: { command: 'build', file: 'src/mint_http1.bt', line: 131, message: 'rejected' } } }) } },
@@ -365,7 +372,7 @@ test('the report classifies reds, records commits, and an incubating J9 red neve
   ];
   const r = buildJ9Report(inputs, targets);
   expect(r.complete).toBe(true);
-  // the consumer test is incubating today: reported, does not fail the verdict
+  // the consumer test is incubating here: reported, does not fail the verdict
   expect(r.verdict).toBe('pass');
   expect(r.legs[0]!.incubating_failures).toEqual([J9_CONSUMER_TAG]);
   expect(r.legs[1]!.advisory_failures).toHaveLength(1);
@@ -376,7 +383,7 @@ test('the report classifies reds, records commits, and an incubating J9 red neve
   expect(r.summary).toContain('`bbbbbbbbbbbb`');
   expect(statusFor(r).state).toBe('failure'); // blocking-class red: the edge status says so
   // once graduated, the same red fails the verdict
-  const graduated = parseTargets(readFileSync(join(ROOT, 'targets.toml'), 'utf8').replace(/(id = "journeys\/j9-canaries\.test\.ts::J9 canaries › latest tag › consumer: build and test"\n)status = "incubating"/, '$1status = "blocking"'));
+  const graduated = j9Targets(J9_CONSUMER_TAG);
   expect(buildJ9Report(inputs, graduated).verdict).toBe('fail');
 });
 
@@ -389,17 +396,17 @@ test('a leg with no report, a J9 test that did not run, or a malformed record is
     { leg: l2!, report: JSON.stringify(partial), records: {} },
     { leg: l3!, report: j9Report({}), records: { 'x-tag.json': '{"schemaVersion":1,"package":"../x"}' } },
   ];
-  const r = buildJ9Report(inputs, loadTargets());
+  const r = buildJ9Report(inputs, j9Targets());
   expect(r.complete).toBe(false);
   expect(r.legs[0]!.errors.join()).toMatch(/no report\.json/);
   expect(r.legs[1]!.errors.join()).toMatch(/default branch › consumer: build and test did not run/);
   expect(r.legs[2]!.errors.join()).toMatch(/record x-tag\.json is malformed/);
   expect(statusFor(r).state).toBe('error');
-  // Every J9 test is incubating or advisory today: a crashed or hostile leg is reported
+  // Every J9 test is incubating or advisory here: a crashed or hostile leg is reported
   // (and filed) but cannot fail the gate.
   expect(r.verdict).toBe('pass');
   // Once the consumer test is blocking, a leg that cannot show it ran fails.
-  const graduated = parseTargets(readFileSync(join(ROOT, 'targets.toml'), 'utf8').replace(/(id = "journeys\/j9-canaries\.test\.ts::J9 canaries › latest tag › consumer: build and test"\n)status = "incubating"/, '$1status = "blocking"'));
+  const graduated = j9Targets(J9_CONSUMER_TAG);
   const g = buildJ9Report(inputs, graduated);
   expect(g.verdict).toBe('fail');
   expect(g.legs[0]!.blocking_not_run).toEqual([J9_CONSUMER_TAG]);
@@ -589,7 +596,7 @@ test('triage gets one gate-leg-shaped report per J9 target, with the gate result
     { leg: l1!, report: j9Report({ 'latest tag/consumer': 'unexpected' }), records: {} },
     { leg: l2!, report: j9Report({ 'default branch/consumer': 'unexpected' }), records: {} },
   ];
-  const r = buildJ9Report(inputs, loadTargets());
+  const r = buildJ9Report(inputs, j9Targets());
   const t = triageLegs(inputs, r, { channel: 'edge', version: '0.6.0-edge+afff161', tag: 'edge' });
   expect(t.map((x) => x.dir)).toEqual(['report-j9-linux-x86_64-otpmin']);
   // shards merged: both shards' suites, both reds
@@ -966,14 +973,19 @@ test('a canary repository: one clone, every package and pass tested and classifi
   const rec = JSON.parse(readFileSync(join(ctx.recordsDir, 'repo.ex.conduit.json'), 'utf8')) as CanaryRecord;
   expect(rec).toMatchObject({ package: 'ex--conduit', ref: 'default', refName: 'HEAD', git: repo.git, commit: 'a'.repeat(40) });
   expect(rec.consumer).toMatchObject({ ok: false, build: 1, test: null });
-  const report = buildJ9Report(
-    [{ leg: legs()[0]!, report: j9Report({ 'repos/consumer': 'unexpected' }), records: { 'repo.ex.conduit.json': JSON.stringify(rec) } }],
-    loadTargets(),
-  );
+  const inputs: LegInput[] = [{ leg: legs()[0]!, report: j9Report({ 'repos/consumer': 'unexpected' }), records: { 'repo.ex.conduit.json': JSON.stringify(rec) } }];
+  const report = buildJ9Report(inputs, j9Targets());
   expect(report.complete).toBe(true);
   expect(report.defaultBranch).toEqual([expect.stringMatching(/^\[linux-x86_64\] ex--conduit@HEAD .*src\/mint_h2frame\.bt:72/)]);
-  // The repos' consumer test is red on the leg (incubating today: reported and filed by triage).
+  // The repos' consumer test is red on the leg. Incubating: reported and filed by triage, the gate passes.
   expect(report.legs[0]!.incubating_failures).toEqual(['journeys/j9-canaries.test.ts::J9 canary repos › default branch › consumer: build and test']);
+  expect(report.verdict).toBe('pass');
+  // Once it is blocking, the same red fails the gate.
+  const consumer = report.legs[0]!.incubating_failures[0]!;
+  const graduated = buildJ9Report(inputs, j9Targets(consumer));
+  expect(graduated.legs[0]!.blocking_failures).toEqual([consumer]);
+  expect(graduated.legs[0]!.incubating_failures).toEqual([]);
+  expect(graduated.verdict).toBe('fail');
 });
 
 test('a local run\'s branch override is the ref cloned and recorded', async () => {

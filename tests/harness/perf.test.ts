@@ -24,6 +24,7 @@ import { buildPerfMatrix, j9Cadence, previousStable, type MatrixLeg } from '../.
 import { hostTarget, ISOLATED_SUITES, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PARTS, PERF_PROJECT, PERF_SOLO_BENCHMARKS, THIRDPARTY_TAG } from '../../lib/targets.ts';
 import { extractReds } from '../../lib/triage.ts';
 import type { Manifest, ThresholdsFile } from '../../schemas/index.ts';
+import { asBlocking, asIncubating, graduatingIds } from './incubating.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const WF = (f: string) => readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
@@ -176,12 +177,11 @@ test('every benchmark has exactly one test, listed incubating on every target', 
 const LEG: MatrixLeg = buildPerfMatrix(ALL, 'weekly')[0]!;
 const LIMIT: ThresholdsFile = { ratio_limit: 1.5 };
 
-/** targets.toml with one perf test graduated to blocking. */
-function graduated(id: string) {
-  const from = `id = "${id}"\n# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).\nstatus = "incubating"`;
-  expect(realTargets).toContain(from);
-  return parseTargets(realTargets.replace(from, `id = "${id}"\nstatus = "blocking"`));
-}
+/** The real targets.toml with every perf test `incubating`: the bot may have graduated any of them. */
+const PERF_INCUBATING = asIncubating(realTargets, ...graduatingIds(realTargets, PERF_FILE));
+const incubating = parseTargets(PERF_INCUBATING);
+/** ...and with one of them graduated to blocking. */
+const graduated = (id: string) => parseTargets(asBlocking(PERF_INCUBATING, id));
 
 /** A report.json in Playwright's shape: every perf test with `status` (default expected). */
 function perfReport(status: Partial<Record<string, 'expected' | 'unexpected'>> = {}): string {
@@ -240,7 +240,7 @@ test('the report job recomputes the gate: a slowdown over 1.5x is a performance 
   const slow = recordOf('lsp.hover', 1.6);
   const lying = { ...slow, ratio: 1, gate: { ...slow.gate, ratio: 1, state: 'pass', reason: 'fine' } };
   const inputs: PerfLegInput[] = [{ leg: LEG, report: perfReport(), records: records({ 'lsp.hover': lying }) }];
-  const r = buildPerfReport(inputs, loadTargets(), LIMIT);
+  const r = buildPerfReport(inputs, incubating, LIMIT);
   const why = "breach: 1.600x the previous release's time, limit 1.5x";
   expect(r.breaches).toEqual([`[linux-x86_64] lsp.hover: ${why}`]);
   expect(r.legs[0]!.incubating_failures).toEqual([hover]);
@@ -251,7 +251,7 @@ test('the report job recomputes the gate: a slowdown over 1.5x is a performance 
   // triage files it as a performance Bug: the re-serialised report carries the red
   const [t] = perfTriageLegs(inputs, r, { channel: 'release', version: '0.7.0', tag: 'v0.7.0' });
   expect(t!.dir).toBe('report-perf-linux-x86_64-otpmin');
-  const reds = extractReds(t!.report as never, loadTargets(), { target: 'linux-x86_64', otp: 'min' }, 1);
+  const reds = extractReds(t!.report as never, incubating, { target: 'linux-x86_64', otp: 'min' }, 1);
   expect(reds.map((x) => [x.test, x.cls, x.status])).toEqual([[hover, 'performance', 'incubating']]);
   // Graduated on linux, the same breach fails the verdict: a release-candidate breach blocks.
   const g = buildPerfReport(inputs, graduated(hover), LIMIT);
@@ -269,7 +269,7 @@ test('a blocking perf test with no ratio to judge is inconclusive, never a pass'
   expect(r.verdict).toBe('inconclusive');
   expect(r.summary).toContain('| – (the baseline failed: iteration 1: nope) | – | 1.5 | report-only |');
   // incubating: nothing to be inconclusive about
-  expect(buildPerfReport(inputs, loadTargets(), LIMIT).verdict).toBe('pass');
+  expect(buildPerfReport(inputs, incubating, LIMIT).verdict).toBe('pass');
   // a red of the blocking test itself still fails
   const both = buildPerfReport([{ ...inputs[0]!, report: perfReport({ 'lsp.hover': 'unexpected' }) }], graduated(hover), LIMIT);
   expect(both.verdict).toBe('fail');
@@ -279,7 +279,7 @@ test('the report is incomplete when a benchmark did not run or left no record, a
   const recs = records();
   delete recs['cluster.send.json'];
   recs['lsp.hover.json'] = '{"benchmark": "lsp.hover"}';
-  const r = buildPerfReport([{ leg: LEG, report: perfReport(), records: recs }], loadTargets(), LIMIT);
+  const r = buildPerfReport([{ leg: LEG, report: perfReport(), records: recs }], incubating, LIMIT);
   expect(r.complete).toBe(false);
   expect(r.verdict).toBe('pass'); // all incubating
   const errs = r.legs[0]!.errors.join('\n');
@@ -343,7 +343,7 @@ test('a perf leg that left no report is inconclusive once a perf test is blockin
   // a report with only a global error (the global timeout) is the same
   expect(buildPerfReport([{ leg: LEG, report: JSON.stringify({ suites: [], errors: [{ message: 'Timed out waiting 9000s' }] }), records: {} }], grad, LIMIT).verdict).toBe('inconclusive');
   // all incubating: nothing to be inconclusive about
-  expect(buildPerfReport(inputs, loadTargets(), LIMIT).verdict).toBe('pass');
+  expect(buildPerfReport(inputs, incubating, LIMIT).verdict).toBe('pass');
   // triage: a global error, so an `infra` red (one re-run of the failed jobs)
   const [t] = perfTriageLegs(inputs, r, { channel: 'nightly' });
   const reds = extractReds(t!.report as never, grad, { target: 'linux-x86_64', otp: 'min' }, 1);

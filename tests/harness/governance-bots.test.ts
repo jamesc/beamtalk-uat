@@ -17,12 +17,25 @@ import { latestNightlyFrom, linkedIssueProblems, nightlyOutcomes, nightlyTargets
 import type { GateResult } from '../../lib/gate-result.ts';
 import { BOT_BRANCHES, botKind } from '../../scripts/governance/targets-diff.ts';
 import { applyGraduations, applySecurityGraduations } from '../../lib/graduation.ts';
-import { parseTargets, statusOn } from '../../lib/targets.ts';
+import { parseTargets, statusOn, type TestEntry } from '../../lib/targets.ts';
 import { linkIssues } from '../../lib/triage.ts';
+import { asIncubating } from './incubating.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
-const REAL = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+const FILE = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+
+/**
+ * Three tests of the real file: one with no links, one already linked, one with a [[test.exclude]];
+ * and a security ID. The bot may have graduated any of them, so REAL, the base of every PR below,
+ * is the real file with these four `incubating`.
+ */
+const file = parseTargets(FILE);
+const graduating = file.test.filter((t) => t.status !== 'advisory' && !t.blocking_set);
+const picked = [graduating.find((t) => t.issues.length === 0)!, graduating.find((t) => t.issues.length > 0)!, graduating.find((t) => t.exclude.length > 0)!].map((t) => t.id);
+const secId = file.security.test[0]!.id;
+const REAL = asIncubating(FILE, ...picked, secId);
 const real = parseTargets(REAL);
+const [unlinked, linked, excluded] = picked.map((id) => real.test.find((t) => t.id === id)!) as [TestEntry, TestEntry, TestEntry];
 
 type Files = Record<string, string>;
 
@@ -51,12 +64,6 @@ function pr(base: Files, head: Files, headRef: string): PrCheck {
   }
 }
 
-/** Incubating tests of the real file: one with no links, one already linked, one with a [[test.exclude]]. */
-const incubating = real.test.filter((t) => t.status === 'incubating' && Object.keys(t.status_by_target).length === 0 && !t.blocking_set);
-const unlinked = incubating.find((t) => t.issues.length === 0)!;
-const linked = incubating.find((t) => t.issues.length > 0)!;
-const excluded = real.test.find((t) => t.exclude.length > 0 && t.status === 'incubating')!;
-
 test('the bot branches are the ones graduate.yml and triage.yml push', () => {
   expect(BOT_BRANCHES).toEqual({ 'bot/graduation': 'graduation', 'bot/triage-links': 'triage-links' });
   expect(readFileSync(join(ROOT, '.github', 'workflows', 'graduate.yml'), 'utf8')).toContain('branch=bot/graduation');
@@ -80,8 +87,7 @@ test("today's triage link PR (linkIssues on the real targets.toml, as #80 and #8
 test("today's graduation PR (applyGraduations on the real targets.toml, one target and every target; a security ID) passes", () => {
   const one = applyGraduations(REAL, [{ id: unlinked.id, target: unlinked.targets[0]! }]);
   const all = applyGraduations(REAL, linked.targets.map((target) => ({ id: linked.id, target })));
-  const secId = real.security.test.find((t) => t.status === 'incubating')?.id;
-  const head = secId ? applySecurityGraduations(applyGraduations(one, linked.targets.map((target) => ({ id: linked.id, target }))), [secId]) : all;
+  const head = applySecurityGraduations(applyGraduations(one, linked.targets.map((target) => ({ id: linked.id, target }))), [secId]);
   for (const h of [one, all, head]) {
     const r = pr({ 'targets.toml': REAL }, { 'targets.toml': h }, 'bot/graduation');
     expect(r.violations).toEqual([]);

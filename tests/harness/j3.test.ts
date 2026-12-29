@@ -20,10 +20,14 @@ import { deadProxyEnv, parseLockfile } from '../../lib/registry.ts';
 import { buildJ9Matrix, type MatrixLeg } from '../../lib/resolve.ts';
 import { GATED_PROJECTS, ISOLATED_SUITES, ISOLATED_TEST_SUITES, isolatedGrep, isolatedGreps, LISTED_PROJECTS, loadTargets, parseTargets, PERF_PROJECT, THIRDPARTY_TAG } from '../../lib/targets.ts';
 import type { Manifest } from '../../schemas/index.ts';
+import { asBlocking, asIncubating, graduatingIds } from './incubating.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const WF = (f: string) => readFileSync(join(ROOT, '.github', 'workflows', f), 'utf8');
 const J3 = ISOLATED_SUITES.j3.file;
+const REAL = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+/** The real targets.toml with every J3 test `incubating`. */
+const J3_INCUBATING = asIncubating(REAL, ...graduatingIds(REAL, J3));
 const J3_HTTP = `${J3}::J3: a registry package serves HTTP from new --app, through deps update and a warm rebuild, and stops cleanly`;
 const J3_OFFLINE = `${J3}::J3: offline, a locked project builds from cache and an unlocked deps add fails clearly`;
 const J3_ESCRIPT = `${J3}::J3: an escript that uses http from the registry fetches from a local server with no beamtalk on PATH`;
@@ -104,7 +108,7 @@ function j3Report(results: Partial<Record<'http' | 'offline' | 'escript', 'expec
 test('the report scopes a J3 leg to J3: an incubating J3 red is reported, never fails the verdict, and J9 is not "missing" there', () => {
   const [j3] = j3Legs('edge-hourly');
   const inputs: LegInput[] = [{ leg: j3!, report: j3Report({ http: 'unexpected', offline: 'expected' }), records: {} }];
-  const r = buildJ9Report(inputs, loadTargets());
+  const r = buildJ9Report(inputs, parseTargets(J3_INCUBATING));
   expect(r.verdict).toBe('pass');
   expect(r.complete).toBe(true);
   expect(r.legs[0]!.errors).toEqual([]);
@@ -114,20 +118,21 @@ test('the report scopes a J3 leg to J3: an incubating J3 red is reported, never 
   const t = triageLegs(inputs, r, { channel: 'edge', version: '0.6.0-edge+afff161', tag: 'edge' });
   expect(t.map((x) => x.dir)).toEqual(['report-j9-linux-x86_64-otpmin']);
   expect(t[0]!.gate.incubating_failures).toEqual([J3_HTTP]);
+  // Once graduated, the same red fails the verdict.
+  const g = buildJ9Report(inputs, parseTargets(asBlocking(J3_INCUBATING, J3_HTTP)));
+  expect(g.legs[0]!.blocking_failures).toEqual([J3_HTTP]);
+  expect(g.verdict).toBe('fail');
 });
 
 test('a J3 test that did not run on its leg is an error (and a blocking one fails the verdict)', () => {
   const [j3] = j3Legs('edge-hourly');
-  const r = buildJ9Report([{ leg: j3!, report: j3Report({ http: 'expected' }), records: {} }], loadTargets());
+  const r = buildJ9Report([{ leg: j3!, report: j3Report({ http: 'expected' }), records: {} }], parseTargets(J3_INCUBATING));
   expect(r.legs[0]!.errors).toEqual([`${j3!.name}: ${J3_OFFLINE} did not run`]);
   expect(r.complete).toBe(false);
   // The edge status names the suite that is incomplete, not J9 by default.
   expect(statusFor(r)).toEqual({ state: 'error', description: 'J9: 0 blocking-class, 0 new-warning, 0 default-branch; incomplete (J3)' });
   // Once graduated, the same gap fails the verdict.
-  const text = readFileSync(join(ROOT, 'targets.toml'), 'utf8').replace(
-    /(id = "journeys\/j3-packages\.test\.ts::J3: offline[^"]*"\n)status = "incubating"/,
-    '$1status = "blocking"',
-  );
+  const text = asBlocking(J3_INCUBATING, J3_OFFLINE);
   expect(text).not.toBe(readFileSync(join(ROOT, 'targets.toml'), 'utf8'));
   const g = buildJ9Report([{ leg: j3!, report: j3Report({ http: 'expected' }), records: {} }], parseTargets(text));
   expect(g.verdict).toBe('fail');
