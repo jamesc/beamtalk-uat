@@ -27,9 +27,16 @@ const BASE = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
 const INCUBATING = asIncubating(BASE, ...parseTargets(BASE).security.test.map((t) => t.id));
 const TSX = pathToFileURL(join(ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
 
+/** Removed after the tests, whether they pass or not. */
+const checkouts: string[] = [];
+test.afterAll(() => {
+  for (const d of checkouts) rmSync(d, { recursive: true, force: true });
+});
+
 /** A checkout holding what scripts/security-results.ts reads, with `targetsText` as its targets.toml. */
 function checkoutWith(targetsText: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'sec-checkout-'));
+  checkouts.push(dir);
   for (const d of ['lib', 'schemas', 'scripts', 'package.json']) cpSync(join(ROOT, d), join(dir, d), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'junction');
   writeFileSync(join(dir, 'targets.toml'), targetsText);
@@ -129,7 +136,6 @@ test('scripts/security-results.ts: green for an incubating red, red for a contra
     expect(bad.code, JSON.stringify(payload)).toBe(1);
     expect(bad.out, JSON.stringify(payload)).not.toContain('DETAIL-XYZ');
   }
-  for (const d of [incubating, graduated]) rmSync(d, { recursive: true, force: true });
 });
 
 test('gate.yml: a security-results dispatch runs only its own job, as data, with no secret', () => {
@@ -216,7 +222,7 @@ test('scripts/security-results.ts records exactly {run_id, sha, results} from th
       expect(() => readFileSync(join(dir, 'security-results.json')), JSON.stringify(payload)).toThrow();
     }
   } finally {
-    for (const d of [dir, root]) rmSync(d, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
