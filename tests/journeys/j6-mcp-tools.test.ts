@@ -21,7 +21,7 @@ import { stageFixture } from '../../lib/release.ts';
 import { releasedSince } from '../../lib/version.ts';
 import { McpProfile } from '../../schemas/mcp-profile.ts';
 import { McpChangeList, McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
-import { noSuchClass, noSuchMethod } from '../../lib/error-words.ts';
+import { noSuchClass, noSuchClassWithHelp, noSuchMethod } from '../../lib/error-words.ts';
 
 const TAGS = ['@max-otp', '@j6'];
 const SLOW = { timeoutMs: 120_000 };
@@ -72,10 +72,11 @@ function expectToolError(r: McpToolResult, what: RegExp): void {
 
 /**
  * What a tool answers for a class that does not exist: from 0.12.0 on the same words from every tool,
- * naming the class, and a hint (BT-7298). An older release is held to `old`, what it said then.
+ * naming the class, and a hint (BT-7298) or the near names (BT-7377). An older
+ * release is held to `old`, what it said then.
  */
 function unknownClass(uat: Uat, name: string, old: RegExp): RegExp {
-  return releasedSince(uat.toolchain.version, '0.12.0') ? new RegExp(`^Error: ${noSuchClass(uat.toolchain.version, name)}\\nHint: \\S`) : old;
+  return releasedSince(uat.toolchain.version, '0.12.0') ? new RegExp(`^Error: ${noSuchClassWithHelp(uat.toolchain.version, name)}`) : old;
 }
 
 // ── read-only introspection ─────────────────────────────────────────────────────────
