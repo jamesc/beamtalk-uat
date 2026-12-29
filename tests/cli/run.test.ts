@@ -8,6 +8,7 @@
 
 import { expect, remainingWorkspaceProcs, scaffold, test, writeSource } from '../../lib/index.ts';
 import { BUILD, SLOW, nodeEnv } from './support.ts';
+import { noSuchClass, noSuchMethod } from '../../lib/error-words.ts';
 
 const ARGS_MAIN = `Object subclass: Echo
 
@@ -53,13 +54,13 @@ test('run with an unknown selector or class exits 1 with the error on stderr and
   await uat.step('beamtalk run Main bogus', async () => {
     const r = await uat.bt(['run', 'Main', 'bogus'], { cwd: dir, env, ...SLOW });
     expect(r.code).toBe(1);
-    expect(r.stderr).toContain("Main does not understand 'bogus'");
+    expect(r.stderr).toMatch(new RegExp(noSuchMethod(uat.toolchain.version, 'bogus', 'Main')));
     expect(r.stdout).toBe('');
   }, BUILD);
   await uat.step('beamtalk run Nope run', async () => {
     const r = await uat.bt(['run', 'Nope', 'run'], { cwd: dir, env, ...SLOW });
     expect(r.code).toBe(1);
-    expect(r.stderr).toContain("class 'Nope' not found");
+    expect(r.stderr).toMatch(new RegExp(noSuchClass(uat.toolchain.version, 'Nope', "class 'Nope' not found")));
     expect(r.stdout).toBe('');
   }, BUILD);
 });

@@ -21,6 +21,7 @@ import { stageFixture } from '../../lib/release.ts';
 import { releasedSince } from '../../lib/version.ts';
 import { McpProfile } from '../../schemas/mcp-profile.ts';
 import { McpChangeList, McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
+import { noSuchClass, noSuchMethod } from '../../lib/error-words.ts';
 
 const TAGS = ['@max-otp', '@j6'];
 const SLOW = { timeoutMs: 120_000 };
@@ -74,7 +75,7 @@ function expectToolError(r: McpToolResult, what: RegExp): void {
  * naming the class, and a hint (BT-7298). An older release is held to `old`, what it said then.
  */
 function unknownClass(uat: Uat, name: string, old: RegExp): RegExp {
-  return releasedSince(uat.toolchain.version, '0.12.0') ? new RegExp(`^Error: Unknown class: ${name}\\nHint: \\S`) : old;
+  return releasedSince(uat.toolchain.version, '0.12.0') ? new RegExp(`^Error: ${noSuchClass(uat.toolchain.version, name)}\\nHint: \\S`) : old;
 }
 
 // ── read-only introspection ─────────────────────────────────────────────────────────
@@ -190,7 +191,7 @@ test('J6 MCP tools: code mutation (precheck, try, save_class, load_file, reload,
       expect(okText(await a.call('rename_class', { class: 'Widget', new_name: 'Gadget' }))).toMatch(/Widget renamed to Gadget/);
       expect(okText(await a.call('evaluate', { code: 'Gadget hi' }))).toBe('"hi"');
       expect(okText(await a.call('remove_class', { class: 'Gadget' }))).toMatch(/Gadget.*removed/);
-      expectToolError(await a.call('remove_class', { class: 'Gadget' }), /Unknown class: Gadget/);
+      expectToolError(await a.call('remove_class', { class: 'Gadget' }), new RegExp(noSuchClass(uat.toolchain.version, 'Gadget')));
       expectToolError(await a.call('rename_class', { class: 'Nope', new_name: 'Other' }), /Nope/);
     });
     await uat.step('recheck_image answers its counts; unload takes a class out, and an unknown one is an error', async () => {
@@ -348,7 +349,7 @@ test('J6 MCP tools: method versions (read_method, and save_method with base_vers
       expect(versionIn(await read({ class: 'Counter', selector: 'made' })), 'the instance side has none').toBe('none');
     });
     await uat.step('read_method errors name what is wrong', async () => {
-      expectToolError(await a.call('read_method', { class: 'NoSuch', selector: 'x' }), /Unknown class: NoSuch/);
+      expectToolError(await a.call('read_method', { class: 'NoSuch', selector: 'x' }), new RegExp(noSuchClass(uat.toolchain.version, 'NoSuch')));
       expectToolError(await a.call('read_method', { class: 'Counter' }), /selector/);
       await expect(a.call('read_method', { class: 'Counter', selector: 'two words' })).rejects.toThrow(/invalid selector: 'two words'/);
     });
@@ -451,7 +452,7 @@ test('J6 MCP tools: stats and profile (enable_stats, disable_stats, profile)', {
     });
     await uat.step('profile errors are messages naming what is wrong', async () => {
       expectToolError(await a.call('profile', { code: 'c increment', top: 0 }), /'top' must be a positive integer/);
-      expectToolError(await a.call('profile', { code: '1 foo: 2 bar' }), /does not understand 'bar'/);
+      expectToolError(await a.call('profile', { code: '1 foo: 2 bar' }), new RegExp(noSuchMethod(uat.toolchain.version, 'bar')));
       expectToolError(await a.call('profile', { code: '' }), /Empty expression/);
       expectToolError(await a.call('profile', {}), /code/);
     });
