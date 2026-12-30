@@ -12,7 +12,7 @@ import { Transcript, Uat, UatEnv } from '../../lib/index.ts';
 import { LspClient, positionOf } from '../../lib/lsp.ts';
 import { McpAgent, serverEnv } from '../../lib/mcp.ts';
 import { firstPrompt, PROMPT, promptAfter, ReplSession, resultText } from '../../lib/repl.ts';
-import { McpFlushResult, McpTestRun, toolJson } from '../../schemas/mcp.ts';
+import { McpFlushResult, McpKeptTestRun, McpTestRun, toolJson } from '../../schemas/mcp.ts';
 
 async function makeUat(): Promise<Uat> {
   const env = await UatEnv.create();
@@ -344,15 +344,20 @@ test('McpTestRun checks the counts against the tests listed, and is strict', () 
   expect(() => McpTestRun.parse({ ...run, total: 2 })).toThrow(/total must count/);
   expect(() => McpTestRun.parse({ ...run, passed: 0, failed: 1 })).toThrow(/passed must count/);
   expect(() => McpTestRun.parse({ ...run, extra: 1 })).toThrow();
-  // A run that the workspace keeps (0.12.0).
-  const kept = { ...run, run: 1, state: 'finished', planned: 1 };
-  expect(McpTestRun.parse(kept).run).toBe(1);
-  expect(() => McpTestRun.parse({ ...run, run: 1 })).toThrow(/come together/);
-  expect(() => McpTestRun.parse({ ...kept, planned: 2 })).toThrow(/all tests it was started for/);
-  expect(McpTestRun.parse({ ...kept, state: 'running', planned: 2 }).planned).toBe(2);
-  expect(() => McpTestRun.parse({ ...kept, state: 'done' })).toThrow();
   // The silent "nothing ran" answer is valid JSON for the schema; J6 asserts what ran.
   expect(McpTestRun.parse({ duration: 0, total: 0, passed: 0, failed: 0, skipped: 0, tests: [] }).total).toBe(0);
+});
+
+test('McpKeptTestRun has to have the number, the state and the plan of the run, and is as strict on the rest', () => {
+  const kept = { duration: 0.01, total: 1, passed: 1, failed: 0, skipped: 0, tests: [{ class: 'T', name: 'testA', status: 'pass' }], run: 1, state: 'finished', planned: 1 };
+  expect(McpKeptTestRun.parse(kept)).toEqual(kept);
+  expect(McpKeptTestRun.parse({ ...kept, state: 'running', planned: 2 }).planned).toBe(2);
+  for (const without of ['run', 'state', 'planned']) expect(() => McpKeptTestRun.parse({ ...kept, [without]: undefined }), without).toThrow();
+  expect(() => McpKeptTestRun.parse({ ...kept, state: 'done' })).toThrow();
+  expect(() => McpKeptTestRun.parse({ ...kept, planned: 2 })).toThrow(/all tests it was started for/);
+  expect(() => McpKeptTestRun.parse({ ...kept, total: 2 })).toThrow(/total must count/);
+  expect(() => McpKeptTestRun.parse({ ...kept, extra: 1 })).toThrow();
+  expect(() => McpTestRun.parse(kept), 'the form of older releases does not have them').toThrow();
 });
 
 // ── J6 in edge-hourly (the issue: "runs in edge-hourly (linux), nightly and weekly") ──

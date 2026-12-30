@@ -33,10 +33,7 @@ export const McpTestCase = z
   })
   .strict();
 
-/**
- * The result of `test` and `test_result`: counts, and one entry per test that ran. From 0.12.0 on the
- * workspace keeps the run (BT-7497): then it has its number, its state and how many tests it was started for.
- */
+/** The `test` tool's result: counts, and one entry per test that ran. */
 export const McpTestRun = z
   .object({
     duration: z.number().nonnegative(),
@@ -45,16 +42,21 @@ export const McpTestRun = z
     failed: Count,
     skipped: Count,
     tests: z.array(McpTestCase),
-    run: z.number().int().positive().optional(),
-    state: z.enum(['running', 'finished', 'stopped', 'failed']).optional(),
-    planned: Count.optional(),
   })
   .strict()
-  .refine((r) => (r.run === undefined) === (r.state === undefined) && (r.run === undefined) === (r.planned === undefined), { message: 'run, state and planned come together' })
-  .refine((r) => r.state !== 'finished' || r.planned === r.total, { message: 'a finished run has ended all tests it was started for' })
   .refine((r) => r.total === r.tests.length, { message: 'total must count the tests listed' })
   .refine((r) => r.passed === r.tests.filter((t) => t.status === 'pass').length, { message: 'passed must count the tests with status "pass"' });
 export type McpTestRun = z.infer<typeof McpTestRun>;
+
+/**
+ * What `test` and `test_result` answer from 0.12.0 on, where the workspace keeps a run (BT-7497): the counts
+ * and tests of {@link McpTestRun}, and the run's number, its state and how many tests it was started for.
+ */
+export const McpKeptTestRun = z
+  .looseObject({ run: z.number().int().positive(), state: z.enum(['running', 'finished', 'stopped', 'failed']), planned: Count })
+  .transform(({ run, state, planned, ...counts }) => ({ run, state, planned, ...McpTestRun.parse(counts) }))
+  .refine((r) => r.state !== 'finished' || r.planned === r.total, { message: 'a finished run has ended all tests it was started for' });
+export type McpKeptTestRun = z.infer<typeof McpKeptTestRun>;
 
 /** The `flush` tool's result: what was written back to disk. */
 export const McpFlushResult = z

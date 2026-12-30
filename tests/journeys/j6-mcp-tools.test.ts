@@ -20,7 +20,7 @@ import { EXEMPT_MCP_TOOLS, hasMcpTool, TESTED_MCP_TOOLS } from '../../lib/mcp-co
 import { stageFixture } from '../../lib/release.ts';
 import { releasedSince } from '../../lib/version.ts';
 import { McpProfile } from '../../schemas/mcp-profile.ts';
-import { McpChangeList, McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, McpTestRun, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
+import { McpChangeList, McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, McpKeptTestRun, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
 import { noSuchClass, noSuchClassWithHelp, noSuchMethod } from '../../lib/error-words.ts';
 
 const TAGS = ['@max-otp', '@j6'];
@@ -271,11 +271,11 @@ test('J6 MCP tools: every tool that takes a class says the same of one that does
 
 // ── method versions (BT-7274) ──────────────────────────────────────────────────────
 
-/** A release from before `tool` (lib/mcp-coverage.ts) must not list it; false then. */
-async function hasTool(uat: Uat, a: McpAgent, tool: string): Promise<boolean> {
-  const has = hasMcpTool(tool, uat.toolchain.version);
-  await uat.step(`tools/list ${has ? 'has' : 'does not have'} ${tool} (${uat.toolchain.version})`, async () => {
-    expect((await a.client.listTools()).tools.some((t) => t.name === tool)).toBe(has);
+/** A release from before `read_method` (lib/mcp-coverage.ts) must not list it; false then. */
+async function hasReadMethod(uat: Uat, a: McpAgent): Promise<boolean> {
+  const has = hasMcpTool('read_method', uat.toolchain.version);
+  await uat.step(`tools/list ${has ? 'has' : 'does not have'} read_method (${uat.toolchain.version})`, async () => {
+    expect((await a.client.listTools()).tools.some((t) => t.name === 'read_method')).toBe(has);
   });
   return has;
 }
@@ -289,7 +289,7 @@ function versionIn(text: string): string {
 
 test('J6 MCP tools: method versions (read_method, and save_method with base_version refuses to replace a change made meanwhile)', { tag: TAGS }, async ({ uat }) => {
   await withAgent(uat, async (a) => {
-    if (!(await hasTool(uat, a, 'read_method'))) return;
+    if (!(await hasReadMethod(uat, a))) return;
     const count = { class: 'Counter', selector: 'count' };
     const read = async (args: Record<string, unknown> = count) => okText(await a.call('read_method', args));
     const value = async () => okText(await a.call('evaluate', { code: 'Counter spawn count' })).trim();
@@ -379,7 +379,7 @@ function classVersionIn(text: string): string {
 
 test('J6 MCP tools: class comments (read_class, and change_class_comment refuses to replace a change made meanwhile)', { tag: TAGS }, async ({ uat }) => {
   await withAgent(uat, async (a, dir) => {
-    if (!(await hasTool(uat, a, 'read_class'))) return;
+    if (!hasMcpTool('read_class', uat.toolchain.version)) return;
     const of = { class: 'Counter' };
     const read = async () => okText(await a.call('read_class', of));
     const change = (comment: string, base_version: string) => a.call('change_class_comment', { ...of, comment, base_version });
@@ -422,23 +422,23 @@ test('J6 MCP tools: class comments (read_class, and change_class_comment refuses
 
 test('J6 MCP tools: the workspace keeps test runs (test answers a number, test_result reads the run again)', { tag: TAGS }, async ({ uat }) => {
   await withAgent(uat, async (a) => {
-    if (!(await hasTool(uat, a, 'test_result'))) return;
+    if (!hasMcpTool('test_result', uat.toolchain.version)) return;
     await uat.step('before any test ran, test_result says so', async () => {
       expect(okText(await a.call('test_result', {}))).toBe('The workspace has run no tests yet.');
     });
     await uat.step('load_project with tests', async () => {
       okText(await a.call('load_project', { path: '.', include_tests: true }));
     }, SLOW);
-    let ran: McpTestRun | undefined;
+    let ran: McpKeptTestRun | undefined;
     await uat.step('test answers the finished run with its number', async () => {
-      ran = McpTestRun.parse((await a.call('test', { class: 'CounterTest' })).structuredContent);
+      ran = McpKeptTestRun.parse((await a.call('test', { class: 'CounterTest' })).structuredContent);
       expect(ran).toMatchObject({ state: 'finished', planned: 1, passed: 1, tests: [{ class: 'CounterTest', name: 'testIncrement', status: 'pass' }] });
     });
     await uat.step('test_result with that number answers the same run, and without one lists it', async () => {
       const number = ran!.run!;
-      expect(McpTestRun.parse(toolJson(await a.call('test_result', { run: number })))).toEqual(ran);
+      expect(McpKeptTestRun.parse(toolJson(await a.call('test_result', { run: number })))).toEqual(ran);
       expect(okText(await a.call('test_result', {}))).toMatch(new RegExp(`^Run ${number}: CounterTest\\. Finished, 1 of 1 tests ended, 0 failed, \\d+ s$`));
-      expect(McpTestRun.parse(toolJson(await a.call('test_result', { run: number, tests_of: 'CounterTest' }))).tests).toEqual(ran!.tests);
+      expect(McpKeptTestRun.parse(toolJson(await a.call('test_result', { run: number, tests_of: 'CounterTest' }))).tests).toEqual(ran!.tests);
     });
     await uat.step('a run or a class that is not there is an error that names it', async () => {
       expectToolError(await a.call('test_result', { run: 999 }), /999/);
@@ -450,7 +450,7 @@ test('J6 MCP tools: the workspace keeps test runs (test answers a number, test_r
 
 test('J6 MCP tools: with --access read the reading tools work, and nothing can be run, changed or written', { tag: TAGS }, async ({ uat }) => {
   await withAgent(uat, async (a, dir) => {
-    if (!(await hasTool(uat, a, 'read_method'))) return;
+    if (!(await hasReadMethod(uat, a))) return;
     let reader: McpAgent | undefined;
     try {
       reader = await uat.step('a second client connects to beamtalk-mcp --access read, on the same workspace', () => McpAgent.connect(uat, dir, { args: ['--start', '--access', 'read'], timeoutMs: 110_000 }), SLOW);
@@ -470,11 +470,14 @@ test('J6 MCP tools: with --access read the reading tools work, and nothing can b
         expect(okText(await r.call('read_class', { class: 'Counter' }))).toContain(COUNTER_COMMENT);
         expect(okText(await r.call('test_result', {}))).toBe('The workspace has run no tests yet.');
       });
-      await uat.step('evaluate, test, save_method, try_method, change_class_comment, save_class, reload_class, remove_method and flush are refused', async () => {
+      await uat.step('test and change_class_comment are refused', async () => {
+        expectToolError(await r.call('test', { class: 'CounterTest' }), /access|permission/i);
+        const base_version = classVersionIn(okText(await r.call('read_class', { class: 'Counter' })));
+        expectToolError(await r.call('change_class_comment', { class: 'Counter', comment: 'Mine.', base_version }), /access|permission/i);
+      });
+      await uat.step('evaluate, save_method, try_method, save_class, reload_class, remove_method and flush are refused', async () => {
         const calls: [string, Record<string, unknown>][] = [
           ['evaluate', { code: '1 + 1' }],
-          ['test', { class: 'CounterTest' }],
-          ['change_class_comment', { class: 'Counter', comment: 'Mine.', base_version: classVersionIn(okText(await r.call('read_class', { class: 'Counter' }))) }],
           ['save_method', { ...count, body: 'count -> Integer => 0' }],
           ['try_method', { ...count, body: 'count -> Integer => 0' }],
           ['save_class', { path: 'src/widget.bt', source: 'Object subclass: Widget\n' }],
@@ -484,7 +487,7 @@ test('J6 MCP tools: with --access read the reading tools work, and nothing can b
         ];
         for (const [tool, args] of calls) expectToolError(await r.call(tool, args), /access|permission/i);
       });
-      await uat.step('the method and the class comment are what they were', async () => {
+      await uat.step('the method is what it was, for both clients', async () => {
         for (const client of [a, r]) expect(okText(await client.call('read_method', count))).toContain(source);
         expect(okText(await a.call('read_class', { class: 'Counter' }))).toContain(COUNTER_COMMENT);
         expect(okText(await a.call('evaluate', { code: 'Counter spawn count' })).trim()).toBe('0');
