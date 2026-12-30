@@ -8,7 +8,7 @@
 // (`{compile_error,...}`, `{file_not_found,...}`), which is what an agent would be left to parse.
 //
 // One workspace per test (a workspace boots in seconds, so one per tool would not fit):
-// read-only introspection; code mutation; an unknown class; method versions; `--access read`; tracing; stats and profile; and `interrupt` (an evaluation that never ends
+// read-only introspection; code mutation; an unknown class; method versions; class comments; kept test runs; `--access read`; tracing; stats and profile; and `interrupt` (an evaluation that never ends
 // is stopped, and the session still answers). The last test lists the server's tools and fails on
 // one that lib/mcp-coverage.ts neither tests nor exempts.
 
@@ -20,7 +20,7 @@ import { EXEMPT_MCP_TOOLS, hasMcpTool, TESTED_MCP_TOOLS } from '../../lib/mcp-co
 import { stageFixture } from '../../lib/release.ts';
 import { releasedSince } from '../../lib/version.ts';
 import { McpProfile } from '../../schemas/mcp-profile.ts';
-import { McpChangeList, McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
+import { McpChangeList, McpDiagnosticSummary, McpLintResult, McpStringList, McpSupervisionTree, McpKeptTestRun, toolJson, toolText, type McpToolResult } from '../../schemas/mcp.ts';
 import { noSuchClass, noSuchClassWithHelp, noSuchMethod } from '../../lib/error-words.ts';
 
 const TAGS = ['@max-otp', '@j6'];
@@ -228,6 +228,8 @@ test('J6 MCP tools: every tool that takes a class says the same of one that does
     ['docs', { class: 'NoSuch' }],
     ['docs', x],
     ['read_method', x],
+    ['read_class', { class: 'NoSuch' }],
+    ['change_class_comment', { class: 'NoSuch', comment: 'A comment.', base_version: 'none' }],
     ['save_method', { ...x, body: 'x => 1' }],
     ['save_method', { ...x, body: 'x => 1', base_version: 'none' }],
     ['try_method', { ...x, body: 'x => 1' }],
@@ -363,6 +365,89 @@ test('J6 MCP tools: method versions (read_method, and save_method with base_vers
   });
 });
 
+// ── class comments (BT-7490) ───────────────────────────────────────────────────────
+
+/** The comment of the fixture's Counter, as `read_class` answers it. */
+const COUNTER_COMMENT = "J6's live counter: one actor whose state must survive a hot reload.";
+
+/** The version of a class's comment, which `read_class` ends with. */
+function classVersionIn(text: string): string {
+  const found = /^Comment version: (\S+)$/m.exec(text);
+  expect(found, `a "Comment version:" line in:\n${text}`).not.toBeNull();
+  return found![1]!;
+}
+
+test('J6 MCP tools: class comments (read_class, and change_class_comment refuses to replace a change made meanwhile)', { tag: TAGS }, async ({ uat }) => {
+  await withAgent(uat, async (a, dir) => {
+    if (!hasMcpTool('read_class', uat.toolchain.version)) return;
+    const of = { class: 'Counter' };
+    const read = async () => okText(await a.call('read_class', of));
+    const change = (comment: string, base_version: string) => a.call('change_class_comment', { ...of, comment, base_version });
+    let first = '';
+
+    await uat.step('read_class answers the header, the fields, the comment and its version', async () => {
+      const text = await read();
+      expect(text).toContain('Actor subclass: Counter');
+      expect(text).toContain('state: count :: Integer = 0');
+      expect(text).toContain(`Comment:\n${COUNTER_COMMENT}`);
+      first = classVersionIn(text);
+      expect(classVersionIn(await read()), 'the same version until the comment changes').toBe(first);
+    });
+    await uat.step('change_class_comment takes that version and answers the new one; the class goes on working', async () => {
+      const saved = versionIn(okText(await change('Counts clicks.', first)));
+      expect(saved).not.toBe(first);
+      const text = await read();
+      expect(text).toContain('Comment:\nCounts clicks.');
+      expect(text, 'the old comment is gone').not.toContain(COUNTER_COMMENT);
+      expect(classVersionIn(text)).toBe(saved);
+      expect(okText(await a.call('evaluate', { code: 'Counter spawn increment' })).trim()).toBe('1');
+    });
+    await uat.step('a change on an old version is refused, says what to do, and changes nothing', async () => {
+      const refused = await change('Counts something else.', first);
+      expectToolError(refused, /Counter/);
+      expect(toolText(refused)).toMatch(/read_class/);
+      expect(await read()).toContain('Comment:\nCounts clicks.');
+    });
+    await uat.step('the file changes only with flush, and only in the comment', async () => {
+      const file = join(dir, 'src', 'counter.bt');
+      const before = await readFile(file, 'utf8');
+      expect(before).toContain(`/// ${COUNTER_COMMENT}\n`);
+      okText(await a.call('flush', {}));
+      expect(await readFile(file, 'utf8')).toBe(before.replace(`/// ${COUNTER_COMMENT}\n`, '/// Counts clicks.\n'));
+    });
+  });
+});
+
+// ── kept test runs (BT-7497) ───────────────────────────────────────────────────────
+
+test('J6 MCP tools: the workspace keeps test runs (test answers a number, test_result reads the run again)', { tag: TAGS }, async ({ uat }) => {
+  await withAgent(uat, async (a) => {
+    if (!hasMcpTool('test_result', uat.toolchain.version)) return;
+    await uat.step('before any test ran, test_result says so', async () => {
+      expect(okText(await a.call('test_result', {}))).toBe('The workspace has run no tests yet.');
+    });
+    await uat.step('load_project with tests', async () => {
+      okText(await a.call('load_project', { path: '.', include_tests: true }));
+    }, SLOW);
+    let ran: McpKeptTestRun | undefined;
+    await uat.step('test answers the finished run with its number', async () => {
+      ran = McpKeptTestRun.parse((await a.call('test', { class: 'CounterTest' })).structuredContent);
+      expect(ran).toMatchObject({ state: 'finished', planned: 1, passed: 1, tests: [{ class: 'CounterTest', name: 'testIncrement', status: 'pass' }] });
+    });
+    await uat.step('test_result with that number answers the same run, and without one lists it', async () => {
+      const number = ran!.run!;
+      expect(McpKeptTestRun.parse(toolJson(await a.call('test_result', { run: number })))).toEqual(ran);
+      expect(okText(await a.call('test_result', {}))).toMatch(new RegExp(`^Run ${number}: CounterTest\\. Finished, 1 of 1 tests ended, 0 failed, \\d+ s$`));
+      expect(McpKeptTestRun.parse(toolJson(await a.call('test_result', { run: number, tests_of: 'CounterTest' }))).tests).toEqual(ran!.tests);
+    });
+    await uat.step('a run or a class that is not there is an error that names it', async () => {
+      expectToolError(await a.call('test_result', { run: 999 }), /999/);
+      expectToolError(await a.call('test_result', { run: ran!.run!, tests_of: 'NoSuchTest' }), /NoSuchTest/);
+      expectToolError(await a.call('test_result', { tests_of: 'CounterTest' }), /run/);
+    });
+  });
+});
+
 test('J6 MCP tools: with --access read the reading tools work, and nothing can be run, changed or written', { tag: TAGS }, async ({ uat }) => {
   await withAgent(uat, async (a, dir) => {
     if (!(await hasReadMethod(uat, a))) return;
@@ -381,6 +466,15 @@ test('J6 MCP tools: with --access read the reading tools work, and nothing can b
         okText(await r.call('precheck_method', { ...count, body: 'count -> Integer => 0' }));
         expect(okText(await r.call('recheck_image', {}))).toMatch(/#checked => \d+/);
       });
+      await uat.step('read_class and test_result answer', async () => {
+        expect(okText(await r.call('read_class', { class: 'Counter' }))).toContain(COUNTER_COMMENT);
+        expect(okText(await r.call('test_result', {}))).toBe('The workspace has run no tests yet.');
+      });
+      await uat.step('test and change_class_comment are refused', async () => {
+        expectToolError(await r.call('test', { class: 'CounterTest' }), /access|permission/i);
+        const base_version = classVersionIn(okText(await r.call('read_class', { class: 'Counter' })));
+        expectToolError(await r.call('change_class_comment', { class: 'Counter', comment: 'Mine.', base_version }), /access|permission/i);
+      });
       await uat.step('evaluate, save_method, try_method, save_class, reload_class, remove_method and flush are refused', async () => {
         const calls: [string, Record<string, unknown>][] = [
           ['evaluate', { code: '1 + 1' }],
@@ -395,6 +489,7 @@ test('J6 MCP tools: with --access read the reading tools work, and nothing can b
       });
       await uat.step('the method is what it was, for both clients', async () => {
         for (const client of [a, r]) expect(okText(await client.call('read_method', count))).toContain(source);
+        expect(okText(await a.call('read_class', { class: 'Counter' }))).toContain(COUNTER_COMMENT);
         expect(okText(await a.call('evaluate', { code: 'Counter spawn count' })).trim()).toBe('0');
       });
     } finally {

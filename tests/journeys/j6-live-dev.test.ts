@@ -30,11 +30,14 @@ import { LspClient, positionOf, Severity, type Diagnostic, type Position } from 
 import { McpAgent } from '../../lib/mcp.ts';
 import { stageFixture } from '../../lib/release.ts';
 import { ReplSession } from '../../lib/repl.ts';
-import { McpFlushResult, McpTestRun, toolJson, toolText } from '../../schemas/mcp.ts';
+import { releasedSince } from '../../lib/version.ts';
+import { McpFlushResult, McpKeptTestRun, McpTestRun, toolJson, toolText } from '../../schemas/mcp.ts';
 
 const TAGS = ['@max-otp', '@j6'];
 // Step budgets: each a hang guard, kept so a whole test fits Playwright's per-test timeout.
 const SLOW = { timeoutMs: 120_000 };
+/** The form of a test run that this release answers: from 0.12.0 on the workspace keeps the run (BT-7497). */
+const testRunOf = (uat: Uat) => (releasedSince(uat.toolchain.version, '0.12.0') ? McpKeptTestRun : McpTestRun);
 
 /**
  * Stop the workspaces of the project at `dir` (as a user does) and return what is left of
@@ -160,7 +163,7 @@ test('J6: an agent evaluates, saves a method, tests it and flushes it to disk ov
     await uat.step('test runs the agent\'s test against the patched class, and it passes', async () => {
       const r = await a.call('test', { file: 'test/decrement_test.bt' });
       expect(r.isError, toolText(r)).not.toBe(true);
-      const run = McpTestRun.parse(toolJson(r));
+      const run = testRunOf(uat).parse(toolJson(r));
       expect(run.tests, toolText(r)).toEqual([{ class: 'DecrementTest', name: 'testDecrement', status: 'pass' }]);
       expect(run.failed).toBe(0);
     });
@@ -214,7 +217,7 @@ test('J6: the MCP test tool returns its results as structured content', { tag: T
       const r = await a.call('test', { class: 'CounterTest' });
       expect(r.isError, toolText(r)).not.toBe(true);
       expect(r.structuredContent, `no structuredContent; text was:\n${toolText(r)}`).toBeDefined();
-      const run = McpTestRun.parse(r.structuredContent);
+      const run = testRunOf(uat).parse(r.structuredContent);
       expect(run.tests).toEqual([{ class: 'CounterTest', name: 'testIncrement', status: 'pass' }]);
     });
     done = true;

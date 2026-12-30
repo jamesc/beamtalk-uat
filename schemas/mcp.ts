@@ -48,6 +48,23 @@ export const McpTestRun = z
   .refine((r) => r.passed === r.tests.filter((t) => t.status === 'pass').length, { message: 'passed must count the tests with status "pass"' });
 export type McpTestRun = z.infer<typeof McpTestRun>;
 
+/**
+ * What `test` and `test_result` answer from 0.12.0 on, where the workspace keeps a run (BT-7497): the counts
+ * and tests of {@link McpTestRun}, and the run's number, its state and how many tests it was started for.
+ */
+export const McpKeptTestRun = z
+  .object({
+    ...McpTestRun.shape,
+    run: z.number().int().positive(),
+    state: z.enum(['running', 'finished', 'stopped', 'failed']),
+    planned: Count,
+  })
+  .strict()
+  .refine((r) => r.total === r.tests.length, { message: 'total must count the tests listed' })
+  .refine((r) => r.passed === r.tests.filter((t) => t.status === 'pass').length, { message: 'passed must count the tests with status "pass"' })
+  .refine((r) => r.state !== 'finished' || r.planned === r.total, { message: 'a finished run has ended all tests it was started for' });
+export type McpKeptTestRun = z.infer<typeof McpKeptTestRun>;
+
 /** The `flush` tool's result: what was written back to disk. */
 export const McpFlushResult = z
   .object({

@@ -16,12 +16,15 @@ export const TESTED_MCP_TOOLS: readonly string[] = [
   'precheck_method', 'try_method', 'save_class', 'load_file', 'reload_class', 'rename_class', 'rename_method', 'remove_method',
   'remove_class', 'unload', 'list_changes', 'dirty_methods', 'recheck_image', 'interrupt',
   'enable_tracing', 'disable_tracing', 'get_traces', 'export_traces', 'enable_stats', 'disable_stats', 'profile',
-  'read_method',
+  'read_method', 'read_class', 'change_class_comment', 'test_result',
 ];
 
 /** The release that introduced a tool, where that is newer than the oldest one uat runs against. */
 export const MCP_TOOLS_SINCE: Readonly<Record<string, string>> = {
   read_method: '0.12.0', // BT-7274
+  read_class: '0.12.0', // BT-7490
+  change_class_comment: '0.12.0', // BT-7490
+  test_result: '0.12.0', // BT-7497
 };
 
 /** Is `tool` one that the toolchain of `versionLine` has? */
