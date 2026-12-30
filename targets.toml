@@ -862,7 +862,7 @@ otp = ["min", "max"]
 blocking_set = "phase2"
 notes = ["BT-5283/BT-5290 regression: mint's x isError ifTrue: [^x] (src/mint_http1.bt) must build and test"]
 # Red on 0.6.0-edge+afff161 and +4ca00b3: the latest tags of catalina, http and oauth (fixes on main, unreleased).
-issues = ["BT-5379", "BT-5872", "BT-5874", "BT-6355", "BT-6358", "BT-7171"]
+issues = ["BT-5379", "BT-5872", "BT-5874", "BT-6355", "BT-6358", "BT-7171", "BT-7543"]
 
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canaries › latest tag › new warnings: build and test --warnings-as-errors"
@@ -880,7 +880,7 @@ status = "advisory"
 advisory = "ADR 0154 § 10: a default-branch red is filed but never blocking (only the latest tag is what users depend on)"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
-issues = ["BT-5811", "BT-5812", "BT-6360", "BT-6363", "BT-7165", "BT-7166"]
+issues = ["BT-5811", "BT-5812", "BT-6360", "BT-6363", "BT-7165", "BT-7166", "BT-7542", "BT-7544"]
 
 [[test]]
 id = "journeys/j9-canaries.test.ts::J9 canaries › default branch › new warnings: build and test --warnings-as-errors"
@@ -1833,7 +1833,7 @@ status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 # Red on 0.12.0-edge+d738e36: flush with a class and a selector gives no error.
-issues = ["BT-7298"]
+issues = ["BT-7298", "BT-7535"]
 
 # BT-7274: method versions over MCP, and the reading tools with read access only (0.12.0 on).
 [[test]]
