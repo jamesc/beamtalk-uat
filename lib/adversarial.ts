@@ -164,6 +164,9 @@ export async function cleanBuildOf(uat: Uat, project: string): Promise<Record<st
   const clean = join(uat.env.work, 'clean');
   await cp(join(project, 'src'), join(clean, 'src'), { recursive: true });
   await cp(join(project, 'beamtalk.toml'), join(clean, 'beamtalk.toml'));
+  // The build puts the README beside the compiled files (BT-7474), so it's an input like the sources.
+  const readme = join(project, 'README.md');
+  if (existsSync(readme)) await cp(readme, join(clean, 'README.md'));
   const r = await uat.bt(['build'], { cwd: clean, timeoutMs: 150_000 });
   if (r.code !== 0) throw new Error(`the clean build of ${project}'s sources failed\n${out(r)}`);
   return compiledOutput(clean);
