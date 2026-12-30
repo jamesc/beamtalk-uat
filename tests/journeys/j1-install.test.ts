@@ -23,8 +23,8 @@ import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { detectOtpMajor, documentedErlRoots, documentedInstall, documentedPath, documentedStepClass, findOtpBin, isUnderAny, pathKey, prependPath, resolveDocumentedPath, windowsForgetRunnerOtp, windowsOtpInstallReport } from '../../lib/otp.ts';
-import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, snapshot, test, type Uat } from '../../lib/index.ts';
-import { bashExe, bashPath, exe, fetchReleaseAsset, installerFlags, IS_WIN, loadCandidate, pathWith, supersededInstall, supersededInstaller, verifiedArchive, candidateInstaller, type CandidateInstaller } from '../../lib/install.ts';
+import { annotateFailureClass, expect, listFiles, plain, provisioning, scaffold, test, type Uat } from '../../lib/index.ts';
+import { bashExe, bashPath, exe, fetchReleaseAsset, installerFlags, loadCandidate, pathWith, supersededInstall, supersededInstaller, verifiedArchive, candidateInstaller, type CandidateInstaller } from '../../lib/install.ts';
 import { sha256File } from '../../lib/hash.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
 import { hostTarget } from '../../lib/targets.ts';
@@ -113,39 +113,6 @@ test('J1: install.sh installs the candidate, doctor is healthy, --uninstall remo
     const left = (await listFiles(prefix).catch(() => [] as string[])).filter((f) => /beamtalk/.test(f));
     expect(left, 'files of the install left behind').toEqual([]);
   }, { timeoutMs: 140_000 });
-});
-
-test('J1: the Windows zip plus PATH is the documented install', { tag: ['@max-otp', '@install', '@fast'] }, async ({ uat }) => {
-  // Listed for windows-x86_64 only in targets.toml; elsewhere there is no zip route to test.
-  if (process.platform !== 'win32') return;
-  const cand = await loadCandidate(hostTarget());
-  const prefix = join(uat.env.work, 'beamtalk');
-
-  await uat.step('extract the verified zip', async () => {
-    const archive = await verifiedArchive(cand);
-    const staging = join(uat.env.tmp, 'zip');
-    await extractArchive(archive, staging);
-    const top = (await listFiles(staging)).map((f) => f.split('/')[0]!)[0]!;
-    await mkdir(prefix, { recursive: true });
-    // The documented route: extract, then put bin\ on PATH. A copy of the extracted tree.
-    const files = await listFiles(join(staging, top));
-    for (const f of files) {
-      await mkdir(join(prefix, f, '..'), { recursive: true });
-      await copyFile(join(staging, top, f), join(prefix, f));
-    }
-    expect(Object.keys(await snapshot(prefix)).length).toBeGreaterThan(0);
-  });
-
-  const path = pathWith(uat, join(prefix, 'bin'));
-  const bt = join(prefix, 'bin', exe('beamtalk'));
-  await uat.step('--version matches and doctor is healthy with bin on PATH', async () => {
-    const v = await uat.run(bt, ['--version'], { env: path });
-    expect(v.code, v.stderr).toBe(0);
-    expect(v.stdout.trim()).toBe(uat.toolchain.version);
-    const d = await uat.run(bt, ['doctor'], { env: path });
-    expect(d.code, d.stdout + d.stderr).toBe(0);
-    expect(d.stdout).toContain('All checks passed');
-  });
 });
 
 // The documented OTP install per target (ADR § 1); incubating in targets.toml. The Linux

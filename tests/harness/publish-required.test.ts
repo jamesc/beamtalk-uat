@@ -36,7 +36,6 @@ test('targets.toml: release and nightly must publish the .vsix, and the IDE arch
   const t = loadTargets();
   expect(t.editors.vsix_required).toEqual(['nightly', 'release']);
   for (const target of ['linux-x86_64', 'macos-arm64', 'macos-x86_64'] as const) expect(t.targets[target]?.ide_required, target).toEqual(['nightly', 'release']);
-  expect(t.targets['windows-x86_64']?.ide_required, 'Windows has no IDE host build (ADR 0091)').toEqual([]);
 });
 
 test('a release or nightly that failed to publish its .vsix is red; edge, which publishes none, skips', async () => {

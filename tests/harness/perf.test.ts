@@ -38,7 +38,7 @@ test('perf: linux and macos-arm64 on every nightly; every target on a release ca
   // BT-5891: each target runs one job per part; `rest` is the target's own leg.
   const legs = (c: Parameters<typeof buildPerfMatrix>[1]) => buildPerfMatrix(ALL, c).filter((l) => l.part === 'rest').map((l) => `${l.target}/${l.otp_role}`);
   expect(legs('nightly')).toEqual(['linux-x86_64/min', 'macos-arm64/max']);
-  for (const c of ['release', 'weekly'] as const) expect(legs(c)).toEqual(['linux-x86_64/min', 'macos-arm64/max', 'macos-x86_64/min', 'windows-x86_64/max']);
+  for (const c of ['release', 'weekly'] as const) expect(legs(c)).toEqual(['linux-x86_64/min', 'macos-arm64/max', 'macos-x86_64/min']);
   expect(legs('edge-hourly')).toEqual([]);
   expect(legs(undefined)).toEqual([]);
   // An edge publish to the gate has no cadence, so no perf legs.
@@ -167,7 +167,7 @@ test('every benchmark has exactly one test, listed incubating on every target', 
   }
   for (const x of perf) {
     expect(x.status, x.id).toBe('incubating');
-    expect(x.targets).toEqual(['linux-x86_64', 'macos-arm64', 'macos-x86_64', 'windows-x86_64']);
+    expect(x.targets).toEqual(['linux-x86_64', 'macos-arm64', 'macos-x86_64']);
     expect(x.exclude).toEqual([]);
   }
 });
@@ -198,7 +198,7 @@ function perfReport(status: Partial<Record<string, 'expected' | 'unexpected'>> =
 type Samples = { warmup: number[]; samples: number[] };
 const runsOf = (ms: number): Samples => ({ warmup: [ms, ms], samples: [ms, ms, ms, ms, ms] });
 /** One benchmark's record: a candidate `times` as slow as a 10 ms baseline (null: no baseline). */
-const recordOf = (b: (typeof BENCHMARKS)[number], times: number | null, target: 'linux-x86_64' | 'windows-x86_64' = 'linux-x86_64') =>
+const recordOf = (b: (typeof BENCHMARKS)[number], times: number | null, target: 'linux-x86_64' | 'macos-x86_64' = 'linux-x86_64') =>
   buildRecord({
     benchmark: b,
     measures: 'x',
@@ -227,11 +227,11 @@ test('every benchmark reported, with its ratio, limit and gate', () => {
   expect(r.rows).toHaveLength(14);
   expect(r.summary).toContain('| linux-x86_64 | lsp.hover | 14.0 | 14.0 | 14.0 | 10.0 (beamtalk 0.6.0) | 1.400 | 1.5 | ✅ pass |');
   // a target that never gates stays report-only, however slow the candidate
-  const win = buildPerfMatrix(ALL, 'weekly').find((l) => l.target === 'windows-x86_64')!;
-  const slow = Object.fromEntries(BENCHMARKS.map((b) => [`${b}.json`, JSON.stringify(recordOf(b, 3, 'windows-x86_64'))]));
-  const w = buildPerfReport([{ leg: win, report: perfReport(), records: slow }], loadTargets(), LIMIT);
+  const intel = buildPerfMatrix(ALL, 'weekly').find((l) => l.target === 'macos-x86_64')!;
+  const slow = Object.fromEntries(BENCHMARKS.map((b) => [`${b}.json`, JSON.stringify(recordOf(b, 3, 'macos-x86_64'))]));
+  const w = buildPerfReport([{ leg: intel, report: perfReport(), records: slow }], loadTargets(), LIMIT);
   expect(w.breaches).toEqual([]);
-  expect(w.summary).toContain('| windows-x86_64 | lsp.hover | 30.0 | 30.0 | 30.0 | 10.0 (beamtalk 0.6.0) | 3.000 | – | report-only |');
+  expect(w.summary).toContain('| macos-x86_64 | lsp.hover | 30.0 | 30.0 | 30.0 | 10.0 (beamtalk 0.6.0) | 3.000 | – | report-only |');
 });
 
 test('the report job recomputes the gate: a slowdown over 1.5x is a performance red, incubating until graduated', () => {
@@ -833,7 +833,7 @@ test('BT-5891: perf.yml selects each part\'s benchmarks and sizes its timeouts, 
   // every part is a matrix leg that every perf matrix of every cadence fits in the slots
   const { PROVENANCE_SLOTS } = await import('../../lib/provenance.ts');
   expect(PROVENANCE_SLOTS.perf).toBe(12);
-  expect(buildPerfMatrix(ALL, 'weekly')).toHaveLength(4 * PERF_PARTS.length);
+  expect(buildPerfMatrix(ALL, 'weekly')).toHaveLength(3 * PERF_PARTS.length);
   // the report job reads every job's outputs
   const report = yml.slice(yml.indexOf('\n  report:\n'));
   expect(report).toContain('needs: [perf, perf-unisolated]');

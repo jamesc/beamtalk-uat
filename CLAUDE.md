@@ -179,14 +179,13 @@ uat decides whether a release candidate reaches users. beamtalk only acts on uat
    unflagged** on every target (`tests/promotion/`; the `promotion` project, never a gate
    project), as docs/beamtalk-installation.md gives it:
    - Linux and macOS: `curl -fsSL https://beamtalk.dev/install.sh | sh`.
-   - Windows: the latest release's zip, with `bin\` on PATH.
    It asserts that `releases/latest` is the promoted tag, that the installed binaries are
    that tag's bytes, that `--version` is the dispatched version, and that `doctor` is
    healthy. Any red fails the leg, and triage.yml files it as a **priority-2 Bug**.
 
 **The blocking set** (`blocking_set = "phase2"` in `targets.toml`) is what the issue lists:
 - contracts for the 7 commands;
-- J1 (install.sh, and the Windows zip);
+- J1 (install.sh);
 - J2;
 - J4 on linux and macOS;
 - J9's latest-tag build and test.

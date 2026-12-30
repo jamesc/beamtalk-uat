@@ -352,7 +352,7 @@ test('edge-hourly runs J9 on linux in 4 shards; weekly adds every target; an edg
   for (const l of m) expect(l.grep).toBe('@j9');
   const all = { toolchains: { 'linux-x86_64': 'a', 'macos-arm64': 'b', 'macos-x86_64': 'c', 'windows-x86_64': 'd' }, otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
   const j9 = (c: Parameters<typeof buildJ9Matrix>[1]) => buildJ9Matrix(all, c).filter((l) => l.suite === 'j9');
-  expect(new Set(j9('weekly').map((l) => l.target)).size).toBe(4);
+  expect(new Set(j9('weekly').map((l) => l.target)).size).toBe(3);
   expect(new Set(j9('nightly').map((l) => l.target))).toEqual(new Set(['linux-x86_64']));
   expect(new Set(j9('release').map((l) => l.target))).toEqual(new Set(['linux-x86_64']));
   expect(j9Cadence({ eventName: 'schedule', channel: 'release' })).toBe('weekly');
@@ -431,21 +431,21 @@ test('a ref that could not be tested is reported as such, not as green or blocki
 });
 
 test('on a multi-target run every finding and row names its target', () => {
-  const all = { toolchains: { 'linux-x86_64': 'a', 'windows-x86_64': 'd' }, otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
+  const all = { toolchains: { 'linux-x86_64': 'a', 'macos-arm64': 'b' }, otp: { 'min-major': 27, 'max-major': 28 } } as unknown as Manifest;
   const m = buildJ9Matrix(all, 'weekly');
   const lin = m.find((l) => l.target === 'linux-x86_64')!;
-  const win = m.find((l) => l.target === 'windows-x86_64')!;
+  const mac = m.find((l) => l.target === 'macos-arm64')!;
   const red = record({ consumer: { ok: false, build: 1, test: null, noTests: false, first: { command: 'build', file: 'src/a.bt', message: 'x' } } });
   const green = record({ consumer: { ok: true, build: 0, test: 0, noTests: false } });
   const r = buildJ9Report(
     [
       { leg: lin, report: j9Report({}), records: { 'mint-tag.json': green } },
-      { leg: win, report: j9Report({ 'latest tag/consumer': 'unexpected' }), records: { 'mint-tag.json': red } },
+      { leg: mac, report: j9Report({ 'latest tag/consumer': 'unexpected' }), records: { 'mint-tag.json': red } },
     ],
     loadTargets(),
   );
-  expect(r.blockingClass).toEqual(['[windows-x86_64] mint@v0.2.1 (bbbbbbbbbbbb): beamtalk build: src/a.bt: x']);
-  expect(r.summary).toMatch(/\| windows-x86_64 \| mint \| tag v0\.2\.1 \|[^\n]*❌/);
+  expect(r.blockingClass).toEqual(['[macos-arm64] mint@v0.2.1 (bbbbbbbbbbbb): beamtalk build: src/a.bt: x']);
+  expect(r.summary).toMatch(/\| macos-arm64 \| mint \| tag v0\.2\.1 \|[^\n]*❌/);
   expect(r.summary).toMatch(/\| linux-x86_64 \| mint \| tag v0\.2\.1 \|[^\n]*✅/);
 });
 

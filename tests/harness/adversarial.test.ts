@@ -128,7 +128,7 @@ const advLegs = (c: Parameters<typeof buildJ9Matrix>[1]) => buildJ9Matrix(ALL, c
 test('the isolated adversarial tests run on [[adv.leg]] in the adversarial project, grepping @adv', () => {
   expect(advLegs('edge-hourly').map((l) => l.target)).toEqual(['linux-x86_64']);
   for (const c of ['nightly', 'release', 'weekly'] as const) {
-    expect(advLegs(c).map((l) => `${l.target}/${l.otp_role}`), c).toEqual(['linux-x86_64/min', 'macos-arm64/max', 'windows-x86_64/max']);
+    expect(advLegs(c).map((l) => `${l.target}/${l.otp_role}`), c).toEqual(['linux-x86_64/min', 'macos-arm64/max']);
   }
   for (const l of advLegs('weekly')) {
     expect(l.grep).toBe('@adv');

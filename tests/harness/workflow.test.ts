@@ -46,7 +46,7 @@ test('every leg installs from the run artifact, and superseded cancels the run',
 test('runners are the pinned images of ADR § 3 (no floating labels)', () => {
   expect(yml).not.toMatch(/runs-on:.*-latest/);
   const toml = readFileSync(join(import.meta.dirname, '..', '..', 'targets.toml'), 'utf8');
-  for (const r of ['ubuntu-24.04', 'macos-15"', 'macos-15-intel', 'windows-2022']) expect(toml).toContain(r);
+  for (const r of ['ubuntu-24.04', 'macos-15"', 'macos-15-intel']) expect(toml).toContain(r);
   expect(toml).not.toMatch(/-latest/);
 });
 

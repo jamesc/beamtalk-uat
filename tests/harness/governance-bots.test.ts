@@ -22,13 +22,21 @@ import { linkIssues } from '../../lib/triage.ts';
 import { asIncubating } from './incubating.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..');
-const FILE = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+const ON_DISK = readFileSync(join(ROOT, 'targets.toml'), 'utf8');
+// No test of the real file has a [[test.exclude]] now (the last ones were for Windows, BT-7532), so one gets one here.
+const FILE = withExclude(ON_DISK);
 
 /**
  * Three tests of the real file: one with no links, one already linked, one with a [[test.exclude]];
  * and a security ID. The bot may have graduated any of them, so REAL, the base of every PR below,
  * is the real file with these four `incubating`.
  */
+function withExclude(text: string): string {
+  const t = parseTargets(text).test.filter((x) => x.status !== 'advisory' && !x.blocking_set && x.targets.includes('macos-x86_64')).at(-1)!;
+  const at = text.indexOf(`id = ${JSON.stringify(t.id)}`);
+  const next = text.indexOf('\n\n', at);
+  return `${text.slice(0, next)}\n\n[[test.exclude]]\ntarget = "macos-x86_64"\nreason = "for this test"${text.slice(next)}`;
+}
 const file = parseTargets(FILE);
 const graduating = file.test.filter((t) => t.status !== 'advisory' && !t.blocking_set);
 const picked = [graduating.find((t) => t.issues.length === 0)!, graduating.find((t) => t.issues.length > 0)!, graduating.find((t) => t.exclude.length > 0)!].map((t) => t.id);
