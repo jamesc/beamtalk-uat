@@ -7,7 +7,7 @@
 # gate.yml, the acceptance gate that tests a released toolchain on release / nightly /
 # edge dispatch.
 #
-#   harness    typecheck + the harness's tests of themselves (Linux and Windows), and
+#   harness    typecheck + the harness's tests of themselves, and
 #              shellcheck on the setup scripts. No toolchain, no network.
 #   smoke      the plumbing smoke against the EDGE bundle through the selector path.
 #   gate-edge  the whole acceptance suite against EDGE on one Linux leg: the only place
@@ -31,7 +31,7 @@ permissions:
 jobs:
   # ─── The TypeScript harness (ADR 0154) ───────────────────────────────────
   # Hermetic: typecheck + the harness's tests of itself. No toolchain, no network.
-  # Runs on Linux and Windows because process-tree kill and path handling differ.
+  # Linux only since Windows is no longer supported (BT-7532).
   harness:
     name: Harness (typecheck, self-tests) · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [ubuntu-24.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

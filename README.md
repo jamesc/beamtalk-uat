@@ -85,7 +85,7 @@ on `PATH` is that major.
    cancel the older run for `edge` and `nightly`, never for a release.
 3. **`gate`** runs one job per leg in `targets.toml`: `linux-x86_64`
    (`ubuntu-24.04`, OTP min and max), `macos-arm64` (`macos-15`, max),
-   `macos-x86_64` (`macos-15-intel`, min), `windows-x86_64` (`windows-2022`, max).
+   `macos-x86_64` (`macos-15-intel`, min). Windows is no longer supported (BT-7532).
    The OTP majors come from the dispatch payload (`otp-support.toml`), so a window
    bump needs no edit here. Each leg installs the bundle from the run's artifact
    and never touches the release again.
@@ -222,8 +222,7 @@ Owner decisions of 2026-12-02 (ADR 0154 § 10 records them):
    `locks`; then J5; then the security tests; then the remaining Layer-1 contracts and adversarial tests.
    The bot applies the bar to every test, so the order is the order they are expected to meet it, not a
    gate the bot enforces.
-3. **Windows.** A Windows red on a test that is blocking elsewhere blocks a release like any other
-   target. A test stays `incubating` on Windows only while it links an open issue for the failure.
+3. **Windows** has no targets any more (BT-7532).
 4. **Security.** A red `blocking` security test fails the handshake by sha (`lib/security-tie.ts`,
    BT-5433), and an unlisted or missing ID fails `security-results`. The IDs graduate by the 10-night
    count of BT-5433 (not yet the release-candidate rule); the details stay private.
@@ -269,7 +268,6 @@ owner applies the following under **Settings → Rules → Rulesets → New bran
    - `Governance`
    - `Claude BeamTalk Review`
    - `Harness (typecheck, self-tests) · ubuntu-24.04`
-   - `Harness (typecheck, self-tests) · windows-2022`
    - `Smoke vs edge (selector path)`
 3. **No bypass list** (no admin bypass).
 4. **Block force pushes** and **restrict deletions**.
@@ -418,7 +416,7 @@ registry) and `lsp.hover`/`.completion`/`.definition`. Each is a duration in ms.
 - **The gate: the paired ratio** (owner decision on BT-5407). The previous stable release (resolved and verified by the resolve job)
   runs interleaved with the candidate, iteration by iteration, alternating which goes
   first. The median of the per-iteration ratios must be at most `ratio_limit` (1.5) in
-  `bench/thresholds.toml`, on linux-x86_64 and macos-arm64; macos-x86_64 and windows-x86_64 are
+  `bench/thresholds.toml`, on linux-x86_64 and macos-arm64; macos-x86_64 is
   report-only. A slow runner slows both sides, so it mostly cancels out. There are no fixed
   limits in ms.
 - **No ratio**: with no previous release, or one that cannot run the scenario, a benchmark is
@@ -503,7 +501,6 @@ beamtalk promote.yml ──beamtalk-promoted {tag, version, sha}──▶ uat po
   sha}`, or by hand with the same inputs. One leg per target follows
   docs/beamtalk-installation.md with no flags:
   - Linux and macOS: `curl -fsSL https://beamtalk.dev/install.sh | sh`.
-  - Windows: the latest release's zip, with `bin\` on PATH.
   It asserts:
   - `releases/latest` is the promoted tag;
   - the installed binaries are that tag's archive bytes;
@@ -546,7 +543,7 @@ promote.yml) and `workflow_dispatch` with a tag.
 
 `gate.yml` runs on `repository_dispatch` `beamtalk-artifact` (the ADR § 3 payload),
 and `workflow_dispatch` with a selector. `ci.yml` runs the
-harness self-tests (Linux and Windows) and a smoke against `edge` on every PR.
+harness self-tests and a smoke against `edge` on every PR.
 `governance.yml` runs on every PR and review; `graduate.yml` runs daily.
 A `repository_dispatch` of any other type (the retired `beamtalk-release` included) triggers nothing, silently.
 `gate.yml` also runs weekly on `latest`; `edge-hourly.yml` runs on every edge publish and hourly as a fallback (J9 on edge).

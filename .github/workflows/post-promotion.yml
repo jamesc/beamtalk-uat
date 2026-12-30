@@ -6,7 +6,7 @@
 # After beamtalk's promote.yml (BT-5315) makes a release `latest`, it dispatches here, and
 # this runs J1 UNFLAGGED on every target, as docs/beamtalk-installation.md gives it with no
 # version or channel flag: `curl -fsSL https://beamtalk.dev/install.sh | sh` on Linux and
-# macOS, the latest release's zip on Windows. `releases/latest` must be the promoted tag,
+# macOS. `releases/latest` must be the promoted tag,
 # the installed binaries its bytes, `--version` the promoted version, `doctor` healthy.
 # (tests/promotion/j1-unflagged.test.ts; the `promotion` Playwright project, which no gate
 # leg runs: during a candidate's gate `releases/latest` is still the previous release.)

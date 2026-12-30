@@ -335,9 +335,9 @@ const run = (runId: number, channel: 'edge' | 'nightly' | 'release', results: Pa
 test('the channels that run a test: its own suite\'s legs, and never edge for an isolated suite (BT-7006)', () => {
   const on = (id: string, t: TargetName) => [...gateChannels(REAL_TARGETS, entryOf(id), t)];
   expect(on('cli/', 'linux-x86_64')).toEqual(['edge', 'nightly', 'release']);
-  expect(on('cli/', 'windows-x86_64')).toEqual(['nightly', 'release']);
+  expect(on('cli/', 'macos-x86_64')).toEqual(['nightly', 'release']);
   expect(on('bench/perf.test.ts::', 'linux-x86_64')).toEqual(['nightly', 'release']);
-  expect(on('bench/perf.test.ts::', 'windows-x86_64')).toEqual(['release']);
+  expect(on('bench/perf.test.ts::', 'macos-x86_64')).toEqual(['release']);
   // The isolated adversarial tests run hourly on edge in edge-hourly.yml, not in an edge gate run.
   const adv = REAL_TARGETS.test.find((t) => t.isolated === 'adv')!;
   expect([...gateChannels(REAL_TARGETS, adv, 'linux-x86_64')]).toEqual(['nightly', 'release']);

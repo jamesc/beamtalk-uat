@@ -186,18 +186,17 @@ test.describe('matrix', () => {
         'linux-x86_64@29 @max-otp',
         'macos-arm64@29',
         'macos-x86_64@28',
-        'windows-x86_64@29',
       ].sort(),
     );
     expect(legs.find((l) => l.target === 'macos-arm64')?.runner).toBe('macos-15');
     expect(legs.find((l) => l.target === 'macos-x86_64')?.runner).toBe('macos-15-intel');
-    expect(legs.find((l) => l.target === 'windows-x86_64')?.runner).toBe('windows-2022');
     expect(legs.find((l) => l.target === 'linux-x86_64')?.runner).toBe('ubuntu-24.04');
   });
 
-  test('windows is sharded so its leg fits the global timeout (BT-5424)', async () => {
-    const legs = buildMatrix(await manifestFor('nightly', TARGET_NAMES), loadTargets()).filter((l) => l.target === 'windows-x86_64');
-    expect(legs.map((l) => `${l.shard}/${l.shards}`)).toEqual(Array.from({ length: 12 }, (_, i) => `${i + 1}/12`));
+  test('an archive for a target that targets.toml no longer has gets no leg (Windows, BT-7532)', async () => {
+    const m = await manifestFor('release', TARGET_NAMES);
+    expect(Object.keys(m.toolchains)).toContain('windows-x86_64');
+    expect(buildMatrix(m, loadTargets()).filter((l) => l.target === 'windows-x86_64')).toEqual([]);
   });
 
   test('an OTP window bump in the payload needs no uat edit', async () => {
@@ -217,8 +216,8 @@ test.describe('matrix', () => {
   });
 
   test('a required target with no archive is an error, not a silently smaller matrix', async () => {
-    const m = await manifestFor('release', ['linux-x86_64', 'macos-arm64', 'macos-x86_64']);
-    expect(() => buildMatrix(m, loadTargets())).toThrow(/requires a windows-x86_64/);
+    const m = await manifestFor('release', ['linux-x86_64', 'macos-arm64']);
+    expect(() => buildMatrix(m, loadTargets())).toThrow(/requires a macos-x86_64/);
   });
   test('edge-fast: the @fast tests on linux min-major, on 2 shards', async () => {
     const legs = buildFastMatrix(await manifestFor('edge', ['linux-x86_64']), { target: 'linux-x86_64', otp: 'min', shards: 2 }, loadTargets());
@@ -240,8 +239,8 @@ test.describe('matrix', () => {
   });
 
   test('a fast set still refuses a release missing a required target, and a bad shard count', async () => {
-    const m = await manifestFor('release', ['linux-x86_64', 'macos-arm64', 'macos-x86_64']);
-    expect(() => buildFastMatrix(m, { target: 'linux-x86_64', otp: 'min', shards: 2 }, loadTargets())).toThrow(/requires a windows-x86_64/);
+    const m = await manifestFor('release', ['linux-x86_64', 'macos-arm64']);
+    expect(() => buildFastMatrix(m, { target: 'linux-x86_64', otp: 'min', shards: 2 }, loadTargets())).toThrow(/requires a macos-x86_64/);
     const e = await manifestFor('edge', ['linux-x86_64']);
     expect(() => buildFastMatrix(e, { target: 'linux-x86_64', otp: 'min', shards: 0 }, loadTargets())).toThrow(/shards/);
   });
