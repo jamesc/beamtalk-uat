@@ -30,6 +30,9 @@ runner = "macos-15-intel"
 required = ["nightly", "release"]
 ide_required = ["nightly", "release"]
 
+# There is no Windows target: from beamtalk 0.12.0 on Windows is no longer supported or published, so
+# its target, its legs and the two tests that only it ran are gone (owner decision, 2026-12-30, BT-7532).
+
 # The channels that must publish the VS Code extension (beamtalk release.yml attaches the .vsix to a
 # release, and nightly.yml to the nightly since 2026-12-27, BT-7006; edge publishes none). There a missing .vsix fails the editors test;
 # elsewhere it skips, saying so (BT-5723). Narrowing it is weakening.

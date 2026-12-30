@@ -85,7 +85,7 @@ on `PATH` is that major.
    cancel the older run for `edge` and `nightly`, never for a release.
 3. **`gate`** runs one job per leg in `targets.toml`: `linux-x86_64`
    (`ubuntu-24.04`, OTP min and max), `macos-arm64` (`macos-15`, max),
-   `macos-x86_64` (`macos-15-intel`, min). Windows is no longer supported (BT-7532).
+   `macos-x86_64` (`macos-15-intel`, min). Windows is no longer supported (owner decision, 2026-12-30, BT-7532).
    The OTP majors come from the dispatch payload (`otp-support.toml`), so a window
    bump needs no edit here. Each leg installs the bundle from the run's artifact
    and never touches the release again.
@@ -222,7 +222,7 @@ Owner decisions of 2026-12-02 (ADR 0154 § 10 records them):
    `locks`; then J5; then the security tests; then the remaining Layer-1 contracts and adversarial tests.
    The bot applies the bar to every test, so the order is the order they are expected to meet it, not a
    gate the bot enforces.
-3. **Windows** has no targets any more (BT-7532).
+3. **Windows** has no targets any more (owner decision, 2026-12-30, BT-7532).
 4. **Security.** A red `blocking` security test fails the handshake by sha (`lib/security-tie.ts`,
    BT-5433), and an unlisted or missing ID fails `security-results`. The IDs graduate by the 10-night
    count of BT-5433 (not yet the release-candidate rule); the details stay private.
