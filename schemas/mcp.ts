@@ -53,8 +53,20 @@ export type McpTestRun = z.infer<typeof McpTestRun>;
  * and tests of {@link McpTestRun}, and the run's number, its state and how many tests it was started for.
  */
 export const McpKeptTestRun = z
-  .looseObject({ run: z.number().int().positive(), state: z.enum(['running', 'finished', 'stopped', 'failed']), planned: Count })
-  .transform(({ run, state, planned, ...counts }) => ({ run, state, planned, ...McpTestRun.parse(counts) }))
+  .object({
+    duration: z.number().nonnegative(),
+    total: Count,
+    passed: Count,
+    failed: Count,
+    skipped: Count,
+    tests: z.array(McpTestCase),
+    run: z.number().int().positive(),
+    state: z.enum(['running', 'finished', 'stopped', 'failed']),
+    planned: Count,
+  })
+  .strict()
+  .refine((r) => r.total === r.tests.length, { message: 'total must count the tests listed' })
+  .refine((r) => r.passed === r.tests.filter((t) => t.status === 'pass').length, { message: 'passed must count the tests with status "pass"' })
   .refine((r) => r.state !== 'finished' || r.planned === r.total, { message: 'a finished run has ended all tests it was started for' });
 export type McpKeptTestRun = z.infer<typeof McpKeptTestRun>;
 
