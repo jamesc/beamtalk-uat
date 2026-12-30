@@ -344,6 +344,13 @@ test('McpTestRun checks the counts against the tests listed, and is strict', () 
   expect(() => McpTestRun.parse({ ...run, total: 2 })).toThrow(/total must count/);
   expect(() => McpTestRun.parse({ ...run, passed: 0, failed: 1 })).toThrow(/passed must count/);
   expect(() => McpTestRun.parse({ ...run, extra: 1 })).toThrow();
+  // A run that the workspace keeps (0.12.0).
+  const kept = { ...run, run: 1, state: 'finished', planned: 1 };
+  expect(McpTestRun.parse(kept).run).toBe(1);
+  expect(() => McpTestRun.parse({ ...run, run: 1 })).toThrow(/come together/);
+  expect(() => McpTestRun.parse({ ...kept, planned: 2 })).toThrow(/all tests it was started for/);
+  expect(McpTestRun.parse({ ...kept, state: 'running', planned: 2 }).planned).toBe(2);
+  expect(() => McpTestRun.parse({ ...kept, state: 'done' })).toThrow();
   // The silent "nothing ran" answer is valid JSON for the schema; J6 asserts what ran.
   expect(McpTestRun.parse({ duration: 0, total: 0, passed: 0, failed: 0, skipped: 0, tests: [] }).total).toBe(0);
 });

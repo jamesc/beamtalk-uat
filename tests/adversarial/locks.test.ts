@@ -313,7 +313,8 @@ test('build, test and check started together on one project, twice: all succeed,
   }
   await uat.step('the output equals a clean sequential build, test and check of the same sources', async () => {
     const clean = join(uat.env.work, 'clean');
-    for (const f of ['src', 'test', 'native', 'beamtalk.toml']) await cp(join(project, f), join(clean, f), { recursive: true });
+    // README.md too: a build copies a package's README beside its compiled code (BT-7474).
+    for (const f of ['src', 'test', 'native', 'beamtalk.toml', 'README.md']) await cp(join(project, f), join(clean, f), { recursive: true });
     for (const cmd of [['build'], ['test'], ['check']]) {
       const r = await uat.bt(cmd, { cwd: clean, timeoutMs: 150_000 });
       expect(r.code, `${cmd[0]} (sequential)\n${out(r)}`).toBe(0);
