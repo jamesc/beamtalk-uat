@@ -14,8 +14,10 @@
  *  - The candidate image (Linux): `ghcr.io/jamesc/beamtalk-ide@<ide_image digest>` from the
  *    payload, run with `--network host` against the same installed workspace, loopback-only and
  *    without OIDC (`BT_ATTACH_BIND_IP=127.0.0.1`), as docs/deployment/remote-liveview-ide.md says.
- *  - The browser: Playwright drives the page. {@link IdePage} only LOCATES things and reads what a
- *    user sees; every expectation is in the test.
+ *  - The browser: Playwright drives the page. {@link openStart} opens the start page and finds out
+ *    which screens the IDE has: the new ones ({@link NextIdePage}, from 0.12 on) or only the old ones
+ *    ({@link IdePage}, up to 0.11.x). Both only LOCATE things and read what a user sees; every
+ *    expectation of what the IDE shows is in the test.
  *
  * A channel that publishes no IDE archive or image (edge), or a selector run, which has no image, has nothing
  * to test: the locate functions say so and the test skips with that reason, never passing vacuously.
@@ -34,6 +36,7 @@ import { artifactDir } from './install.ts';
 import { sleep, type Proc } from './proc.ts';
 import { isIdeArchive, parseIdeArchiveName } from './resolve.ts';
 import { extractArchive } from './toolchain.ts';
+import { releasedSince } from './version.ts';
 
 export { isIdeArchive, parseIdeArchiveName };
 
@@ -295,39 +298,139 @@ export async function launchBrowser(): Promise<Browser> {
   return executablePath ? chromium.launch({ executablePath }) : chromium.launch({ channel: 'chrome' });
 }
 
+/** The first release whose start page is the new screens (BT-7339, ADR 0169 of jamesc/beamtalk). */
+const NEW_START_SINCE = '0.12.0';
+
+/** Where the start page of an IDE with the new screens leads. */
+const NEW_START = '/next';
+
 /**
- * The IDE page, as a user sees it. Locators prefer roles, labels and titles; the few ids used are
- * the editors' own (the CodeMirror hosts), which have no accessible name.
+ * Which screens an IDE has, by what it says itself: the address its start page led to, and the
+ * release it reports. The new start page decides. Without it the IDE must be of a release from
+ * before there was one: from 0.12 on a missing new start page is a defect, never a reason to
+ * drive the old screens (BT-7459).
+ */
+export function screensOf(startPath: string, version: string): 'new' | 'old' {
+  if (startPath === NEW_START) return 'new';
+  if (releasedSince(version, NEW_START_SINCE)) {
+    throw new Error(`the IDE of ${version} opens at ${startPath}, not at its new start page ${NEW_START}`);
+  }
+  return 'old';
+}
+
+/** The release that the IDE at `url` reports on `/readiness`: that of the workspace it is attached to. */
+async function reportedVersion(tab: Page, url: string): Promise<string> {
+  const r = await tab.request.get(new URL('/readiness', url).href);
+  const body = await r.text();
+  if (!r.ok()) throw new Error(`the IDE's /readiness answered ${r.status()}: ${body}`);
+  const version = (JSON.parse(body) as { version?: { runtime_version?: unknown } }).version?.runtime_version;
+  if (typeof version !== 'string') throw new Error(`the IDE's /readiness names no runtime_version: ${body}`);
+  return version;
+}
+
+/** Go to `url` and wait until LiveView marks its root: before the socket joins nothing on the page is live. */
+async function gotoLive(tab: Page, url: string, timeoutMs: number): Promise<void> {
+  await tab.goto(url);
+  await tab.locator('[data-phx-main].phx-connected').waitFor({ timeout: timeoutMs });
+}
+
+/** Open the IDE's start page in `tab`, as a user does, and return the screens it has. */
+export async function openStart(tab: Page, url: string, timeoutMs = 30_000): Promise<IdePage | NextIdePage> {
+  await gotoLive(tab, url, timeoutMs);
+  const path = new URL(tab.url()).pathname;
+  // Only an IDE that did not lead to the new start page has to say how old it is.
+  const version = path === NEW_START ? '' : await reportedVersion(tab, url);
+  return screensOf(path, version) === 'new' ? new NextIdePage(tab) : new IdePage(tab);
+}
+
+/** Replace an editor's whole text, as a user selecting all and typing over it. */
+async function typeOver(tab: Page, editor: Locator, source: string): Promise<void> {
+  await editor.click();
+  await tab.keyboard.press('ControlOrMeta+a');
+  // insertText, not type: the editor's auto-indent and bracket closing would rewrite keystrokes.
+  await tab.keyboard.insertText(source);
+}
+
+/**
+ * The IDE's new screens (the start page from 0.12 on), as a user sees them. The same operations
+ * as {@link IdePage} under the same names, so that the test asks both for the same things.
+ */
+export class NextIdePage {
+  constructor(readonly page: Page) {}
+
+  /** Open the start page. */
+  async open(url: string, timeoutMs = 30_000): Promise<void> {
+    await gotoLive(this.page, url, timeoutMs);
+  }
+
+  /** Run `expr` in the Workspace panel and return the result as displayed (an error's text, if it failed). */
+  async evalInRepl(expr: string, timeoutMs = 30_000): Promise<string> {
+    const panel = this.page.getByRole('region', { name: 'Workspace', exact: true });
+    const box = panel.getByRole('textbox', { name: /^Code to run\b/ });
+    // The server empties the box after a run: what is typed before that would be lost.
+    await box.locator('.cm-placeholder').waitFor({ timeout: timeoutMs });
+    const entries = panel.getByRole('log').locator('.entry');
+    const before = await entries.count();
+    await box.click();
+    await this.page.keyboard.insertText(expr);
+    // The box's own "Control-Enter runs": Enter alone would first take an offered completion.
+    await this.page.keyboard.press('Control+Enter');
+    const result = entries.nth(before).locator('.value, .bad').first();
+    await result.waitFor({ timeout: timeoutMs });
+    return (await result.innerText()).replace(/^\s*→\s*/, '').trim();
+  }
+
+  /** Show the classes: the Code view, where the project's package is open. */
+  async showProjectClasses(): Promise<void> {
+    await this.page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Code', exact: true }).click();
+  }
+
+  /** A class in the list, in the group of the project's own package (`j7app`), not of another one or *Recent*. */
+  classEntry(name: string): Locator {
+    return this.page
+      .getByRole('navigation', { name: 'Classes' })
+      .locator('.group')
+      .filter({ has: this.page.getByRole('link', { name: /^Package j7app\b/ }) })
+      .getByRole('link', { name, exact: true });
+  }
+
+  /** Open `cls`'s method `selector` on `side` and edit it; returns the editor's text box. */
+  async openMethod(cls: string, side: 'instance' | 'class', selector: string): Promise<Locator> {
+    await this.classEntry(cls).click();
+    const main = this.page.getByRole('main');
+    await main.getByRole('heading', { level: 1, name: cls, exact: true }).waitFor();
+    const name = side === 'class' ? `class ${selector}` : selector;
+    await main.getByRole('link', { name, exact: true, expanded: false }).click();
+    await main.getByRole('link', { name, exact: true, expanded: true }).waitFor();
+    const method = main.locator('#open-method');
+    await method.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = method.getByRole('textbox');
+    await editor.waitFor();
+    return editor;
+  }
+
+  /** Replace the method editor's whole text. */
+  async replaceSource(editor: Locator, source: string): Promise<void> {
+    await typeOver(this.page, editor, source);
+  }
+
+  /** The editor's Accept button (⌘S), which compiles the method into the workspace. */
+  async compile(): Promise<void> {
+    await this.page.locator('#open-method').getByRole('button', { name: /^Accept\b/ }).click();
+  }
+}
+
+/**
+ * The IDE's old screens, which are all that an IDE up to 0.11.x starts with, as a user sees them.
+ * Locators prefer roles, labels and titles; the few ids used are the editors' own (the CodeMirror
+ * hosts), which have no accessible name.
  */
 export class IdePage {
   constructor(readonly page: Page) {}
 
-  /**
-   * Open the IDE's old screens, which this class drives. Since BT-7339 they are at `/classic` and
-   * the start page shows the new ones; up to 0.11.x there is no `/classic` and they are at `/`.
-   */
+  /** Open the start page. */
   async open(url: string, timeoutMs = 30_000): Promise<void> {
-    const r = await this.page.goto(new URL('/classic', url).href);
-    if (r?.status() === 404) await this.page.goto(url);
-    // LiveView marks its root once the socket joins: before that nothing on the page is live.
-    await this.page.locator('[data-phx-main].phx-connected').waitFor({ timeout: timeoutMs });
-  }
-
-  /**
-   * Open the start page as a user does. True when it is the new one (BT-7339), false for an IDE
-   * without `/classic` (up to 0.11.x), whose start page is what {@link open} opens.
-   */
-  async openStart(url: string, timeoutMs = 30_000): Promise<boolean> {
-    const classic = await this.page.request.get(new URL('/classic', url).href);
-    if (classic.status() === 404) return false;
-    await this.page.goto(url);
-    await this.page.locator('[data-phx-main].phx-connected').waitFor({ timeout: timeoutMs });
-    return true;
-  }
-
-  /** A class in the start page's list; one that was opened stands under *Recent*, above it, too. */
-  startClass(name: string): Locator {
-    return this.page.getByRole('navigation', { name: 'Classes' }).getByRole('link', { name, exact: true }).last();
+    await gotoLive(this.page, url, timeoutMs);
   }
 
   /** The header's attach status, e.g. `attached beamtalk_workspace_<id>@localhost · ...`. */
@@ -373,10 +476,7 @@ export class IdePage {
 
   /** Replace the method editor's whole text, as a user selecting all and typing over it. */
   async replaceSource(editor: Locator, source: string): Promise<void> {
-    await editor.click();
-    await this.page.keyboard.press('ControlOrMeta+a');
-    // insertText, not type: the editor's auto-indent and bracket closing would rewrite keystrokes.
-    await this.page.keyboard.insertText(source);
+    await typeOver(this.page, editor, source);
   }
 
   /** The editor's Compile button (⌘S). */
