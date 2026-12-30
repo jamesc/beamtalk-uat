@@ -9,10 +9,14 @@
 //    project and starts its workspace (`beamtalk run .`, which loads the project's classes, as
 //    the CLI's own hint says); the archive's documented `bin/server <workspace-id>` attaches to
 //    it, zero-config, on loopback.
-//  - Playwright, as a user: the page loads and says it is attached to that workspace; an
-//    expression evaluates in the IDE's REPL; the System Browser lists the project's class;
-//    a method edited and compiled in the IDE is what the workspace runs, checked through the CLI
+//  - Playwright, as a user: the page loads and is attached to that workspace; an expression
+//    evaluates in the IDE; its list of classes has the project's class; a method edited and
+//    compiled in the IDE is what the workspace runs, checked through the CLI
 //    (`beamtalk run --workspace <id> Greeter run`), not through the IDE that made the change.
+//  - Two sets of screens (BT-7459): an IDE whose start page is the new one (from 0.12 on) is driven
+//    there and nowhere else; an IDE up to 0.11.x has the REPL tab and the System Browser, which the
+//    tests' names still say (graduation counts by name). The IDE itself says which it is
+//    (`openStart`), and one of 0.12 or later without the new start page is RED.
 //  - Linux, a nightly (since 2026-12-27, BT-7006) or a release candidate: the same journey with the CANDIDATE image
 //    `ghcr.io/jamesc/beamtalk-ide@<ide_image digest>` (ghcr is public: no secret) run with
 //    `--network host` against the installed workspace, loopback-only and without OIDC.
@@ -42,6 +46,8 @@ import {
   locateIde,
   metadataNamesNode,
   locateIdeImage,
+  NextIdePage,
+  openStart,
   startIdeImage,
   startIdeServer,
   workspaceCookieFile,
@@ -146,38 +152,53 @@ async function stopWorkspace(uat: Uat, ws: Workspace) {
   return { stop, left: await remainingWorkspaceProcs(uat, 15, [ws.id]) };
 }
 
-/**
- * Open the IDE's start page at `ide.url`, then its old screens; check that these are attached to
- * `ws`, that eval round-trips, and that the System Browser shows the project's class. Returns the
- * page for the edit steps.
- */
-async function openAttached(uat: Uat, browser: Browser, ide: RunningIde, ws: Workspace): Promise<IdePage> {
-  const page = new IdePage(await browser.newPage({ viewport: { width: 1600, height: 1000 } }));
+/** Open the IDE's start page in a new tab of `browser` and say in the report which screens it has. */
+async function openIde(browser: Browser, ide: RunningIde): Promise<IdePage | NextIdePage> {
+  const page = await openStart(await browser.newPage({ viewport: { width: 1600, height: 1000 } }), ide.url);
+  const screens = page instanceof NextIdePage ? 'the new ones, from the start page on' : 'the old ones: this IDE has no new start page (up to 0.11.x)';
+  test.info().annotations.push({ type: 'ide-screens', description: screens });
+  return page;
+}
 
-  await uat.step('the start page is live and shows the project\'s class', async () => {
-    if (!(await page.openStart(ide.url))) {
-      test.info().annotations.push({ type: 'ide-start', description: 'not checked: this IDE has no new start page (up to 0.11.x)' });
-      return;
-    }
+/** The page is attached to `ws`, and not to another workspace. */
+async function expectAttached(page: IdePage | NextIdePage, ws: Workspace): Promise<void> {
+  if (page instanceof NextIdePage) {
+    // The new screens don't write the node's name anywhere, so the node that evaluates says it.
+    expect(await page.evalInRepl('(Erlang erlang) node'), 'the node that evaluates what is run in the IDE')
+      .toMatch(new RegExp(`^#'beamtalk_workspace_${ws.id}@[^']+'$`));
+    return;
+  }
+  await expect(page.attachStatus()).toContainText(`beamtalk_workspace_${ws.id}@`);
+}
+
+/**
+ * Open the IDE's start page at `ide.url`; check that it is attached to `ws`, that eval
+ * round-trips, and that the project's classes are listed. Returns the page for the edit steps.
+ */
+async function openAttached(uat: Uat, browser: Browser, ide: RunningIde, ws: Workspace): Promise<IdePage | NextIdePage> {
+  const page = await uat.step('the start page is live and shows the project\'s class', async () => {
+    const page = await openIde(browser, ide);
+    if (!(page instanceof NextIdePage)) return page;
     await expect(page.page, 'the start page is the new one').toHaveURL(/\/next$/);
-    await page.startClass('Greeter').click();
+    await page.classEntry('Greeter').click();
     await expect(page.page.getByRole('heading', { level: 1, name: 'Greeter' })).toBeVisible();
     // The method's name comes from the workspace, so the page is attached and not only drawn.
     await expect(page.page.getByRole('main').getByText('greeting', { exact: true })).toBeVisible();
+    return page;
   });
 
   await uat.step('the page loads and is attached to the workspace', async () => {
     await page.open(ide.url);
     await expect(page.page).toHaveTitle(/Beamtalk/);
-    await expect(page.attachStatus()).toContainText(`beamtalk_workspace_${ws.id}@`);
+    await expectAttached(page, ws);
   });
 
-  await uat.step('eval round-trips: an expression and the project\'s class evaluate in the IDE\'s REPL', async () => {
+  await uat.step('eval round-trips: an expression and the project\'s class evaluate in the IDE', async () => {
     expect(await page.evalInRepl('123456 + 654321')).toBe('777777');
     expect(await page.evalInRepl('Greeter new greeting'), 'the IDE evaluates in the project\'s workspace').toBe('"j7-before"');
   });
 
-  await uat.step('the System Browser shows the project\'s class', async () => {
+  await uat.step('the IDE lists the project\'s classes', async () => {
     await page.showProjectClasses();
     await expect(page.classEntry('Greeter')).toBeVisible();
     await expect(page.classEntry('Main'), 'the scaffolded entry point is a project class too').toBeVisible();
@@ -186,7 +207,7 @@ async function openAttached(uat: Uat, browser: Browser, ide: RunningIde, ws: Wor
 }
 
 /** The instance-method journey; the archive and image tests share it. */
-async function editInstanceMethod(uat: Uat, page: IdePage, ws: Workspace): Promise<void> {
+async function editInstanceMethod(uat: Uat, page: IdePage | NextIdePage, ws: Workspace): Promise<void> {
   await uat.step('edit Greeter>>greeting in the IDE and compile it', async () => {
     const editor = await page.openMethod('Greeter', 'instance', 'greeting');
     await expect(editor, 'the method editor shows the method\'s source').toContainText('"j7-before"');
@@ -260,11 +281,12 @@ test('J7: a class-side method edited and compiled in the published IDE is live o
     await untilNodeRecorded(uat, ws);
     ide = await uat.step('bin/server <workspace-id> serves the IDE on localhost', () => startIdeServer(uat, install, ws.id), { timeoutMs: 120_000 });
     browser = await uat.step('launch the browser', () => launchBrowser());
-    const page = new IdePage(await browser.newPage({ viewport: { width: 1600, height: 1000 } }));
-    await uat.step('the page loads and is attached to the workspace', async () => {
-      await page.open(ide!.url);
-      await expect(page.attachStatus()).toContainText(`beamtalk_workspace_${ws.id}@`);
+    const tabs = browser;
+    const page = await uat.step('the page loads and is attached to the workspace', async () => {
+      const page = await openIde(tabs, ide!);
+      await expectAttached(page, ws);
       await page.showProjectClasses();
+      return page;
     });
 
     await uat.step('edit Greeter class>>motto in the IDE and compile it', async () => {

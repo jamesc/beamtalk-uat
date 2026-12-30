@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
-import { candidateImageRef, ideImageEnvLines, ideRootIn, installIde, locateIde, locateIdeImage, parseIdeArchiveName, workspaceNodeFromStatus } from '../../lib/ide.ts';
+import { candidateImageRef, ideImageEnvLines, ideRootIn, installIde, locateIde, locateIdeImage, parseIdeArchiveName, screensOf, workspaceNodeFromStatus } from '../../lib/ide.ts';
 import { inputFromEvent, isIdeArchive, ReleaseIntegrityError, resolve } from '../../lib/resolve.ts';
 import { ArtifactPayload, Manifest } from '../../schemas/index.ts';
 import { bundleSet, FakeSource, payloadFor, sha } from './fake-source.ts';
@@ -232,4 +232,24 @@ test('the IDE image gets the test\'s private epmd port, and no epmd variable on 
   expect(ideImageEnvLines({ ...base, epmdPort: '43210' })).toContain('ERL_EPMD_PORT=43210');
   expect(ideImageEnvLines(base).some((l) => l.startsWith('ERL_EPMD_PORT'))).toBe(false);
   expect(ideImageEnvLines(base)).toEqual(expect.arrayContaining(['BT_WORKSPACE_NODE=beamtalk_workspace_abc@localhost', 'BT_WORKSPACE_COOKIE=c']));
+});
+
+test.describe('which screens an IDE has (BT-7459)', () => {
+  test('the new start page decides, whatever version is reported', () => {
+    expect(screensOf('/next', '0.12.0')).toBe('new');
+    expect(screensOf('/next', '')).toBe('new');
+  });
+
+  test('without it, only an IDE from before 0.12 has the old screens', () => {
+    expect(screensOf('/', '0.11.2')).toBe('old');
+    expect(screensOf('/', '0.11.10')).toBe('old');
+  });
+
+  test('an IDE of 0.12 or later without the new start page is an error, never the old way', () => {
+    for (const v of ['0.12.0', '0.12.0-nightly+1eaf230', '0.13.1', '1.0.0']) {
+      expect(() => screensOf('/', v), v).toThrow(/not at its new start page \/next/);
+      expect(() => screensOf('/classic', v), v).toThrow(/not at its new start page \/next/);
+    }
+    expect(() => screensOf('/', 'unknown')).toThrow(/cannot read a version/);
+  });
 });
