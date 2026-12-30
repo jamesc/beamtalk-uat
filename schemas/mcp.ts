@@ -54,12 +54,7 @@ export type McpTestRun = z.infer<typeof McpTestRun>;
  */
 export const McpKeptTestRun = z
   .object({
-    duration: z.number().nonnegative(),
-    total: Count,
-    passed: Count,
-    failed: Count,
-    skipped: Count,
-    tests: z.array(McpTestCase),
+    ...McpTestRun.shape,
     run: z.number().int().positive(),
     state: z.enum(['running', 'finished', 'stopped', 'failed']),
     planned: Count,
