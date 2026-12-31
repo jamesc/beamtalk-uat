@@ -70,6 +70,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # BT-5718: the linked issues' states. Without it a test that links an issue is held back.
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          # BT-7559: a test may link the number of a private security issue; read only.
+          SECURITY_ISSUES_TOKEN: ${{ secrets.SECURITY_ISSUES_TOKEN }}
         # `shell: bash` adds pipefail: a crash in graduate.ts must not hide behind tee.
         shell: bash
         run: npx tsx scripts/governance/graduate.ts --body "$RUNNER_TEMP/graduation-body.md" ${{ inputs.dry_run && '--dry-run' || '' }} | tee graduation.log

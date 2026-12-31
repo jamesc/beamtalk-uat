@@ -31,6 +31,12 @@
 #   CLAUDE_CODE_OAUTH_TOKEN  already used by claude-review.yml; the analysis step uses it too.
 #   DOWNSTREAM_TOKEN         optional: a token with issues: write on the package repositories
 #                            of `downstream` reds. Missing => the BT Bug says so.
+#   ISSUES_TOKEN             BT-7559, used once .github/issue-tracker.json says `github`: a
+#                            fine-grained token with Issues: Read and write on jamesc/beamtalk
+#                            only, where the product's Bugs are filed then.
+#   SECURITY_ISSUES_TOKEN    the same on jamesc/beamtalk-uat-security only: a security red is
+#                            filed nowhere else. Then a red without a token for its place is an
+#                            error, and this workflow is red.
 # Either missing => that part is skipped with a notice (without the Linear key the job is a
 # dry run). They are exposed to single steps of the `triage` job and ONLY when this workflow
 # runs for uat's own `main` (a Gate run is never started by a PR or a fork, and the job
@@ -159,10 +165,12 @@ jobs:
           # triageNeedsProvenance): a Gate run's only on its records.
           echo "WORKFLOW=$workflow" >> "$GITHUB_ENV"
 
-      - name: File the reds (Linear)
+      - name: File the reds (Linear, or GitHub issues by .github/issue-tracker.json)
         id: triage
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          ISSUES_TOKEN: ${{ secrets.ISSUES_TOKEN }}
+          SECURITY_ISSUES_TOKEN: ${{ secrets.SECURITY_ISSUES_TOKEN }}
           DOWNSTREAM_TOKEN: ${{ secrets.DOWNSTREAM_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRY: ${{ inputs.dry_run == true && '--dry-run' || '' }}
@@ -287,9 +295,10 @@ jobs:
         with:
           name: analysis-notes
           path: analysis-notes
-      - name: Post (Linear, or this repo for a harness Bug)
+      - name: Post (on the Bug, or this repo for a harness Bug)
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          ISSUES_TOKEN: ${{ secrets.ISSUES_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx tsx scripts/triage/run.ts --post-analysis analysis-notes/analysis.json --input analysis-in/analysis-input.json --run-id "$RUN_ID"
 
@@ -361,7 +370,7 @@ jobs:
             sleep $((try * 3))
           done
           [ "$pushed" = true ] || { echo "::error::could not push $branch after 5 tries"; exit 1; }
-          body="Triage filed Linear Bugs for incubating tests; this links them from targets.toml (\`issues = [...]\`). It adds links only. A red incubating test never fails the gate."
+          body="Triage filed Bugs for incubating tests; this links them from targets.toml (\`issues = [...]\`). It adds links only. A red incubating test never fails the gate."
           if gh pr view "$branch" --json state --jq .state 2>/dev/null | grep -q OPEN; then
             gh pr edit "$branch" --body "$body"
           else

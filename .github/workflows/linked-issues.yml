@@ -5,7 +5,7 @@
 # ==========================================================
 # An `incubating` test may stay out of the gate because of a filed Bug only while that Bug
 # exists and is open. This checks every incubating entry of targets.toml that links issues
-# (`issues = ["BT-n"]`), by the rule in scripts/governance/linked-issues.ts (BT-5736): every
+# (`issues = ["BT-n"]`, or on GitHub `owner/repo#n`: BT-7559), by the rule in scripts/governance/linked-issues.ts (BT-5736): every
 # linked issue must exist; a Duplicate or Canceled link fails; an open link holds; a Done link
 # holds only while the test was green on every leg it ran in the latest completed nightly Gate
 # run, read from that run's `gate-result-*` artifacts with this workflow's own token
@@ -57,6 +57,8 @@ jobs:
       - name: Every incubating test's linked issues hold (open, or Done and green in the latest nightly)
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          # BT-7559: a test may link the number of a private security issue; read only.
+          SECURITY_ISSUES_TOKEN: ${{ secrets.SECURITY_ISSUES_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx tsx scripts/governance/check-linked-issues.ts
       # BT-5718 (owner decision 2026-12-02): an incubating test with no open linked issue for more than
@@ -65,6 +67,8 @@ jobs:
       - name: No incubating test is over the 14-day ceiling, and every red one links an open issue
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          # BT-7559: a test may link the number of a private security issue; read only.
+          SECURITY_ISSUES_TOKEN: ${{ secrets.SECURITY_ISSUES_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx tsx scripts/governance/check-incubation.ts
 
