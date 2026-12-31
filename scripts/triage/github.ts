@@ -77,21 +77,31 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
   const sleep = o.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   if (!githubRef(`${repo}#1`)) throw new Error(`not a repository: ${JSON.stringify(repo)}`);
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  /** The login of the token's own account; undefined for a workflow's or an App's token, which have none. */
-  let self: Promise<string | undefined> | undefined;
-  const ownLogin = (): Promise<string | undefined> =>
-    (self ??= fetchImpl('https://api.github.com/user', { headers: headersFor(token) })
-      .then(async (r) => (r.ok ? ((await r.json()) as { login?: string }).login : undefined))
-      .catch(() => undefined));
+  const tokenOf = (inRepo: string): string | undefined => (same(inRepo, repo) ? token : o.tokenFor?.(inRepo));
+  /** The login of the account each token belongs to; undefined for a workflow's or an App's token, which have none. */
+  const logins = new Map<string, Promise<string | undefined>>();
+  const ownLogin = (auth: string | undefined): Promise<string | undefined> => {
+    if (!auth) return Promise.resolve(undefined);
+    if (!logins.has(auth)) {
+      logins.set(
+        auth,
+        fetchImpl('https://api.github.com/user', { headers: headersFor(auth) })
+          .then(async (r) => (r.ok ? ((await r.json()) as { login?: string }).login : undefined))
+          .catch(() => undefined),
+      );
+    }
+    return logins.get(auth)!;
+  };
   const byPerson = (a: Author): boolean => a.user?.type !== 'Bot' && (a.author_association === 'OWNER' || a.author_association === 'COLLABORATOR');
-  const trusted = async (a: Author): Promise<boolean> =>
-    !!o.trustAll || byPerson(a) || (a.user?.type === 'Bot' && a.user.login === WORKFLOW_BOT) || (!!a.user && a.user.login === (await ownLogin()));
+  /** `inRepo` is where the words stand: our own account there is that of the token we use there. */
+  const trusted = async (a: Author, inRepo = repo): Promise<boolean> =>
+    !!o.trustAll || byPerson(a) || (a.user?.type === 'Bot' && a.user.login === WORKFLOW_BOT) || (!!a.user && a.user.login === (await ownLogin(tokenOf(inRepo))));
   /** A person's own words: not a comment of ours that a person's token posted. */
   const said = (c: TimelineRow): boolean => (byPerson(c) || !!o.trustAll) && !/uat-(?:run|analysis|related)-/.test(c.body ?? '');
   let wrote = false;
 
   async function request(inRepo: string, path: string, init: RequestInit = {}): Promise<Response> {
-    const auth = same(inRepo, repo) ? token : o.tokenFor?.(inRepo);
+    const auth = tokenOf(inRepo);
     const write = init.method !== undefined && init.method !== 'GET';
     if (write && !auth) throw new Error(`no token to write to ${inRepo}`);
     if (write) {
@@ -179,7 +189,7 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
       // The area `docs` of Linear is the label `documentation` on GitHub.
       const labels = names.includes('documentation') && !names.includes('docs') ? [...names, 'docs'] : names;
       const closed = row.state === 'closed';
-      const fromStranger = !(await trusted(row));
+      const fromStranger = !(await trusted(row, at.repo));
       // Its author may close an issue as completed: from a stranger that is no word on a fix.
       const byStranger = closed && fromStranger && !!row.user && row.closed_by?.login === row.user.login;
       const stateType = !closed ? 'unstarted' : byStranger || row.state_reason === 'not_planned' ? 'canceled' : row.state_reason === 'duplicate' ? 'duplicate' : 'completed';
@@ -187,7 +197,7 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
       const id = movedTo(row, identifier);
       const secret = isSecret(place(id).repo);
       // A stranger can write a run's token into their text, so it is not handed on.
-      const issue: LinearIssue = { id, identifier: id, url: row.html_url, description: fromStranger ? '' : (row.body ?? ''), labels, stateType, completedAt: closed && !secret ? (row.closed_at ?? null) : null };
+      const issue: LinearIssue = { id, identifier: id, url: row.html_url, description: fromStranger || secret ? '' : (row.body ?? ''), labels, stateType, completedAt: closed && !secret ? (row.closed_at ?? null) : null };
       return { issue, stateType, stateName, duplicateOf: stateType === 'duplicate' && !secret ? await originalOf(place(id)) : null };
     },
     // Where the fix of a closed issue is: the commit or the merged PR that closed it since it was
@@ -204,7 +214,7 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
         if (e.event === 'reopened') {
           commits = [];
           reopened = e.created_at ?? '';
-        }        else if (e.event === 'commented') {
+        } else if (e.event === 'commented') {
           if (e.body && said(e)) comments.push({ at: e.created_at ?? '', body: e.body });
         } else if (e.event === 'closed' && e.commit_id) {
           const m = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/commits\//.exec(e.commit_url ?? '');
@@ -213,7 +223,7 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
           const pr = e.source?.issue;
           const from = pr?.repository?.full_name;
           // `author_association` is that of the PR's own repository, so only ours count.
-          if (!pr?.pull_request?.merged_at || !from || !parseIssueRef(`${from}#1`) || !(await trusted(pr))) continue;
+          if (!pr?.pull_request?.merged_at || !from || !parseIssueRef(`${from}#1`) || !(await trusted(pr, from))) continue;
           // A mention is no fix: the PR has to say that it closes this issue.
           if ([...(pr.body ?? '').matchAll(closes)].some((m) => same(m[1] ?? m[2] ?? from, at.repo))) prs.push({ merged: pr.pull_request.merged_at, url: `https://github.com/${from}/pull/${pr.number}` });
         }
@@ -237,7 +247,7 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
     },
     async hasComment(id, t) {
       const at = place(id);
-      for await (const c of entries<Author & { body?: string }>(at.repo, `/issues/${at.number}/comments`)) if (c.body?.includes(t) && (await trusted(c))) return true;
+      for await (const c of entries<Author & { body?: string }>(at.repo, `/issues/${at.number}/comments`)) if (c.body?.includes(t) && (await trusted(c, at.repo))) return true;
       return false;
     },
     async addComment(id, body) {

@@ -264,14 +264,15 @@ test('nothing of a private security issue reaches a tracker that writes in publi
   const routes = {
     [`GET ${REPO}/issues/9`]: issue(9, { state: 'closed', state_reason: 'duplicate' }),
     [`GET ${REPO}/issues/9/timeline`]: [{ event: 'commented', body: `Duplicate of ${sec}#5`, ...OWNER }],
-    [`GET ${sec}/issues/5`]: issue(5, { state: 'closed', state_reason: 'completed', closed_at: '2026-12-01T00:00:00Z' }, sec),
+    [`GET ${sec}/issues/5`]: issue(5, { state: 'closed', state_reason: 'completed', closed_at: '2026-12-01T00:00:00Z', body: 'the exploit' }, sec),
     [`GET ${sec}/issues/5/timeline`]: [{ event: 'commented', body: 'fixed in abcdef1234', created_at: '2026-12-01T00:00:00Z', ...OWNER }],
   };
   const { t } = tracker(routes);
   expect((await t.getIssue!(`${REPO}#9`))!.duplicateOf).toBeNull();
-  expect((await t.getIssue!(`${sec}#5`))!.issue.completedAt).toBeNull();
+  expect(JSON.stringify(await t.getIssue!(`${sec}#5`))).not.toMatch(/the exploit|2026-12-01/);
   expect(await t.fixEvidence!(`${sec}#5`)).toEqual({ links: [], comments: [] });
   const own = tracker(routes, { privateOnly: true }, sec).t;
+  expect((await own.getIssue!(`${sec}#5`))!.issue.description).toBe('the exploit');
   expect((await own.fixEvidence!(`${sec}#5`)).comments).toEqual(['fixed in abcdef1234']);
 });
 
@@ -290,4 +291,15 @@ test('more open issues than are searched is an error, not "none"; a crafted repo
 test('at linear everybody counts, as before: a package issue is found again whatever our account is there', async () => {
   const { t } = tracker({ [`GET ${REPO}/issues`]: [issue(1, { body: 'uat-fp-1', ...STRANGER })] }, { trustAll: true });
   expect((await t.findOpenByToken('uat-fp-1'))?.identifier).toBe(`${REPO}#1`);
+});
+
+test("our own account in another repository is that of the token used there", async () => {
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    const auth = (init.headers as Record<string, string>).authorization;
+    if (url.endsWith('/user')) return new Response(JSON.stringify({ login: auth === 'Bearer other' ? 'there' : 'here' }));
+    return new Response(JSON.stringify(issue(1, { body: 'text', user: { login: 'there', type: 'User' }, author_association: 'NONE' }, 'jamesc/willow')));
+  }) as typeof fetch;
+  const read = async (tokenFor: () => string) => (await githubTracker(REPO, 'tok', { fetchImpl, tokenFor }).getIssue!('jamesc/willow#1'))!.issue.description;
+  expect(await read(() => 'other')).toBe('text');
+  expect(await read(() => 'tok')).toBe('');
 });
