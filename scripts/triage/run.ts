@@ -36,6 +36,7 @@ import {
   uniqueByFingerprint,
   type JobRow,
   type Leg,
+  type LinearClient,
   type Outcome,
   type Red,
   type RunContext,
@@ -114,7 +115,7 @@ async function main(): Promise<void> {
     }
     for (const d of v.dropped) console.log(`::warning title=triage analysis::not posted: ${d.reason}`);
     const notes = v.notes.map((n) => ({ fingerprint: n.fingerprint, text: `Suggested class: \`${n.class}\` (advice only)\n\n${n.note}` }));
-    for (const r of await postAnalyses([linearClient(key), ...(process.env.GH_TOKEN ? [githubTracker(process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat', process.env.GH_TOKEN)] : [])], notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
+    for (const r of await postAnalyses([linearClient(key), ...(process.env.GH_TOKEN ? [githubTracker(process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat', process.env.GH_TOKEN, { trustAll: true })] : [])], notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
     return;
   }
 
@@ -180,13 +181,16 @@ async function main(): Promise<void> {
 
   const ghToken = process.env.GH_TOKEN;
   const actions = planTriage(flagged, ctx);
+  const trackers = new Map<string, LinearClient>();
   const outcomes = await executeTriage(
     actions,
     ctx,
     key ? linearClient(key) : offlineTracker(),
     (r) => {
       const token = r === repo ? ghToken : process.env.DOWNSTREAM_TOKEN;
-      return token ? githubTracker(r, token) : null;
+      // One tracker per repository for the whole run: it keeps two writes a second apart.
+      if (token && !trackers.has(r)) trackers.set(r, githubTracker(r, token, { trustAll: true }));
+      return trackers.get(r) ?? null;
     },
     { dryRun: dry },
   );

@@ -390,15 +390,17 @@ export interface NewIssue {
   description: string;
   labels: string[];
   priority: number;
+  /** GitHub's issue type (`Bug`), where the repository has types (BT-7559). */
+  type?: string;
 }
 export interface LinearClient {
   /** The OPEN `BT` issue whose description carries `token`, if any (Done, Canceled and Duplicate are closed). */
   findOpenByToken(token: string): Promise<LinearIssue | null>;
-  /** One issue by identifier (`BT-123`), or null when it does not exist. Linear only (BT-5449). */
+  /** One issue by identifier (`BT-123`, `owner/repo#123`), or null when it does not exist (BT-5449). */
   getIssue?(identifier: string): Promise<IssueState | null>;
   /**
    * Where a closed issue's fix is recorded (BT-5599): its attachment URLs (a GitHub PR) and
-   * its comment bodies, newest first. Linear only.
+   * its comment bodies, newest first. On GitHub (BT-7559) only what people who may write there left.
    */
   fixEvidence?(identifier: string): Promise<FixEvidence>;
   createIssue(issue: NewIssue): Promise<LinearIssue>;
