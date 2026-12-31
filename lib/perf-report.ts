@@ -281,7 +281,7 @@ export function buildPerfReport(inputs: PerfLegInput[], targets: TargetsFile, th
     .map(({ target, record: r }) =>
       `| ${target} | ${md(r.benchmark)} | ${fmt(r.candidate.p50)} | ${fmt(r.candidate.p75)} | ${fmt(r.candidate.p95)} | ${r.baseline ? `${fmt(r.baseline.p50)} (${md(r.baseline.version)})` : `– (${md(r.baselineNote ?? 'none')})`} | ${r.ratio === null ? '–' : r.ratio.toFixed(3)} | ${r.gate.limit === undefined ? '–' : r.gate.limit} | ${state(r)} |`,
     );
-  const legParts = legs.map(renderLeg);
+  const legParts = legs.map((l) => renderLeg(l));
   const summary = [
     `## User-level perf: ${verdict.toUpperCase()}${complete ? '' : ' (incomplete: a leg reported nothing or reported errors)'}`,
     '',

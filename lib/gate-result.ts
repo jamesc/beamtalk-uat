@@ -165,11 +165,31 @@ export function evaluateLeg(
 }
 
 /**
+ * How a leg's job ends (BT-7553). `superseded` when its only reds that count are blocking tests
+ * classed `superseded`: the test proved, from the published sha256 and bytes, that the rolling
+ * release was replaced while it ran (lib/install.ts `supersededReason`). The job then ends without
+ * failing, as a run whose release is replaced while resolving does. Everything else is the leg's
+ * verdict: any other blocking red (`infra` too, which triage.yml re-runs), a blocking test that did
+ * not run, an unlisted test, a report error or a global timeout fails it, and so does any red on a
+ * channel that is not rolling. The leg's data does not change (`verdict` stays `fail`, the test
+ * stays in `blocking_failures`), so the run's result is `inconclusive`, never `success`, and it is
+ * no green night for graduation.
+ */
+export function legEnding(res: GateResult, channel: Channel | undefined): 'pass' | 'fail' | 'superseded' {
+  if (res.verdict === 'pass') return 'pass';
+  if (channel !== 'edge' && channel !== 'nightly') return 'fail';
+  if (res.blocking_not_run.length || res.unlisted.length || res.errors.length || res.global_timeout) return 'fail';
+  const superseded = res.blocking_failures.length > 0 && res.blocking_failures.every((id) => res.failure_classes?.[id] === 'superseded');
+  return superseded ? 'superseded' : 'fail';
+}
+
+/**
  * A leg's job-summary markdown and its workflow commands (`::error ...`). The ids come
  * from a Playwright report; in the J9 report job that report was written by a job that
  * ran third-party code, so it is untrusted data.
  */
-export function renderLeg(res: GateResult): { summary: string; commands: string[] } {
+export function renderLeg(res: GateResult, ending: ReturnType<typeof legEnding> = res.verdict): { summary: string; commands: string[] } {
+  const superseded = ending === 'superseded';
   // Workflow-command data escaping (what @actions/core does), so a value is one line.
   const cmd = (s: string) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
   // Summary markdown: one line, no code-span break-out, bounded.
@@ -185,8 +205,8 @@ export function renderLeg(res: GateResult): { summary: string; commands: string[
     errors: res.errors.map((m) => md(m.split('\n')[0] ?? '')),
   };
   const summary = [
-    `**${res.target} · OTP ${res.otp}: ${res.verdict.toUpperCase()}**`,
-    ...res.blocking_failures.map((id) => `- ❌ blocking: \`${id}\``),
+    `**${res.target} · OTP ${res.otp}: ${ending.toUpperCase()}**`,
+    ...res.blocking_failures.map((id) => (superseded ? `- ⏭️ superseded (the release moved on; did not pass, nothing filed): \`${id}\`` : `- ❌ blocking: \`${id}\``)),
     ...res.incubating_failures.map((id) => `- ⚠️ incubating (does not block; file a Bug): \`${id}\``),
     ...res.advisory_failures.map((id) => `- ⚠️ advisory (never blocks; file a Bug): \`${id}\``),
     ...res.blocking_not_run.map((id) => `- ❌ blocking test did not run: \`${id}\``),
@@ -197,7 +217,7 @@ export function renderLeg(res: GateResult): { summary: string; commands: string[
   const commands = [
     ...res.incubating_failures.map((id) => `::warning title=incubating red::${cmd(id)}`),
     ...res.advisory_failures.map((id) => `::warning title=advisory red::${cmd(id)}`),
-    ...res.blocking_failures.map((id) => `::error title=blocking red::${cmd(id)}`),
+    ...res.blocking_failures.map((id) => (superseded ? `::notice title=superseded::the release was replaced while this test ran; it did not pass: ${cmd(id)}` : `::error title=blocking red::${cmd(id)}`)),
     ...res.blocking_not_run.map((id) => `::error title=blocking test did not run::${cmd(id)}`),
     ...(res.global_timeout
       ? [`::error title=global timeout::the leg hit its global timeout; ${res.not_started.length} test(s) that gate on it did not run`]

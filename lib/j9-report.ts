@@ -167,7 +167,7 @@ export function buildJ9Report(inputs: LegInput[], targets: TargetsFile): J9Repor
     const state = (p?: { ok: boolean; noTests?: boolean }) => (r.skipped ? 'skipped' : r.error ? 'not tested' : ok(p));
     return `| ${target} | ${md(r.package)} | ${r.ref === 'tag' ? `tag ${md(r.refName)}` : 'default branch'} | ${r.commit ? `\`${r.commit.slice(0, 12)}\`` : '–'} | ${state(r.consumer)} | ${state(r.werror)} | ${md(note)} |`;
   });
-  const legParts = legs.map(renderLeg);
+  const legParts = legs.map((l) => renderLeg(l));
   const first = records[0]?.rec;
   const summary = [
     `## J9 downstream canaries (and J3): ${verdict.toUpperCase()}${complete ? '' : ' (incomplete: a leg reported nothing or reported errors)'}`,

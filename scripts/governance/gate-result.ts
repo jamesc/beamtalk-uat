@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Decides a gate leg's result from Playwright's JSON report and targets.toml
-// (ADR 0154 § 10): a red blocking test fails the leg, a red incubating test does not.
+// (ADR 0154 § 10): a red blocking test fails the leg, a red incubating test does not. When the
+// only blocking reds are proved `superseded` (a rolling release replaced mid-test), the job says
+// so and exits 0 (BT-7553).
 //
 //   BEAMTALK_UAT_TARGET=linux-x86_64 BEAMTALK_UAT_OTP_ROLE=min \
 //     tsx scripts/governance/gate-result.ts [report.json] [out.json]
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Manifest, TargetName } from '../../schemas/index.ts';
-import { evaluateLeg, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
+import { evaluateLeg, legEnding, renderLeg, type PlaywrightReport } from '../../lib/gate-result.ts';
 import { channelFrom, ISOLATED_SUITES, isolatedExclusions, loadTargets } from '../../lib/targets.ts';
 
 const reportPath = process.argv[2] ?? 'test-results/report.json';
@@ -48,17 +50,19 @@ const dirs = process.env.BEAMTALK_UAT_TEST_DIRS?.split(',').map((d) => d.trim())
 // J9 and J3 (third-party code) and the isolated adversarial tests (BT-5319) never run in a
 // gate leg, only in j9.yml: never "absent" here.
 const targets = loadTargets();
+const channel = channelFrom(process.env.BEAMTALK_UAT_CHANNEL);
 const res = evaluateLeg(report, targets, { target, otp }, {
   complete: process.env.BEAMTALK_UAT_COMPLETE === 'true',
   dirs: dirs?.length ? dirs : undefined,
-  channel: channelFrom(process.env.BEAMTALK_UAT_CHANNEL),
+  channel,
   exclude: Object.values(ISOLATED_SUITES).map((s) => `${s.file}::`).concat(isolatedExclusions(targets)),
 });
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, JSON.stringify({ channel: process.env.BEAMTALK_UAT_CHANNEL ?? null, toolchain: toolchainFacts(), ...res }, null, 2));
 
-const { summary, commands } = renderLeg(res);
+const ending = legEnding(res, channel);
+const { summary, commands } = renderLeg(res, ending);
 console.log(summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
 for (const c of commands) console.log(c);
-process.exit(res.verdict === 'pass' ? 0 : 1);
+process.exit(ending === 'fail' ? 1 : 0);
