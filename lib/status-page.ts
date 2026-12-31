@@ -29,6 +29,7 @@ import { combineResults, securityGate } from './security-results.ts';
 import { findSecurityRecord, type GateRunsApi } from './security-tie.ts';
 import { gatesOn, runsOnChannel, statusOn, type TargetsFile } from './targets.ts';
 import { HANDSHAKE_FILE, handshakeArtifact, readRecord, readRecords, sha256, type RecordsApi } from './provenance.ts';
+import { issueUrl } from './issue-ref.ts';
 
 /** The issue's title, label and hidden marker (the marker identifies the issue the bot owns). */
 export const STATUS_ISSUE_TITLE = 'UAT status';
@@ -344,7 +345,7 @@ export function age(fromIso: string, nowIso: string): string {
 const RESULT_ICON: Record<ChannelStatus['result'], string> = { success: '✅', failure: '❌', inconclusive: '⚠️', unknown: '❔' };
 
 const runLink = (repo: string, id: number) => `[run](https://github.com/${repo}/actions/runs/${id})`;
-const issueLink = (id: string) => (/^BT-\d+$/.test(id) ? `[${id}](https://linear.app/beamtalk/issue/${id})` : '');
+const issueLink = (id: string) => (issueUrl(id) ? `[${id}](${issueUrl(id)})` : '');
 
 /** One grid cell: the leg's blocking result and its count of incubating reds. */
 export function cell(leg: GateResult | undefined, listed: ReadonlySet<string>): string {
