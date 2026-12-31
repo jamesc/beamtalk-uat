@@ -6,8 +6,9 @@
  * flag for the tag under test, and the resolve artifact (manifest + the verified archive).
  */
 import { existsSync } from 'node:fs';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Manifest, type TargetName } from '../schemas/index.ts';
 import { sha256File } from './hash.ts';
 import type { Uat } from './index.ts';
@@ -243,6 +244,23 @@ export async function verifiedArchive(c: Candidate): Promise<string> {
   const got = (await sha256File(c.archive)).sha256;
   if (got !== c.archiveSha256) throw new Error(`archive ${c.archive} sha256 ${got} != payload ${c.archiveSha256}`);
   return c.archive;
+}
+
+/**
+ * The candidate as a release directory of its own under `dir`, for install.sh's documented
+ * `BEAMTALK_RELEASES_URL` (docs/beamtalk-installation.md § Installing from a mirror or a
+ * directory): `download/<tag>/<archive>` and `<archive>.sha256`. An install from it is this run's
+ * build, also when a rolling tag is published again meanwhile (BT-7553). The checksum in it is
+ * the payload's, which resolve verified the archive against, so install.sh checks against that.
+ * Returns the variable to run install.sh with.
+ */
+export async function candidateReleases(c: Candidate, dir: string): Promise<{ BEAMTALK_RELEASES_URL: string }> {
+  const name = basename(c.archive);
+  const release = join(dir, 'download', c.tag);
+  await mkdir(release, { recursive: true });
+  await copyFile(await verifiedArchive(c), join(release, name));
+  await writeFile(join(release, `${name}.sha256`), `${c.archiveSha256}  ${name}\n`);
+  return { BEAMTALK_RELEASES_URL: pathToFileURL(dir).href };
 }
 
 // ── J1 on a rolling tag: install.sh fetches the release itself (BT-5499) ──────────────

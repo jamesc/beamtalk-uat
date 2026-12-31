@@ -20,6 +20,9 @@
 //   ~/.beamtalk. That is how a user pins a version and moves to another; it is also the only
 //   route for v0.6.0, which attaches no install.sh (BT-5375). The installer attached to the
 //   candidate is J1's subject. install.sh verifies each archive's .sha256 ("Checksum verified").
+//   The candidate comes from the run's own copy, by the documented BEAMTALK_RELEASES_URL: a rolling
+//   release can be published again while this test runs (BT-7553). That install.sh gets it from
+//   GitHub is J1's subject too.
 // - Windows (no install.sh route): the release's zip, extracted, with bin\ on PATH; the
 //   upgrade extracts the candidate's zip over the same directory, as a user does.
 // Either way, this test checks the installed bytes against the verified archives itself.
@@ -36,7 +39,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { fetchExternalAsset } from '../../lib/classify.ts';
 import { annotateFailureClass, expect, listFiles, parseWorkspaceIds, plain, remainingWorkspaceProcs, runInPty, test, type RunResult, type Uat } from '../../lib/index.ts';
 import { sha256File } from '../../lib/hash.ts';
-import { IS_WIN, bashExe, bashPath, exe, fetchAsset, installerFlags, loadCandidate, supersededInstall, verifiedArchive } from '../../lib/install.ts';
+import { IS_WIN, bashExe, bashPath, candidateReleases, exe, fetchAsset, installerFlags, loadCandidate, supersededInstall, verifiedArchive } from '../../lib/install.ts';
 import { FIXTURES } from '../../lib/release.ts';
 import { hostTarget } from '../../lib/targets.ts';
 import { extractArchive } from '../../lib/toolchain.ts';
@@ -78,10 +81,11 @@ function installed(uat: Uat): Installed {
 }
 
 /** `install.sh <flags>` with no --prefix: the default, ~/.beamtalk under the sandbox HOME. */
-async function runInstaller(uat: Uat, installer: string, flags: string[]): Promise<void> {
-  const r = await uat.run(bashExe(), [bashPath(installer), ...flags], { timeoutMs: 300_000 });
+async function runInstaller(uat: Uat, installer: string, flags: string[], env: Record<string, string> = {}): Promise<RunResult> {
+  const r = await uat.run(bashExe(), [bashPath(installer), ...flags], { env, timeoutMs: 300_000 });
   expect(r.code, `install.sh ${flags.join(' ')}\n${r.stdout}${r.stderr}`).toBe(0);
   expect(plain(r.stdout + r.stderr), 'install.sh verifies the archive against its .sha256').toContain('Checksum verified');
+  return r;
 }
 
 /** Windows: extract a verified zip and copy its tree over `prefix` (files it does not ship stay, as for a user). */
@@ -245,13 +249,15 @@ test('J8: upgrade from the previous release: same project builds, tests and rele
   const candArchive = await verifiedArchive(cand);
   await uat.step(IS_WIN ? '3. extract the candidate\'s zip over it' : `3. install.sh ${installerFlags(cand.tag).join(' ')} over it (the same default prefix)`, async () => {
     if (IS_WIN) return extractOver(uat, candArchive, tool.prefix, 'candidate');
-    await runInstaller(uat, installer, installerFlags(cand.tag));
+    const own = await candidateReleases(cand, join(uat.env.tmp, 'candidate-releases'));
+    const r = await runInstaller(uat, installer, installerFlags(cand.tag), own);
+    expect(plain(r.stdout + r.stderr), 'install.sh takes the release from BEAMTALK_RELEASES_URL').toContain(`Releases: ${own.BEAMTALK_RELEASES_URL}`);
   }, INSTALL);
 
   await uat.step('3. the installed toolchain is now the candidate, byte for byte', async () => {
-    // install.sh downloads the release itself and takes no pin, so on a rolling tag it can install
-    // a newer build than the candidate. Only then (the right asset, a newer build, proved by
-    // supersededInstall) is the red `superseded`; a pinned or tagged mismatch stays a red (BT-5499).
+    // The step above installed this run's own copy (BT-7553), so a newer build of a rolling tag
+    // can't be what is installed, and any difference is a red. The classification is from before
+    // that (BT-5499): it is `superseded` only for the bytes that GitHub has now.
     const superseded = await supersededInstall(cand, tool.prefix, uat.env.tmp);
     if (superseded) {
       annotateFailureClass(test.info(), 'superseded');
