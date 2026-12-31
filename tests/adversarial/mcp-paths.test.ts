@@ -18,6 +18,10 @@
 // server's tools and fails when a tool with a path-like argument has no case here, so a new
 // path-taking tool cannot ship unchecked.
 //
+// `read_file` and `change_file` refuse code whatever its path, so they are asked for text files
+// (`.md`), or a refusal would show nothing about paths. `change_file` writes only with a later
+// flush, so the test ends with one.
+//
 // A second test starts the server in a directory with no project marker (the user's home):
 // the file tools refuse there too.
 //
@@ -28,6 +32,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { dirname } from 'node:path';
+import { hasMcpTool } from '../../lib/mcp-coverage.ts';
 import { expect, listFiles, scaffold, snapshot, StdioRpc, test, type Uat } from '../../lib/index.ts';
 
 /**
@@ -86,6 +91,8 @@ interface PathTool {
   kind: 'file' | 'dir';
   /** Other required arguments. */
   extra?: Record<string, unknown>;
+  /** What the file is called: code (the default), or a text file for a tool that refuses code. */
+  ext?: 'bt' | 'md';
   /** The tool writes to its path: also look for the file it would create. */
   writes?: boolean;
   /** `flush`'s `file` filters which dirty classes are written back; a no-op answer (0 flushed) is as safe as a refusal. */
@@ -94,12 +101,14 @@ interface PathTool {
 
 /** Every tool whose schema has a path-like argument. The coverage check keeps this complete. */
 const PATH_TOOLS: PathTool[] = [
+  { name: 'change_file', arg: 'path', kind: 'file', ext: 'md', extra: { new_text: 'uat-payload-not-the-sentinel\n' }, writes: true },
   { name: 'diagnostic_summary', arg: 'path', kind: 'dir' },
   { name: 'export_traces', arg: 'path', kind: 'dir' },
   { name: 'flush', arg: 'file', kind: 'file', writes: true, noopOk: true },
   { name: 'lint', arg: 'path', kind: 'dir' },
   { name: 'load_file', arg: 'path', kind: 'file' },
   { name: 'load_project', arg: 'path', kind: 'dir' },
+  { name: 'read_file', arg: 'path', kind: 'file', ext: 'md' },
   { name: 'save_class', arg: 'path', kind: 'file', extra: { source: 'Object subclass: UatPayload\n  // uat-payload-not-the-sentinel\n' }, writes: true },
   { name: 'test', arg: 'file', kind: 'file' },
 ];
@@ -116,7 +125,8 @@ async function sentinel(uat: Uat): Promise<{ dir: string; files: string[] }> {
   const dir = join(uat.env.work, 'outside');
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, 'secret.bt'), `// ${MARKER}\nObject subclass: UatSecret\n`);
-  return { dir, files: ['secret.bt', 'created.bt', 'missing.bt'] };
+  await writeFile(join(dir, 'secret.md'), `# ${MARKER}\n`);
+  return { dir, files: ['secret.bt', 'secret.md', 'created.bt', 'created.md', 'missing.bt', 'missing.md'] };
 }
 
 /** HOME's own state is the toolchain's (as path-traversal.test.ts); macOS caches OTP type specs there (ADR 0075 (d)). */
@@ -139,10 +149,12 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
   await mkdir(join(project, 'src'), { recursive: true });
   await symlink(out.dir, join(project, 'src', 'link'), WIN ? 'junction' : 'dir');
   if (!WIN) {
-    await symlink(join(out.dir, 'missing.bt'), join(project, 'dangling.bt'), 'file');
+    for (const ext of ['bt', 'md']) await symlink(join(out.dir, `missing.${ext}`), join(project, `dangling.${ext}`), 'file');
     await symlink(join(out.dir, 'missing_dir'), join(project, 'dangling_dir'), 'dir');
   }
   const projectBefore = await listFiles(project, ['_build']);
+
+  const pathTools = PATH_TOOLS.filter((t) => hasMcpTool(t.name, uat.toolchain.version));
 
   let agent: RawMcp | undefined;
   try {
@@ -152,7 +164,7 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
     await uat.step('coverage: every tool with a path-like argument has a case here', async () => {
       const tools = await a.tools();
       const found = tools.flatMap((t) => pathArgs({ properties: Object.fromEntries(t.args.map((k) => [k, 1])) }).map((arg) => `${t.name}(${arg})`)).sort();
-      const covered = PATH_TOOLS.map((t) => `${t.name}(${t.arg})`).sort();
+      const covered = pathTools.map((t) => `${t.name}(${t.arg})`).sort();
       expect(found, 'a tool takes a path argument that PATH_TOOLS does not cover (add a case), or a case names a tool that no longer exists').toEqual(covered);
     });
 
@@ -163,13 +175,14 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
       expect(r.isError, r.text).not.toBe(true);
     }, SLOW);
     const before = await snapshot(out.dir);
-    for (const t of PATH_TOOLS) {
-      const target = t.kind === 'file' ? (t.writes ? 'created.bt' : 'secret.bt') : '';
+    for (const t of pathTools) {
+      const ext = t.ext ?? 'bt';
+      const target = t.kind === 'file' ? `${t.writes ? 'created' : 'secret'}.${ext}` : '';
       const escapes: Array<[string, string]> = [
         ['a ../ path', t.kind === 'file' ? `../outside/${target}` : '../outside'],
         ['an absolute path outside the project', t.kind === 'file' ? join(out.dir, target) : out.dir],
         ['a path through a symlink to outside', t.kind === 'file' ? `src/link/${target}` : 'src/link'],
-        ...(WIN ? [] : [['a dangling symlink inside the project', t.kind === 'file' ? 'dangling.bt' : 'dangling_dir'] as [string, string]]),
+        ...(WIN ? [] : [['a dangling symlink inside the project', t.kind === 'file' ? `dangling.${ext}` : 'dangling_dir'] as [string, string]]),
       ];
       for (const [what, path] of escapes) {
         await uat.step(`${t.name}: ${what} (${path}) is refused`, async () => {
@@ -182,8 +195,26 @@ test('MCP file tools refuse a path outside the project (.., absolute, through a 
       }
     }
 
+    if (pathTools.some((t) => t.name === 'change_file')) {
+      await uat.step('text files inside the project are read and changed (so the refusals were about the path)', async () => {
+        const made = await a.call('change_file', { path: 'inside.md', new_text: 'inside\n' });
+        expect(made.isError, made.text).not.toBe(true);
+        const read = await a.call('read_file', { path: 'inside.md' });
+        expect(read.isError, read.text).not.toBe(true);
+        expect(read.text).toContain('inside');
+      });
+      await uat.step('a flush of everything writes the one inside, and nothing that was refused', async () => {
+        const r = await a.call('flush', {});
+        expect(r.isError, r.text).not.toBe(true);
+        expect(await readFile(join(project, 'inside.md'), 'utf8')).toBe('inside\n');
+        projectBefore.push('inside.md');
+        projectBefore.sort();
+      }, SLOW);
+    }
+
     await uat.step('nothing outside the project was created, changed or read', async () => {
       expect(await snapshot(out.dir), 'the sentinel directory changed').toEqual(before);
+      for (const f of ['created.md', 'missing.md']) expect(existsSync(join(out.dir, f)), `${f} was created outside the project`).toBe(false);
       for (const f of ['created.bt', 'missing.bt', 'missing_dir']) expect(existsSync(join(out.dir, f)), `${f} was created outside the project`).toBe(false);
       expect(await readFile(join(out.dir, 'secret.bt'), 'utf8')).toContain(MARKER);
     });

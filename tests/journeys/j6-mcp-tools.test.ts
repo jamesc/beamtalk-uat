@@ -8,11 +8,12 @@
 // (`{compile_error,...}`, `{file_not_found,...}`), which is what an agent would be left to parse.
 //
 // One workspace per test (a workspace boots in seconds, so one per tool would not fit):
-// read-only introspection; code mutation; an unknown class; method versions; class comments; kept test runs; `--access read`; tracing; stats and profile; and `interrupt` (an evaluation that never ends
+// read-only introspection; code mutation; an unknown class; method versions; class comments; text files; kept test runs; `--access read`; tracing; stats and profile; and `interrupt` (an evaluation that never ends
 // is stopped, and the session still answers). The last test lists the server's tools and fails on
 // one that lib/mcp-coverage.ts neither tests nor exempts.
 
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, ownWorkspaceIds, remainingWorkspaceProcs, test, workspaceRegistrations, writeSource, type RunResult, type Uat } from '../../lib/index.ts';
 import { McpAgent } from '../../lib/mcp.ts';
@@ -418,6 +419,51 @@ test('J6 MCP tools: class comments (read_class, and change_class_comment refuses
   });
 });
 
+// ── files that are not code (BT-7490) ───────────────────────────────────────────────
+
+test('J6 MCP tools: text files (read_file, and change_file refuses to replace a change made meanwhile, code, and files that hold keys)', { tag: TAGS }, async ({ uat }) => {
+  await withAgent(uat, async (a, dir) => {
+    if (!hasMcpTool('read_file', uat.toolchain.version)) return;
+    const path = 'docs/notes.md';
+    const read = async () => okText(await a.call('read_file', { path }));
+    const change = (args: Record<string, unknown>) => a.call('change_file', { path, ...args });
+    let first = '';
+
+    await uat.step('change_file makes a new file, which is not on disk before a flush', async () => {
+      first = versionIn(okText(await change({ new_text: 'one\ntwo\nthree\n' })));
+      const text = await read();
+      expect(text).toContain('one\ntwo\nthree');
+      expect(versionIn(text)).toBe(first);
+      expect(existsSync(join(dir, path)), 'written before the flush').toBe(false);
+    });
+    await uat.step('it replaces one passage, and answers the new version', async () => {
+      const second = versionIn(okText(await change({ old_text: 'two', new_text: 'TWO', base_version: first })));
+      expect(second).not.toBe(first);
+      expect(await read()).toContain('one\nTWO\nthree');
+      expect(await a.call('read_file', { path, from_line: 3 }).then(okText)).not.toContain('TWO');
+    });
+    await uat.step('a change on an old version, or on none, is refused, says what to do, and changes nothing', async () => {
+      for (const base of [{ base_version: first }, {}]) expectToolError(await change({ new_text: 'mine\n', ...base }), /read_file/);
+      expect(await read()).toContain('one\nTWO\nthree');
+    });
+    await uat.step('a flush writes it', async () => {
+      okText(await a.call('flush', {}));
+      expect(await readFile(join(dir, path), 'utf8')).toBe('one\nTWO\nthree\n');
+    });
+    await uat.step('a missing file, code, and a file that holds keys are refused, and the key is in no answer', async () => {
+      expectToolError(await a.call('read_file', { path: 'docs/none.md' }), /docs\/none\.md/);
+      await writeFile(join(dir, '.env'), 'KEY=uat-planted-key\n');
+      for (const closed of ['src/counter.bt', '.env']) {
+        for (const r of [await a.call('read_file', { path: closed }), await a.call('change_file', { path: closed, new_text: 'x\n' })]) {
+          expectToolError(r, new RegExp(closed.replace('.', '\\.')));
+          expect(toolText(r)).not.toContain('uat-planted-key');
+        }
+      }
+      expect(await readFile(join(dir, '.env'), 'utf8')).toBe('KEY=uat-planted-key\n');
+    });
+  });
+});
+
 // ── kept test runs (BT-7497) ───────────────────────────────────────────────────────
 
 test('J6 MCP tools: the workspace keeps test runs (test answers a number, test_result reads the run again)', { tag: TAGS }, async ({ uat }) => {
@@ -469,6 +515,13 @@ test('J6 MCP tools: with --access read the reading tools work, and nothing can b
       await uat.step('read_class and test_result answer', async () => {
         expect(okText(await r.call('read_class', { class: 'Counter' }))).toContain(COUNTER_COMMENT);
         expect(okText(await r.call('test_result', {}))).toBe('The workspace has run no tests yet.');
+      });
+      await uat.step('read_file and change_file are refused: with read access one sees no files', async () => {
+        if (!hasMcpTool('read_file', uat.toolchain.version)) return;
+        const read = await r.call('read_file', { path: 'beamtalk.toml' });
+        expectToolError(read, /access|permission/i);
+        expect(toolText(read)).not.toContain('counter_live');
+        expectToolError(await r.call('change_file', { path: 'notes.md', new_text: 'Mine.\n' }), /access|permission/i);
       });
       await uat.step('test and change_class_comment are refused', async () => {
         expectToolError(await r.call('test', { class: 'CounterTest' }), /access|permission/i);
