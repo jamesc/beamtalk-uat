@@ -11,7 +11,7 @@
 // Reads the completed edge, nightly and release gate runs (their `gate-result-*` artifacts), and
 // for every (test, target) that meets the bar (BT-5718, owner decision 2026-12-02: the last
 // GRADUATION_STREAK runs on that target all green, at least one a release candidate, no open linked
-// issue read from Linear, no flaky result) flips targets.toml to `blocking`. Prints the graduations; graduate.yml opens the PR.
+// issue, no flaky result) flips targets.toml to `blocking`. Prints the graduations; graduate.yml opens the PR.
 // BT-5433: a `[[security.test]]` ID graduates the same way, counted by sha: each nightly's
 // candidate sha (its handshake input) against the private results recorded for that sha
 // (lib/security-tie.ts securityHistory). Every artifact is read as data and Zod-checked.
@@ -31,7 +31,7 @@ import { applyGraduations, applySecurityGraduations, findGraduations, findSecuri
 import { ghGateRunsApi, securityHistory } from '../../lib/security-tie.ts';
 import { ghRecordsApi, readRecords } from '../../lib/provenance.ts';
 import { loadTargets, statusOn, TARGETS_TOML, type TargetsFile } from '../../lib/targets.ts';
-import { linearClient } from '../triage/linear.ts';
+import { issueLookup, missingToken } from './issue-lookup.ts';
 import { CLOSED } from './linked-issues.ts';
 
 const gh = (args: string[]) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -128,19 +128,21 @@ function gateHistory(limit: number, targets: TargetsFile): NightlyRun[] {
   return history;
 }
 
-/** Linked issues' states from Linear. Without LINEAR_API_KEY none are known, so a linked test is held (fails closed). */
+/** Linked issues' states, each read where it lives (issue-lookup.ts). One whose token is missing stays unknown, so its test is held (fails closed). */
 async function issueStates(ids: string[]): Promise<IssueStates> {
   const states = new Map<string, 'open' | 'closed'>();
-  const key = process.env.LINEAR_API_KEY;
-  if (!key || ids.length === 0) {
-    if (!key && ids.length) console.log('::warning title=graduation::LINEAR_API_KEY is not set; tests that link an issue are held back');
-    return states;
-  }
-  const linear = linearClient(key);
+  const lookup = issueLookup(process.env);
+  const missing = new Set<string>();
   for (const id of ids) {
-    const s = await linear.getIssue!(id);
+    const token = missingToken(id, process.env);
+    if (token) {
+      missing.add(token);
+      continue;
+    }
+    const s = await lookup(id);
     if (s) states.set(id, CLOSED.has(s.stateType) ? 'closed' : 'open');
   }
+  for (const token of missing) console.log(`::warning title=graduation::${token} is not set; tests that link an issue it reads are held back`);
   return states;
 }
 

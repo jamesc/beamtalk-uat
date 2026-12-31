@@ -1067,16 +1067,17 @@ export async function executeTriage(
 
 /**
  * The bot link PR's input (BT-5449): incubating and advisory reds whose Bug is a Linear
- * `BT-n`, never one the test already lists, never a Duplicate or Canceled Bug, each once.
+ * `BT-n`, or with the switch at `github` an issue of one of `repos` (BT-7559), never one the test already lists, never a Duplicate or Canceled Bug, each once.
  */
-export function linksFor(outcomes: Outcome[], targets: TargetsFile): Array<{ id: string; issue: string }> {
+export function linksFor(outcomes: Outcome[], targets: TargetsFile, repos: readonly string[] = []): Array<{ id: string; issue: string }> {
   const listed = new Map(targets.test.map((t) => [t.id, new Set(t.issues)]));
   const seen = new Set<string>();
   const out: Array<{ id: string; issue: string }> = [];
   for (const o of outcomes) {
     if (o.kind !== 'created' && o.kind !== 'commented' && o.kind !== 'noop') continue;
     if (o.red.status !== 'incubating' && o.red.status !== 'advisory') continue;
-    if (!/^BT-\d+$/.test(o.issue.identifier)) continue; // GitHub-filed Bugs are not linked from targets.toml
+    // A harness or package issue on GitHub is not linked from targets.toml.
+    if (!/^BT-\d+$/.test(o.issue.identifier) && !repos.some((r) => o.issue.identifier.startsWith(`${r}#`))) continue;
     if (!isOpenState(o.issue.stateType)) continue;
     if (listed.get(o.red.test)?.has(o.issue.identifier)) continue;
     const key = `${o.red.test}\u0000${o.issue.identifier}`;
@@ -1116,6 +1117,23 @@ export function linkIssues(targetsText: string, links: Array<{ id: string; issue
     }
   }
   return lines.join('\n');
+}
+
+/**
+ * Replace issue numbers in every `issues = [...]` of targets.toml (BT-7559): `numbers` says which
+ * issue a moved one is now. Everything else, comments included, stays as it is.
+ */
+export function renumberLinks(targetsText: string, numbers: ReadonlyMap<string, string>): string {
+  return targetsText
+    .split('\n')
+    .map((l) => {
+      const m = /^(\s*issues\s*=\s*\[)([^\]]*)(\].*)$/.exec(l);
+      if (!m) return l;
+      const old = [...m[2]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!);
+      if (!old.some((x) => numbers.has(x))) return l;
+      return `${m[1]}${[...new Set(old.map((x) => numbers.get(x) ?? x))].map((x) => JSON.stringify(x)).join(', ')}${m[3]}`;
+    })
+    .join('\n');
 }
 
 /** A run that failed without any leg reporting (a job died before its report was uploaded). */

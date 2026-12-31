@@ -22,11 +22,12 @@
 // `linked-issues.yml` (main and schedule only, with LINEAR_API_KEY; never for a PR or a fork).
 // tests/harness/blocking-set.test.ts stays hermetic and checks only that a link is present.
 import type { GateResult } from '../../lib/gate-result.ts';
+import { parseIssueRef } from '../../lib/issue-ref.ts';
 import { gatesOn, inIsolatedSuite, ISOLATED_SUITES, ISOLATED_TEST_SUITES, runsOnChannel, statusOn, type IsolatedSuite, type TargetsFile } from '../../lib/targets.ts';
 
 /** What the check needs to know about one issue; null when it does not exist. */
 export interface LinkedIssue {
-  /** Linear's state type: triage, backlog, unstarted, started, completed, canceled, duplicate. */
+  /** Linear's state type: triage, backlog, unstarted, started, completed, canceled, duplicate. An issue of GitHub gets the one that fits. */
   stateType: string;
   stateName?: string;
   /** For a Duplicate: the issue it duplicates. */
@@ -173,7 +174,7 @@ export async function linkedIssueProblems(targets: TargetsFile, lookup: Lookup, 
       if (!s) {
         out.push(`${e.id}: linked issue ${i} does not exist`);
       } else if (s.stateType === 'duplicate') {
-        const orig = s.duplicateOf ? await original(s.duplicateOf) : 'an issue Linear does not name';
+        const orig = s.duplicateOf ? await original(s.duplicateOf) : (parseIssueRef(i)?.where === 'github' ? 'an issue GitHub does not name (say "Duplicate of owner/repo#n" in a comment on it)' : 'an issue Linear does not name');
         out.push(`${e.id}: linked issue ${i} is a Duplicate of ${orig}; link the original, or the open Bug that keeps the test red, instead`);
       } else if (s.stateType === 'canceled') {
         const orig = s.duplicateOf ? `; its original is ${await original(s.duplicateOf)}` : '';

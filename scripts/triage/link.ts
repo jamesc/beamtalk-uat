@@ -4,13 +4,27 @@
 // Link the Bugs triage filed for INCUBATING reds from targets.toml (`issues = [...]`).
 //   tsx scripts/triage/link.ts triage-out/links.json
 // links.json derives from a run's logs, so it is validated: every id must be a test
-// already in targets.toml and every issue must look like BT-<n>.
+// already in targets.toml and every issue must be named BT-<n> or owner/repo#<n>.
+//
+//   tsx scripts/triage/link.ts --renumber numbers.json
+// For the day the open issues move to GitHub (BT-7559): numbers.json is {"BT-1": "jamesc/beamtalk#1", ...},
+// and every link of targets.toml to a key becomes a link to its value.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
-import { linkIssues } from '../../lib/triage.ts';
-import { TARGETS_TOML, parseTargets } from '../../lib/targets.ts';
+import { linkIssues, renumberLinks } from '../../lib/triage.ts';
+import { IssueLink, TARGETS_TOML, parseTargets } from '../../lib/targets.ts';
 
-const Links = z.array(z.object({ id: z.string().min(1), issue: z.string().regex(/^BT-\d+$/) }));
+if (process.argv[2] === '--renumber') {
+  const numbers = new Map(Object.entries(z.record(IssueLink, IssueLink).parse(JSON.parse(readFileSync(process.argv[3]!, 'utf8')))));
+  const old = readFileSync(TARGETS_TOML, 'utf8');
+  const renumbered = renumberLinks(old, numbers);
+  parseTargets(renumbered);
+  writeFileSync(TARGETS_TOML, renumbered);
+  console.log(old === renumbered ? 'nothing to renumber' : 'targets.toml: links renumbered');
+  process.exit(0);
+}
+
+const Links = z.array(z.object({ id: z.string().min(1), issue: IssueLink }));
 
 const fresh = Links.parse(JSON.parse(readFileSync(process.argv[2] ?? 'triage-out/links.json', 'utf8')));
 const current = new Set(parseTargets(readFileSync(TARGETS_TOML, 'utf8')).test.map((t) => t.id));

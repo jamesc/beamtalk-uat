@@ -215,12 +215,15 @@ async function main(): Promise<void> {
   writeFileSync(join(out, 'analysis-input.json'), JSON.stringify(AnalysisInputs.parse(analysisInput.slice(0, 50)), null, 2));
   // Incubating and advisory reds that now have a Bug: linked from targets.toml by a bot PR.
   // linksFor (BT-5449) drops an issue the test already lists and a Duplicate or Canceled one.
+  // At `github` (BT-7559) that is an issue of the product, or the number of a private security one.
+  const linkable = tracker === 'github' ? [RELEASE_REPO, SECURITY_REPO] : [];
   const links = linksFor(
     outcomes
       .filter((o): o is Extract<Outcome, { kind: 'created' | 'commented' | 'noop' }> => o.kind === 'created' || o.kind === 'commented' || o.kind === 'noop')
       .filter((o) => o.red.status === 'incubating' || o.red.status === 'advisory')
-      .filter((o) => /^BT-\d+$/.test(o.issue.identifier)), // GitHub-filed Bugs are not linked from targets.toml
+      .filter((o) => /^BT-\d+$/.test(o.issue.identifier) || linkable.some((r) => o.issue.identifier.startsWith(`${r}#`))), // other GitHub-filed Bugs are not linked from targets.toml
     targets,
+    linkable,
   );
   writeFileSync(join(out, 'links.json'), JSON.stringify(links, null, 2));
   writeFileSync(join(out, 'outcomes.json'), JSON.stringify(outcomes.map(publicOutcome), null, 2));

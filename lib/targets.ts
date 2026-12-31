@@ -6,7 +6,20 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'smol-toml';
 import { z } from 'zod';
+import { parseIssueRef, SECURITY_REPO } from './issue-ref.ts';
 import { Channel, GitUrl, PackageName, TargetName } from '../schemas/index.ts';
+
+/** Where a linked issue may be: triage comments on it, so only where it has a token of its own. */
+const LINKED_REPOS: readonly string[] = ['jamesc/beamtalk', 'jamesc/beamtalk-uat', SECURITY_REPO];
+
+/** An issue a test links: `BT-1234`, or on GitHub `owner/repo#123` (BT-7559, lib/issue-ref.ts). */
+export const IssueLink = z
+  .string()
+  .refine((s) => parseIssueRef(s) !== null, 'an issue is BT-1234 or owner/repo#123')
+  .refine((s) => {
+    const ref = parseIssueRef(s);
+    return ref?.where !== 'github' || LINKED_REPOS.includes(ref.repo);
+  }, 'a linked issue on GitHub is in the product, this repository or the security repository');
 
 export const Status = z.enum(['incubating', 'blocking', 'advisory']);
 export type Status = z.infer<typeof Status>;
@@ -64,8 +77,8 @@ export const TestEntry = z.object({
   isolated: z.enum(['adv']).optional(),
   /** Free-form notes: the regression a test guards, context for triage. */
   notes: z.array(z.string()).default([]),
-  // Linear Bugs filed by triage.yml for this test while it is incubating (BT-5309).
-  issues: z.array(z.string().regex(/^BT-\d+$/)).default([]),
+  // Bugs filed by triage.yml for this test while it is incubating (BT-5309).
+  issues: z.array(IssueLink).default([]),
   // An exclusion is a (target, otp) the test does not run on, and the PRODUCT reason.
   // "CI is flaky" is not a reason; adding one is weakening and needs the owner.
   exclude: z
@@ -94,7 +107,7 @@ export const SecurityTestEntry = z
     id: z.string().regex(/^SEC-[DL]\d{2}$/, 'a security test id is SEC-D<nn> or SEC-L<nn>'),
     category: z.enum(SECURITY_CATEGORIES),
     status: z.enum(['incubating', 'blocking']),
-    issues: z.array(z.string().regex(/^BT-\d+$/)).default([]),
+    issues: z.array(IssueLink).default([]),
   })
   .strict();
 export type SecurityTestEntry = z.infer<typeof SecurityTestEntry>;
