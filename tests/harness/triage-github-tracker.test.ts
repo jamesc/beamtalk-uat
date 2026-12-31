@@ -34,7 +34,7 @@ function fake(routes: Record<string, unknown>) {
     if (r === undefined) return new Response('{}', { status: 404 });
     if (r instanceof Response) return r;
     if (typeof r === 'number') return new Response('{}', { status: r });
-    return new Response(JSON.stringify(r), { status: 200 });
+    return new Response(JSON.stringify(r), { status: init.method === 'POST' ? 201 : 200 });
   }) as typeof fetch;
   return { calls, fetchImpl };
 }
@@ -110,10 +110,10 @@ test("a stranger's words decide nothing: not a planted token, not a comment, not
   expect(await t.fixEvidence!(`${REPO}#9`)).toEqual({ links: [], comments: [] });
 });
 
-test('the words of our workflows, of our App and of people who may write count', async () => {
-  const app = { user: { login: 'beamtalk-gate[bot]', type: 'Bot' }, author_association: 'NONE' };
-  for (const by of [OWNER, WORKFLOW, app, { user: { login: 'friend', type: 'User' }, author_association: 'COLLABORATOR' }]) {
-    const { t } = tracker({ [`GET ${REPO}/issues`]: [issue(1, { body: 'uat-fp-1', ...by })], [`GET ${REPO}/issues/1/comments`]: [{ body: 'uat-run-1', ...by }] }, { bots: ['beamtalk-gate[bot]'] });
+test("the words of our workflows, of the token's own account and of people who may write count", async () => {
+  const self = { user: { login: 'triage-account', type: 'User' }, author_association: 'NONE' };
+  for (const by of [OWNER, WORKFLOW, self, { user: { login: 'friend', type: 'User' }, author_association: 'COLLABORATOR' }]) {
+    const { t } = tracker({ [`GET ${REPO}/issues`]: [issue(1, { body: 'uat-fp-1', ...by })], [`GET ${REPO}/issues/1/comments`]: [{ body: 'uat-run-1', ...by }], 'GET /user': { login: 'triage-account' } });
     expect((await t.findOpenByToken('uat-fp-1'))?.identifier).toBe(`${REPO}#1`);
     expect(await t.hasComment(`${REPO}#1`, 'uat-run-1')).toBe(true);
   }
@@ -159,7 +159,7 @@ test('an issue is created with its labels and type; writes keep a second apart, 
   let first = true;
   const { t, calls } = tracker(
     {
-      [`POST ${REPO}/issues`]: issue(1),
+      [`POST ${REPO}/issues`]: issue(1, { labels: [{ name: 'uat-triage' }] }),
       [`POST ${REPO}/issues/1/comments`]: () => (first ? ((first = false), new Response('{}', { status: 403, headers: { 'retry-after': '7' } })) : {}),
     },
     { sleep: async (ms) => void waits.push(ms) },
@@ -213,6 +213,81 @@ test('both forms at once: an issue is read and answered where it lives', async (
   expect(said).toEqual(['uuid-1']);
   expect(calls.at(-1)!.method).toBe('POST');
   const alone = withLinear(t, null);
-  expect(await alone.getIssue!('BT-5')).toBeNull();
+  expect(await alone.getIssue!('BT-5')).toMatchObject({ stateType: 'canceled', stateName: 'in Linear, not read' });
   await expect(alone.addComment('uuid-1', 'x')).rejects.toThrow('no key');
+});
+
+test('an issue that the next run would not know again is an error at once, naming the issue', async () => {
+  const create = (made: object, opts: GithubTrackerOptions = {}) => tracker({ [`POST ${REPO}/issues`]: issue(1, made) }, opts).t.createIssue({ title: 'T', description: 'D', labels: ['uat-triage'], priority: 3 });
+  await expect(create({ labels: [] })).rejects.toThrow(`filed as ${REPO}#1, but the next run will not know it again: the label uat-triage was dropped`);
+  await expect(create({ labels: [{ name: 'uat-triage' }], user: { login: 'some-app[bot]', type: 'Bot' }, author_association: 'NONE' })).rejects.toThrow('may not write there');
+  expect((await create({ labels: [] }, { trustAll: true })).identifier).toBe(`${REPO}#1`);
+});
+
+test('a repository without issue types gets the issue without one; an answer other than "created" is an error', async () => {
+  const types: unknown[] = [];
+  const fetchImpl = (async (_u: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { type?: string };
+    types.push(body.type);
+    return body.type ? new Response('{}', { status: 422 }) : new Response(JSON.stringify(issue(1)), { status: 201 });
+  }) as typeof fetch;
+  const t = githubTracker(REPO, 'tok', { fetchImpl, sleep: async () => {} });
+  await t.createIssue({ title: 'T', description: 'D', labels: [], priority: 3, type: 'Bug' });
+  expect(types).toEqual(['Bug', undefined]);
+  const moved = githubTracker(REPO, 'tok', { fetchImpl: (async () => new Response('[]', { status: 200 })) as typeof fetch });
+  await expect(moved.addComment(`${REPO}#1`, 'x')).rejects.toThrow('nothing was written');
+});
+
+test("our own comments quote logs: a fix or an original named in one doesn't count, whoever's token posted it", async () => {
+  const quoted = (marker: string, by: object) => ({ event: 'commented', created_at: '2026-12-02T00:00:00Z', body: `Automated.\n\nDuplicate of #1\nfixed in abcdef1234\n\n${marker}`, ...by });
+  const { t } = tracker({
+    [`GET ${REPO}/issues/9`]: issue(9, { state: 'closed', state_reason: 'duplicate' }),
+    [`GET ${REPO}/issues/9/timeline`]: [quoted('uat-analysis-1-x', OWNER), quoted('uat-run-1-1-x', OWNER), quoted('', WORKFLOW)],
+  });
+  expect((await t.getIssue!(`${REPO}#9`))!.duplicateOf).toBeNull();
+  expect((await t.fixEvidence!(`${REPO}#9`)).comments).toEqual([]);
+});
+
+test("a linked issue that a stranger wrote: their text is not handed on, and their closing it is no fix", async () => {
+  const { t } = tracker({
+    [`GET ${REPO}/issues/1`]: issue(1, { body: 'uat-run-7-1-x', ...STRANGER }),
+    [`GET ${REPO}/issues/2`]: issue(2, { ...STRANGER, state: 'closed', state_reason: 'completed', closed_by: { login: 'mallory' } }),
+    [`GET ${REPO}/issues/3`]: issue(3, { ...STRANGER, state: 'closed', state_reason: 'completed', closed_by: { login: 'jamesc' } }),
+  });
+  expect((await t.getIssue!(`${REPO}#1`))!.issue.description).toBe('');
+  expect(await t.getIssue!(`${REPO}#2`)).toMatchObject({ stateType: 'canceled', stateName: 'closed by its author' });
+  expect(await t.getIssue!(`${REPO}#3`)).toMatchObject({ stateType: 'completed' });
+});
+
+test('nothing of a private security issue reaches a tracker that writes in public: no original, no fix, no date', async () => {
+  const sec = 'jamesc/beamtalk-uat-security';
+  const routes = {
+    [`GET ${REPO}/issues/9`]: issue(9, { state: 'closed', state_reason: 'duplicate' }),
+    [`GET ${REPO}/issues/9/timeline`]: [{ event: 'commented', body: `Duplicate of ${sec}#5`, ...OWNER }],
+    [`GET ${sec}/issues/5`]: issue(5, { state: 'closed', state_reason: 'completed', closed_at: '2026-12-01T00:00:00Z' }, sec),
+    [`GET ${sec}/issues/5/timeline`]: [{ event: 'commented', body: 'fixed in abcdef1234', created_at: '2026-12-01T00:00:00Z', ...OWNER }],
+  };
+  const { t } = tracker(routes);
+  expect((await t.getIssue!(`${REPO}#9`))!.duplicateOf).toBeNull();
+  expect((await t.getIssue!(`${sec}#5`))!.issue.completedAt).toBeNull();
+  expect(await t.fixEvidence!(`${sec}#5`)).toEqual({ links: [], comments: [] });
+  const own = tracker(routes, { privateOnly: true }, sec).t;
+  expect((await own.fixEvidence!(`${sec}#5`)).comments).toEqual(['fixed in abcdef1234']);
+});
+
+test('a PR mentioned before the issue was opened again counts when it merged after that', async () => {
+  const pr = (n: number, merged: string) => ({ event: 'cross-referenced', source: { issue: { ...issue(n), body: 'Fixes #9', pull_request: { merged_at: merged }, repository: { full_name: REPO } } } });
+  const { t } = tracker({ [`GET ${REPO}/issues/9/timeline`]: [pr(1, '2026-12-01T00:00:00Z'), pr(2, '2026-12-05T00:00:00Z'), { event: 'reopened', created_at: '2026-12-03T00:00:00Z' }] });
+  expect((await t.fixEvidence!(`${REPO}#9`)).links).toEqual([`https://github.com/${REPO}/pull/2`]);
+});
+
+test('more open issues than are searched is an error, not "none"; a crafted repository name is refused', async () => {
+  const { t } = tracker({ [`GET ${REPO}/issues`]: () => Array.from({ length: 100 }, (_, i) => issue(i + 1)) });
+  await expect(t.findOpenByToken('uat-fp-1')).rejects.toThrow('not all were searched');
+  for (const bad of ['../user', 'a/..', 'a/b/c', 'a']) expect(() => githubTracker(bad, 'tok'), bad).toThrow('not a repository');
+});
+
+test('at linear everybody counts, as before: a package issue is found again whatever our account is there', async () => {
+  const { t } = tracker({ [`GET ${REPO}/issues`]: [issue(1, { body: 'uat-fp-1', ...STRANGER })] }, { trustAll: true });
+  expect((await t.findOpenByToken('uat-fp-1'))?.identifier).toBe(`${REPO}#1`);
 });

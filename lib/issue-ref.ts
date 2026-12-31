@@ -10,10 +10,19 @@ export type IssueRef = { where: 'linear'; id: string } | { where: 'github'; repo
 /** Whose repositories an issue may be named in: an issue elsewhere says nothing about our tests. */
 export const ISSUE_OWNERS: readonly string[] = ['jamesc'];
 
+/** Private: a security finding is filed nowhere else, and what is read there goes nowhere else. */
+export const SECURITY_REPO = 'jamesc/beamtalk-uat-security';
+
+/** `owner/repo#123` of anybody, taken apart; null for any other text. The one pattern for it. */
+export function githubRef(text: string): { repo: string; number: number } | null {
+  const m = /^([A-Za-z0-9-]+\/(?!\.{1,2}#)[A-Za-z0-9._-]+)#([1-9]\d{0,8})$/.exec(text);
+  return m ? { repo: m[1]!, number: Number(m[2]) } : null;
+}
+
 export function parseIssueRef(text: string): IssueRef | null {
   if (/^BT-\d+$/.test(text)) return { where: 'linear', id: text };
-  const m = /^([A-Za-z0-9-]+)\/(?!\.{1,2}#)([A-Za-z0-9._-]+)#([1-9]\d{0,8})$/.exec(text);
-  return m && ISSUE_OWNERS.includes(m[1]!) ? { where: 'github', repo: `${m[1]}/${m[2]}`, number: Number(m[3]) } : null;
+  const ref = githubRef(text);
+  return ref && ISSUE_OWNERS.includes(ref.repo.split('/')[0]!) ? { where: 'github', ...ref } : null;
 }
 
 /** Where a person reads the issue; null when `text` names none. */

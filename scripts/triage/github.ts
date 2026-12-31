@@ -9,9 +9,10 @@
 //
 // WHOSE WORDS COUNT. Anybody may open an issue or comment in a public repository. A token
 // (`uat-fp-…`), a "fixed in <sha>" or a "Duplicate of #n" decides what triage does, so it counts
-// only when somebody who may write there, or our own workflow, wrote it (`trusted`).
+// only when somebody who may write there, our own workflow or the token's own account wrote it
+// (`trusted`). And our own comments quote logs, so "fixed in" and "Duplicate of" count from people only.
 import { GITHUB_LABEL, type CommitLookup, type FixEvidence, type IssueState, type LinearClient, type LinearIssue } from '../../lib/triage.ts';
-import { parseIssueRef } from '../../lib/issue-ref.ts';
+import { githubRef, parseIssueRef, SECURITY_REPO } from '../../lib/issue-ref.ts';
 
 /** The token our workflows' own `GITHUB_TOKEN` writes as. */
 const WORKFLOW_BOT = 'github-actions[bot]';
@@ -29,6 +30,7 @@ interface IssueRow extends Author {
   state_reason?: string | null;
   status?: { name?: string } | null;
   closed_at?: string | null;
+  closed_by?: { login: string } | null;
   labels?: Array<{ name?: string } | string>;
   pull_request?: { merged_at?: string | null } | null;
   repository?: { full_name?: string };
@@ -47,8 +49,8 @@ interface TimelineRow extends Author {
 export interface GithubTrackerOptions {
   /** A token for issues of another repository than `repo` (a linked one); undefined: read without a token, write never. */
   tokenFor?: (repo: string) => string | undefined;
-  /** Further bots whose words count: the App our token belongs to (`<slug>[bot]`). */
-  bots?: readonly string[];
+  /** Everybody's words count, as before BT-7559: for the switch at `linear`, where only package issues are strangers' ground. */
+  trustAll?: boolean;
   /** Write only while the repository is private: security findings (BT-7559). */
   privateOnly?: boolean;
   fetchImpl?: typeof fetch;
@@ -62,13 +64,30 @@ const MAX_PAGES = 30;
 const WRITE_PAUSE_MS = 1000;
 const MAX_WAIT_S = 120;
 
+const headersFor = (token: string | undefined): Record<string, string> => ({
+  ...(token ? { authorization: `Bearer ${token}` } : {}),
+  accept: 'application/vnd.github+json',
+  'content-type': 'application/json',
+  'x-github-api-version': '2022-11-28',
+});
+
 export function githubTracker(repo: string, token: string, opts: GithubTrackerOptions | typeof fetch = {}): LinearClient {
   const o: GithubTrackerOptions = typeof opts === 'function' ? { fetchImpl: opts } : opts;
   const fetchImpl = o.fetchImpl ?? fetch;
   const sleep = o.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-  const bots = new Set([WORKFLOW_BOT, ...(o.bots ?? [])]);
+  if (!githubRef(`${repo}#1`)) throw new Error(`not a repository: ${JSON.stringify(repo)}`);
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  const trusted = (a: Author): boolean => (a.user?.type === 'Bot' ? bots.has(a.user.login) : a.author_association === 'OWNER' || a.author_association === 'COLLABORATOR');
+  /** The login of the token's own account; undefined for a workflow's or an App's token, which have none. */
+  let self: Promise<string | undefined> | undefined;
+  const ownLogin = (): Promise<string | undefined> =>
+    (self ??= fetchImpl('https://api.github.com/user', { headers: headersFor(token) })
+      .then(async (r) => (r.ok ? ((await r.json()) as { login?: string }).login : undefined))
+      .catch(() => undefined));
+  const byPerson = (a: Author): boolean => a.user?.type !== 'Bot' && (a.author_association === 'OWNER' || a.author_association === 'COLLABORATOR');
+  const trusted = async (a: Author): Promise<boolean> =>
+    !!o.trustAll || byPerson(a) || (a.user?.type === 'Bot' && a.user.login === WORKFLOW_BOT) || (!!a.user && a.user.login === (await ownLogin()));
+  /** A person's own words: not a comment of ours that a person's token posted. */
+  const said = (c: TimelineRow): boolean => (byPerson(c) || !!o.trustAll) && !/uat-(?:run|analysis|related)-/.test(c.body ?? '');
   let wrote = false;
 
   async function request(inRepo: string, path: string, init: RequestInit = {}): Promise<Response> {
@@ -82,8 +101,10 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
     for (let tried = 1; ; tried++) {
       const res = await fetchImpl(`https://api.github.com/repos/${inRepo}${path}`, {
         ...init,
-        headers: { ...(auth ? { authorization: `Bearer ${auth}` } : {}), accept: 'application/vnd.github+json', 'content-type': 'application/json', 'x-github-api-version': '2022-11-28' },
+        headers: headersFor(auth),
       });
+      // A redirect turns a POST into a GET: an answer other than "created" is no written issue.
+      if (write && res.ok && res.status !== 201) throw new Error(`GitHub ${inRepo}${path}: HTTP ${res.status} instead of 201; nothing was written`);
       // A secondary rate limit says how long to wait; the request did nothing.
       const wait = Number(res.headers?.get('retry-after') ?? NaN);
       if ((res.status !== 403 && res.status !== 429) || !(wait >= 0 && wait <= MAX_WAIT_S) || tried >= 3) return res;
@@ -105,47 +126,47 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
     throw new Error(`GitHub ${inRepo}${path}: more than ${MAX_PAGES * PER_PAGE} entries`);
   }
 
+  /** An issue of our own list. Id and identifier are the same here: `owner/repo#n`. */
+  const toIssue = (i: IssueRow): LinearIssue => ({ id: `${repo}#${i.number}`, identifier: `${repo}#${i.number}`, url: i.html_url, description: i.body ?? '' });
   /** `owner/repo#n` of the issue GitHub answered with: a moved issue answers from its new place. */
-  const identifierOf = (i: IssueRow, fallback: string): string => {
-    const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)$/.exec(i.html_url);
-    return m ? `${m[1]}#${m[2]}` : `${fallback}#${i.number}`;
+  const movedTo = (i: IssueRow, asked: string): string => {
+    const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(i.html_url);
+    return m ? `${m[1]}#${m[2]}` : asked;
   };
-  const toIssue = (i: IssueRow): LinearIssue => {
-    const identifier = identifierOf(i, repo);
-    return { id: identifier, identifier, url: i.html_url, description: i.body ?? '' };
-  };
-  /** The issue an id or an identifier names; both are `owner/repo#n` here. */
   const place = (id: string): { repo: string; number: number } => {
-    const m = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(id);
-    if (!m) throw new Error(`not an issue on GitHub: ${JSON.stringify(id)}`);
-    return { repo: m[1]!, number: Number(m[2]) };
+    const ref = githubRef(id);
+    if (!ref) throw new Error(`not an issue on GitHub: ${JSON.stringify(id)}`);
+    return ref;
   };
+  /** A private issue seen by a tracker that writes in public: only what the test's own link says may be repeated. */
+  const isSecret = (inRepo: string): boolean => same(inRepo, SECURITY_REPO) && !o.privateOnly;
   async function guardPrivate(inRepo: string): Promise<void> {
     if (!o.privateOnly) return;
     const r = await api<{ private?: boolean }>(inRepo, '');
     if (r.private !== true) throw new Error('refused: a security finding is never filed in a public repository');
   }
 
-  /** What `state_reason: duplicate` does not say: the original, from the newest "Duplicate of" of somebody who may write. */
+  /** What `state_reason: duplicate` does not say: the original, from the newest "Duplicate of" of a person who may write. */
   async function originalOf(at: { repo: string; number: number }): Promise<string | null> {
     let found: string | null = null;
     for await (const c of entries<TimelineRow>(at.repo, `/issues/${at.number}/timeline`)) {
-      if (c.event !== 'commented' || !trusted(c)) continue;
+      if (c.event !== 'commented' || !said(c)) continue;
       const m = /^\s*duplicate of\s+(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/|([\w.-]+\/[\w.-]+)?#)(\d+)\b/im.exec(c.body ?? '');
       if (m) found = `${m[1] ?? m[2] ?? at.repo}#${m[3]}`;
     }
-    return found && parseIssueRef(found) ? found : null;
+    const ref = found ? parseIssueRef(found) : null;
+    // That a public issue is a duplicate of a private one is not for public text.
+    return ref?.where === 'github' && !isSecret(ref.repo) ? found : null;
   }
 
   return {
     async findOpenByToken(t) {
       for (let page = 1; page <= 10; page++) {
         const rows = await api<IssueRow[]>(repo, `/issues?state=open&labels=${GITHUB_LABEL}&per_page=${PER_PAGE}&page=${page}`);
-        const hit = rows.find((r) => !r.pull_request && trusted(r) && r.body?.includes(t));
-        if (hit) return toIssue(hit);
-        if (rows.length < PER_PAGE) break;
+        for (const r of rows) if (!r.pull_request && r.body?.includes(t) && (await trusted(r))) return toIssue(r);
+        if (rows.length < PER_PAGE) return null;
       }
-      return null;
+      throw new Error(`GitHub ${repo}: more than ${10 * PER_PAGE} open ${GITHUB_LABEL} issues; not all were searched`);
     },
     async getIssue(identifier): Promise<IssueState | null> {
       const at = place(identifier);
@@ -158,42 +179,65 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
       // The area `docs` of Linear is the label `documentation` on GitHub.
       const labels = names.includes('documentation') && !names.includes('docs') ? [...names, 'docs'] : names;
       const closed = row.state === 'closed';
-      const stateType = !closed ? 'unstarted' : row.state_reason === 'not_planned' ? 'canceled' : row.state_reason === 'duplicate' ? 'duplicate' : 'completed';
-      const stateName = row.status?.name ?? { unstarted: 'Open', canceled: 'Not planned', duplicate: 'Duplicate', completed: 'Done' }[stateType];
-      const issue: LinearIssue = { ...toIssue(row), labels, stateType, completedAt: closed ? (row.closed_at ?? null) : null };
-      return { issue, stateType, stateName, duplicateOf: stateType === 'duplicate' ? await originalOf(place(issue.identifier)) : null };
+      const fromStranger = !(await trusted(row));
+      // Its author may close an issue as completed: from a stranger that is no word on a fix.
+      const byStranger = closed && fromStranger && !!row.user && row.closed_by?.login === row.user.login;
+      const stateType = !closed ? 'unstarted' : byStranger || row.state_reason === 'not_planned' ? 'canceled' : row.state_reason === 'duplicate' ? 'duplicate' : 'completed';
+      const stateName = byStranger ? 'closed by its author' : row.status?.name ?? { unstarted: 'Open', canceled: 'Not planned', duplicate: 'Duplicate', completed: 'Done' }[stateType];
+      const id = movedTo(row, identifier);
+      const secret = isSecret(place(id).repo);
+      // A stranger can write a run's token into their text, so it is not handed on.
+      const issue: LinearIssue = { id, identifier: id, url: row.html_url, description: fromStranger ? '' : (row.body ?? ''), labels, stateType, completedAt: closed && !secret ? (row.closed_at ?? null) : null };
+      return { issue, stateType, stateName, duplicateOf: stateType === 'duplicate' && !secret ? await originalOf(place(id)) : null };
     },
     // Where the fix of a closed issue is: the commit or the merged PR that closed it since it was
     // last opened again, and what people who may write said in comments.
     async fixEvidence(identifier): Promise<FixEvidence> {
       const at = place(identifier);
-      let links: string[] = [];
+      if (isSecret(at.repo)) return { links: [], comments: [] };
+      let commits: string[] = [];
+      let reopened = '';
+      const prs: Array<{ merged: string; url: string }> = [];
       const comments: Array<{ at: string; body: string }> = [];
       const closes = new RegExp(String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)?#)${at.number}\b`, 'gi');
       for await (const e of entries<TimelineRow>(at.repo, `/issues/${at.number}/timeline`)) {
-        if (e.event === 'reopened') links = [];
-        else if (e.event === 'commented') {
-          if (trusted(e) && e.body && !e.body.includes('uat-run-')) comments.push({ at: e.created_at ?? '', body: e.body });
+        if (e.event === 'reopened') {
+          commits = [];
+          reopened = e.created_at ?? '';
+        }        else if (e.event === 'commented') {
+          if (e.body && said(e)) comments.push({ at: e.created_at ?? '', body: e.body });
         } else if (e.event === 'closed' && e.commit_id) {
           const m = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/commits\//.exec(e.commit_url ?? '');
-          if (m) links.push(`https://github.com/${m[1]}/commit/${e.commit_id}`);
+          if (m) commits.push(`https://github.com/${m[1]}/commit/${e.commit_id}`);
         } else if (e.event === 'cross-referenced') {
           const pr = e.source?.issue;
           const from = pr?.repository?.full_name;
-          if (!pr?.pull_request?.merged_at || !from || !trusted(pr)) continue;
+          // `author_association` is that of the PR's own repository, so only ours count.
+          if (!pr?.pull_request?.merged_at || !from || !parseIssueRef(`${from}#1`) || !(await trusted(pr))) continue;
           // A mention is no fix: the PR has to say that it closes this issue.
-          if ([...(pr.body ?? '').matchAll(closes)].some((m) => same(m[1] ?? m[2] ?? from, at.repo))) links.push(`https://github.com/${from}/pull/${pr.number}`);
+          if ([...(pr.body ?? '').matchAll(closes)].some((m) => same(m[1] ?? m[2] ?? from, at.repo))) prs.push({ merged: pr.pull_request.merged_at, url: `https://github.com/${from}/pull/${pr.number}` });
         }
       }
+      const links = [...prs.filter((p) => p.merged >= reopened).map((p) => p.url), ...commits];
       return { links: [...new Set(links)], comments: comments.sort((a, b) => b.at.localeCompare(a.at)).map((c) => c.body) };
     },
     async createIssue(i) {
       await guardPrivate(repo);
-      return toIssue(await api(repo, `/issues`, { method: 'POST', body: JSON.stringify({ title: i.title, body: i.description, labels: i.labels, ...(i.type ? { type: i.type } : {}) }) }));
+      const post = (type?: string) => request(repo, `/issues`, { method: 'POST', body: JSON.stringify({ title: i.title, body: i.description, labels: i.labels, ...(type ? { type } : {}) }) });
+      let res = await post(i.type);
+      if (res.status === 422 && i.type) res = await post(); // a repository without issue types
+      if (!res.ok) throw new Error(`GitHub ${repo}/issues: HTTP ${res.status}`);
+      const row = (await res.json()) as IssueRow;
+      // What the next run would not find again it would file again, every time: say so now.
+      const labelled = !i.labels.includes(GITHUB_LABEL) || (row.labels ?? []).some((l) => (typeof l === 'string' ? l : l.name) === GITHUB_LABEL);
+      if (!o.trustAll && (!labelled || !(await trusted(row)))) {
+        throw new Error(`filed as ${repo}#${row.number}, but the next run will not know it again: ${labelled ? `its author ${row.user?.login} may not write there` : `the label ${GITHUB_LABEL} was dropped`}`);
+      }
+      return toIssue(row);
     },
     async hasComment(id, t) {
       const at = place(id);
-      for await (const c of entries<Author & { body?: string }>(at.repo, `/issues/${at.number}/comments`)) if (trusted(c) && c.body?.includes(t)) return true;
+      for await (const c of entries<Author & { body?: string }>(at.repo, `/issues/${at.number}/comments`)) if (c.body?.includes(t) && (await trusted(c))) return true;
       return false;
     },
     async addComment(id, body) {
@@ -206,10 +250,11 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
 
 /**
  * GitHub's tracker, and Linear for what is named `BT-…` (BT-7559): a test may link either, and an
- * issue is read and answered where it lives. Without a Linear client a `BT-…` is not found.
+ * issue is read and answered where it lives. Without a Linear client a `BT-…` is one of the old,
+ * closed ones: the open ones got a number on GitHub when they moved.
  */
 export function withLinear(github: LinearClient, linear: LinearClient | null): LinearClient {
-  const isGithub = (id: string) => /^[\w.-]+\/[\w.-]+#\d+$/.test(id);
+  const isGithub = (id: string) => githubRef(id) !== null;
   const of = (id: string): LinearClient => {
     if (isGithub(id)) return github;
     if (!linear) throw new Error(`${id} is in Linear, and there is no key for it`);
@@ -217,7 +262,7 @@ export function withLinear(github: LinearClient, linear: LinearClient | null): L
   };
   return {
     ...github,
-    getIssue: async (id) => (isGithub(id) ? github.getIssue!(id) : linear ? linear.getIssue!(id) : null),
+    getIssue: async (id) => (isGithub(id) ? github.getIssue!(id) : linear ? linear.getIssue!(id) : { issue: { id, identifier: id, stateType: 'canceled' }, stateType: 'canceled', stateName: 'in Linear, not read', duplicateOf: null }),
     fixEvidence: async (id) => of(id).fixEvidence!(id),
     hasComment: async (id, t) => of(id).hasComment(id, t),
     addComment: async (id, body) => of(id).addComment(id, body),
