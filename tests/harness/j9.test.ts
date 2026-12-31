@@ -216,6 +216,21 @@ test('a BUnit failure keeps its file and line with a Hint: before the frames, an
   expect(firstDiagnostic('test', rr(`${head}${hint}\n2 file(s), 3 tests, 1 passed, 2 failed (4.9s)\n${trace}`)), 'the summary').toEqual(none);
 });
 
+test('a failed test is named, not a warning of the build above it (BT-7543)', () => {
+  const warning = "  × Field 'payload' of 'new:' on ExduraEvent expects Dictionary(Symbol, JsonValue)\n     ╭─[./src/event_store/execution_record.bt:110:7]\n";
+  const failure = "FAIL ActivityPoolTest testAnActivityThatCannotRunFailsAtOnce: Assertion failed: expected true, got false\n  at ActivityPoolTest>>each (test/activity/activity_pool_test.bt:273)\n";
+  const want = {
+    command: 'test',
+    file: 'test/activity/activity_pool_test.bt',
+    line: 273,
+    message: 'ActivityPoolTest testAnActivityThatCannotRunFailsAtOnce: Assertion failed: expected true, got false',
+  };
+  expect(firstDiagnostic('test', rr(warning + failure))).toEqual(want);
+  expect(firstDiagnostic('test', { ...rr(''), stderr: warning, stdout: failure }), 'on two streams').toEqual(want);
+  // No test ran, so the compile error is the reason.
+  expect(firstDiagnostic('test', rr(warning))).toMatchObject({ file: 'src/event_store/execution_record.bt', line: 110 });
+});
+
 // ── classification over a fake toolchain ─────────────────────────────────
 
 /** A fake git + beamtalk. `behaviour[pkg-ref]` says what build/test do in each pass. */
