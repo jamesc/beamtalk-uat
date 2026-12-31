@@ -56,13 +56,15 @@ export const GIT_SAFE = ['-c', 'protocol.allow=never', '-c', 'protocol.https.all
 // ── diagnostics ──────────────────────────────────────────────────────────
 
 const strip = (s: string) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+const FAIL = /^\s*FAIL\s+(\S+)\s+(\S+?):?\s+(.*)$/;
 const SUMMARY = /^(Failed to compile\b|\d+ test\(s\) failed|\d+ error\(s\)|Build failed\b)/i;
 
 /**
  * The first real diagnostic in a failed `build`/`test`: a compile error
  * (`× message` + `╭─[./src/x.bt:72:32]`) or a BUnit failure (`FAIL Class selector: "..."`
  * + `at Class>>selector (test/x.bt)`, with or without `Hint: ...` between them), whichever comes
- * first. Summary lines
+ * first. In a `test` a failure comes before anything above it: the tests ran, so a `×` there is
+ * only a warning of the build. Summary lines
  * (`× Failed to compile`, `× 1 test(s) failed`) are used only when nothing better exists.
  */
 export function firstDiagnostic(command: 'build' | 'test', r: Pick<RunResult, 'stdout' | 'stderr' | 'timedOut' | 'code'>, root?: string): Diagnostic {
@@ -76,9 +78,10 @@ export function firstDiagnostic(command: 'build' | 'test', r: Pick<RunResult, 's
   };
   const lines = strip(`${r.stderr}\n${r.stdout}`).split(/\r?\n/);
   let summary: Diagnostic | undefined;
-  for (let i = 0; i < lines.length; i++) {
+  const failed = command === 'test' ? lines.findIndex((l) => FAIL.test(l)) : -1;
+  for (let i = Math.max(failed, 0); i < lines.length; i++) {
     const line = lines[i]!;
-    const fail = /^\s*FAIL\s+(\S+)\s+(\S+?):?\s+(.*)$/.exec(line);
+    const fail = FAIL.exec(line);
     if (fail) {
       let file: string | undefined;
       let lineNo: number | undefined;
