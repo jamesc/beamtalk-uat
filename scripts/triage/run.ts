@@ -10,6 +10,9 @@
 //   tsx scripts/triage/run.ts --post-analysis <analysis.json> --input <analysis-input.json> --run-id N
 //        (BT-5717: the agent's notes as validated data, re-validated here; see lib/triage-analysis.ts)
 //
+// With the switch at `github` (lib/issue-tracker.ts, BT-7559) the Bugs are issues on GitHub:
+// trackers.ts says which token files where.
+//
 // Live only when LINEAR_API_KEY is set and --dry-run is not: without the secret it
 // prints what it would do and exits 0 ("no-ops cleanly when absent"). A fork or PR
 // run never has the secret. A dry run prints the decision for each red (BT-5449): file,
@@ -24,9 +27,9 @@ import {
   executeTriage,
   extractReds,
   linksFor,
-  offlineTracker,
   markFlaky,
   planTriage,
+  publicOutcome,
   postAnalyses,
   dropCuredLegReds,
   legProblemReds,
@@ -36,7 +39,6 @@ import {
   uniqueByFingerprint,
   type JobRow,
   type Leg,
-  type LinearClient,
   type Outcome,
   type Red,
   type RunContext,
@@ -46,8 +48,10 @@ import {
 import { AnalysisInputs, AnalysisNotes, askedFingerprints, validateNotes, type AnalysisInput } from '../../lib/triage-analysis.ts';
 import { loadLegs, triageNeedsProvenance } from '../../lib/triage-input.ts';
 import { ghRecordsApi, readRecords, type Trusted } from '../../lib/provenance.ts';
-import { commitLookup, githubTracker } from './github.ts';
-import { linearClient } from './linear.ts';
+import { issueTracker } from '../../lib/issue-tracker.ts';
+import { commitLookup } from './github.ts';
+import { SECURITY_REPO } from '../../lib/issue-ref.ts';
+import { RELEASE_REPO, trackersFor } from './trackers.ts';
 
 const arg = (name: string): string | undefined => {
   const i = process.argv.indexOf(`--${name}`);
@@ -81,7 +85,7 @@ function withRetry<T>(f: () => T, times: number): T {
 function line(o: Outcome): string {
   switch (o.kind) {
     case 'created':
-      return `created ${o.issue.identifier} for ${o.red.fingerprint} (${o.red.cls}): ${o.red.test} on ${o.red.target}/${o.red.otp}`;
+      return `created ${o.issue.identifier} for ${o.red.fingerprint} (${o.red.cls}): ${o.red.cls === 'security' ? 'details withheld' : o.red.test} on ${o.red.target}/${o.red.otp}`;
     case 'commented':
       return `commented on ${o.issue.identifier} for ${o.red.fingerprint}`;
     case 'noop':
@@ -96,11 +100,13 @@ function line(o: Outcome): string {
 }
 
 async function main(): Promise<void> {
-  const key = process.env.LINEAR_API_KEY;
+  const tracker = issueTracker();
+  const repo = process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat';
+  const trackers = trackersFor(tracker, repo, process.env);
   const runId = Number(arg('run-id') ?? process.env.GITHUB_RUN_ID ?? 0);
 
   if (arg('post-analysis')) {
-    if (!key) return void console.log('::notice title=triage::LINEAR_API_KEY is not set; analysis not posted');
+    if (trackers.dryBecause) return void console.log(`::notice title=triage::${trackers.dryBecause}; analysis not posted`);
     // BT-5717: the notes arrive as data from the analysis job. Re-validated here (shape, the
     // fingerprints triage asked about, the class allowlist, caps, the secret scan) before any is
     // posted: what the agent wrote is never trusted because another job checked it.
@@ -114,16 +120,20 @@ async function main(): Promise<void> {
       return;
     }
     for (const d of v.dropped) console.log(`::warning title=triage analysis::not posted: ${d.reason}`);
-    const notes = v.notes.map((n) => ({ fingerprint: n.fingerprint, text: `Suggested class: \`${n.class}\` (advice only)\n\n${n.note}` }));
-    for (const r of await postAnalyses([linearClient(key), ...(process.env.GH_TOKEN ? [githubTracker(process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat', process.env.GH_TOKEN, { trustAll: true })] : [])], notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
+    // At `github` a note goes to a public issue. One that suspects a security problem doesn't (BT-7559).
+    const held = v.notes.filter((n) => tracker === 'github' && n.class === 'security').length;
+    if (held) console.log(`::error title=triage analysis::${held} note(s) held back; a person has to look at the new Bugs of this run`);
+    if (held) process.exitCode = 1;
+    const notes = v.notes.filter((n) => tracker !== 'github' || n.class !== 'security').map((n) => ({ fingerprint: n.fingerprint, text: `Suggested class: \`${n.class}\` (advice only)\n\n${n.note}` }));
+    const own = trackers.github(repo);
+    for (const r of await postAnalyses([trackers.main, ...(own ? [own] : [])], notes, runId)) console.log(`${r.posted ? 'posted' : 'not posted'}: ${r.fingerprint}`);
     return;
   }
 
-  const dry = flag('dry-run') || !key;
-  if (!flag('dry-run') && !key) console.log('::notice title=triage::LINEAR_API_KEY is not set; dry run only (nothing is filed)');
+  const dry = flag('dry-run') || trackers.dryBecause !== undefined;
+  if (!flag('dry-run') && trackers.dryBecause) console.log(`::notice title=triage::${trackers.dryBecause}; dry run only (nothing is filed)`);
   const out = arg('out') ?? 'triage-out';
   const attempt = Number(arg('attempt') ?? process.env.GITHUB_RUN_ATTEMPT ?? 1);
-  const repo = process.env.GITHUB_REPOSITORY ?? 'jamesc/beamtalk-uat';
   const runUrl = `https://github.com/${repo}/actions/runs/${runId}`;
 
   // BT-5766: a run of a workflow that holds a job running third-party code as the runner user (the
@@ -170,7 +180,9 @@ async function main(): Promise<void> {
     attempt: latest,
     conclusion: arg('conclusion'),
     runUrl,
-    releaseRepo: 'jamesc/beamtalk',
+    releaseRepo: RELEASE_REPO,
+    tracker,
+    securityRepo: SECURITY_REPO,
     toolchain: (t) => facts.get(t) ?? null,
     // --priority 2: triage.yml passes it for a Post-promotion run (BT-5314).
     priority: priorityArg(),
@@ -179,21 +191,8 @@ async function main(): Promise<void> {
     commits: commitLookup(process.env.GH_TOKEN || undefined),
   };
 
-  const ghToken = process.env.GH_TOKEN;
   const actions = planTriage(flagged, ctx);
-  const trackers = new Map<string, LinearClient>();
-  const outcomes = await executeTriage(
-    actions,
-    ctx,
-    key ? linearClient(key) : offlineTracker(),
-    (r) => {
-      const token = r === repo ? ghToken : process.env.DOWNSTREAM_TOKEN;
-      // One tracker per repository for the whole run: it keeps two writes a second apart.
-      if (token && !trackers.has(r)) trackers.set(r, githubTracker(r, token, { trustAll: true }));
-      return trackers.get(r) ?? null;
-    },
-    { dryRun: dry },
-  );
+  const outcomes = await executeTriage(actions, ctx, trackers.main, trackers.github, { dryRun: dry });
 
   mkdirSync(out, { recursive: true });
   const lines = outcomes.map(line);
@@ -224,7 +223,7 @@ async function main(): Promise<void> {
     targets,
   );
   writeFileSync(join(out, 'links.json'), JSON.stringify(links, null, 2));
-  writeFileSync(join(out, 'outcomes.json'), JSON.stringify(outcomes, null, 2));
+  writeFileSync(join(out, 'outcomes.json'), JSON.stringify(outcomes.map(publicOutcome), null, 2));
   const rerun = outcomes.some((o) => o.kind === 'rerun');
   writeFileSync(join(out, 'rerun'), String(rerun));
   const failed = outcomes.filter((o) => o.kind === 'error');
@@ -234,7 +233,7 @@ async function main(): Promise<void> {
   // BT-5810: Bugs an earlier attempt of this run created, still without an analysis note.
   let carried = 0;
   try {
-    if (!dry) carried = await countCarried(outcomes, actions, linearClient(key!), runId);
+    if (!dry) carried = await countCarried(outcomes, actions, trackers.main, runId, tracker === 'github' ? RELEASE_REPO : undefined);
   } catch (e) {
     console.log(`::warning title=triage::could not count carried reds (${(e as Error).message}); analysing`);
     carried = 1; // fails toward analysing; postAnalyses posts once per run anyway

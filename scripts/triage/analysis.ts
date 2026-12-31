@@ -15,6 +15,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { writeOutput } from '../../lib/gh-output.ts';
+import { issueTracker } from '../../lib/issue-tracker.ts';
 import { AnalysisInputs, askedFingerprints, buildAnalysisPrompt, readAgentOutput, validateNotes } from '../../lib/triage-analysis.ts';
 
 const arg = (name: string): string | undefined => {
@@ -34,6 +35,12 @@ if (arg('prompt')) {
   if (v.secret) {
     // Fail closed: the agent was steered into writing something secret-shaped. Nothing leaves.
     console.log('::error title=triage analysis::the agent wrote a secret-shaped string; no note is uploaded or posted');
+    writeFileSync(out, '[]\n');
+    process.exit(1);
+  }
+  // At `github` the notes go to public issues, and this artifact is public (BT-7559). Fail closed too.
+  if (issueTracker() === 'github' && v.notes.some((n) => n.class === 'security')) {
+    console.log('::error title=triage analysis::a note was held back; no note is uploaded or posted. A person has to look at the new Bugs of this run');
     writeFileSync(out, '[]\n');
     process.exit(1);
   }

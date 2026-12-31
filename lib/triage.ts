@@ -133,7 +133,7 @@ const errorText = (e: DetailedError | undefined) => stripAnsi(e?.message ?? e?.v
 function firstLine(message: string | undefined): string {
   return (
     stripAnsi(message)
-      .split(/\r?\n/)
+      .split(/\r\n|[\r\n\u2028\u2029]/)
       .map((l) => l.trim())
       .find((l) => l) ?? ''
   );
@@ -151,6 +151,20 @@ const span = (text: string, cap = true) => `\`${(cap ? oneLine(text) : text.repl
  * ``` is not used, since not every tracker's markdown honours one.
  */
 const fenced = (text: string): string[] => ['```', text.replace(/`{3,}/g, (m) => "'".repeat(m.length)), '```'];
+
+/**
+ * What triage writes, with everything made harmless that a log could have put in it (BT-7559): a
+ * marker that is not one of `own` (triage finds its Bugs by them, so a log that quotes another
+ * red's would swallow that red), and control characters (markdown ends a line at a lone CR).
+ */
+const sealed = (text: string, ...own: string[]): string =>
+  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/uat-(?:fp|test|run|analysis|related)-[\w-]*/g, (m) => (own.includes(m) ? m : m.replace('uat-', 'uat_')));
+/** The leg's facts as text: its report writes them, so only what a version, tag or file name needs stays. */
+function factsOf(ctx: Pick<RunContext, 'toolchain'>, red: Pick<Red, 'target'>): ToolchainFacts | null {
+  const t = ctx.toolchain(red.target);
+  const plain = <T extends string | null | undefined>(v: T): T => (typeof v === 'string' ? v.replace(/[^\w.+-]/g, '?') : v) as T;
+  return t && { ...t, channel: plain(t.channel), version: plain(t.version), tag: plain(t.tag), asset: plain(t.asset), sha256: plain(t.sha256) };
+}
 
 type DetailedResult = { error?: DetailedError; errors?: DetailedError[]; steps?: DetailedStep[] };
 
@@ -276,6 +290,10 @@ export interface RunContext {
   runUrl: string;
   /** Where the released artifacts live, for the public artifact link. */
   releaseRepo: string;
+  /** Where new Bugs go (lib/issue-tracker.ts, BT-7559); unset is `linear`. */
+  tracker?: 'linear' | 'github';
+  /** With `tracker: 'github'`: the private repository for security findings. */
+  securityRepo?: string;
   /** What the leg for `target` installed (null when no leg reported it). */
   toolchain: (target: TargetName) => ToolchainFacts | null;
   /**
@@ -433,20 +451,39 @@ export function areaOf(testId: string): string {
 
 export const SIZE_DEFAULT = 'M';
 
-/** Where a red is filed (ADR 0154 § 11): Linear BT, or a GitHub repository. */
-export type Destination = { where: 'linear' } | { where: 'github'; repo: string; role: 'harness' | 'owner' | 'package' };
+/**
+ * Where a red is filed (ADR 0154 § 11): Linear BT, or a GitHub repository. `product` and `security`
+ * are what goes to BT while the switch is at `linear` (BT-7559).
+ */
+export type Destination = { where: 'linear' } | { where: 'github'; repo: string; role: 'harness' | 'owner' | 'package' | 'product' | 'security' };
 
-export function destinationOf(red: Red, kind: 'file' | 'notify', ctx: Pick<RunContext, 'repo'>): Destination {
+/** The product's own tracker: BT, or with the switch at `github` its repository. Never for a security red. */
+function productDestination(ctx: Partial<Pick<RunContext, 'tracker' | 'releaseRepo'>>): Destination {
+  return ctx.tracker === 'github' ? { where: 'github', repo: ctx.releaseRepo ?? 'jamesc/beamtalk', role: 'product' } : { where: 'linear' };
+}
+
+export function destinationOf(red: Red, kind: 'file' | 'notify', ctx: Pick<RunContext, 'repo'> & Partial<Pick<RunContext, 'tracker' | 'releaseRepo' | 'securityRepo'>>): Destination {
   if (kind === 'notify') return { where: 'github', repo: ctx.repo, role: 'owner' }; // infra: nothing in BT; the owner is told here
   if (red.cls === 'harness') return { where: 'github', repo: ctx.repo, role: 'harness' }; // uat's own bug
   if (red.cls === 'downstream' && red.repo) return { where: 'github', repo: red.repo, role: 'package' };
-  return { where: 'linear' };
+  if (red.cls === 'security' && ctx.tracker === 'github') {
+    // The product's repository is public: without the private one there is no place for it.
+    if (!ctx.securityRepo) throw new Error('no private repository for security findings is configured; nothing is filed');
+    return { where: 'github', repo: ctx.securityRepo, role: 'security' };
+  }
+  return productDestination(ctx);
 }
 
 export const GITHUB_LABEL = 'uat-triage';
 
-export function labelsFor(red: Red & { flaky: boolean }, dest: Destination = { where: 'linear' }): string[] {
+export function labelsFor(red: Red & { flaky: boolean }, dest: Destination = { where: 'linear' }, ctx: Pick<RunContext, 'priority'> = {}): string[] {
   const flaky = red.flaky ? ['flaky'] : [];
+  if (dest.where === 'github' && (dest.role === 'product' || dest.role === 'security')) {
+    // jamesc/beamtalk's labels (its docs/development/issues.md). `needs-spec`, never `agent-ready`:
+    // on GitHub work starts only when a person with write access says so.
+    const doc = red.cls === 'docs' ? ['documentation'] : [];
+    return [GITHUB_LABEL, red.cls, areaOf(red.test), ...doc, SIZE_DEFAULT, 'needs-spec', `P${priorityFor(red, ctx)}`, ...flaky];
+  }
   if (dest.where === 'github') return [GITHUB_LABEL, red.cls, ...flaky];
   // docs files with area docs; performance adds its label (ADR § 11).
   const area = red.cls === 'docs' ? 'docs' : areaOf(red.test);
@@ -462,7 +499,7 @@ export function titleFor(red: Red & { flaky: boolean }, kind: 'file' | 'notify')
 }
 
 function reproFor(red: Red, ctx: RunContext): string {
-  const tc = ctx.toolchain(red.target);
+  const tc = factsOf(ctx, red);
   const sel = tc?.tag ?? tc?.version ?? 'latest';
   const [file = '', path = ''] = red.test.split('::');
   const leaf = (path.split(' › ').at(-1) ?? path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -475,7 +512,7 @@ function assetUrl(t: ToolchainFacts | null, ctx: RunContext): string | null {
 }
 
 export function bodyFor(red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify', related: string[] = [], regressedFrom: string[] = [], fixedIn: string[] = []): string {
-  const t = ctx.toolchain(red.target);
+  const t = factsOf(ctx, red);
   const lines = [
     `Surfaced by beamtalk-uat (ADR 0154 § 11). Filed by triage.yml; do not weaken the test (CLAUDE.md rule 2).`,
     ``,
@@ -536,7 +573,7 @@ export type Outcome =
  *  2. the open Bug with this exact fingerprint (an exact repeat): comment;
  *  3. the open Bug for this test (`uat-test-`: another leg or another error line): comment;
  *  4. else create one.
- * Links are followed only for a Bug filed in Linear (`kind: 'file'`, a Linear tracker).
+ * Links are followed only for a Bug of the product (`kind: 'file'`; in Linear, or on GitHub in its repository).
  */
 export type Decision =
   | { kind: 'comment'; issue: LinearIssue; via: 'linked' | 'fingerprint' | 'test'; from?: string; regressedFrom: string[]; fixedIn?: string[] }
@@ -769,20 +806,24 @@ export async function decide(
   red: Red,
   kind: 'file' | 'notify',
   dest: Destination = { where: 'linear' },
-  ctx: Partial<Pick<RunContext, 'priority' | 'toolchain' | 'commits' | 'releaseRepo'>> = {},
+  ctx: Partial<Pick<RunContext, 'priority' | 'toolchain' | 'commits' | 'releaseRepo' | 'tracker'>> = {},
 ): Promise<Decision> {
   let regressedFrom: string[] = [];
   let fixedIn: string[] = [];
-  const linked = dest.where === 'linear' && kind === 'file' && tracker.getIssue && followsLinks(red, ctx) ? (red.linked ?? []) : [];
+  const product = dest.where === 'linear' || dest.role === 'product';
+  const linked = product && kind === 'file' && tracker.getIssue && followsLinks(red, ctx) ? (red.linked ?? []) : [];
   if (linked.length) {
     const r = await resolveLinked(tracker, linked, linkLabelFor(red));
     if (r.open) return { kind: 'comment', issue: r.open.issue, via: 'linked', from: r.open.from, regressedFrom };
     regressedFrom = r.closed;
+    // Linear is not public and a Bug there can be a security one: of a `BT-…` a public issue says
+    // the number that targets.toml names, never what it duplicates or where its fix is (BT-7559).
+    if (ctx.tracker === 'github') regressedFrom = regressedFrom.map((c) => c.replace(/^(BT-\d+) \(.*$/s, '$1 (closed in Linear)'));
     // BT-5599: a Done link whose fix is not in the candidate explains the red: not a regression.
     if (r.done.length) {
       const f = await pendingFixes(tracker, r.done, red, ctx);
       if (f.pending.length) return { kind: 'pending', pending: f.pending, regressedFrom };
-      fixedIn = f.fixedIn;
+      fixedIn = ctx.tracker === 'github' ? f.fixedIn.map((x) => (x.startsWith('BT-') ? 'the fix of a linked Bug in Linear is in the candidate' : x)) : f.fixedIn;
     }
   }
   const found = fixedIn.length ? { fixedIn } : {};
@@ -805,7 +846,7 @@ export function describeDecision(d: Decision, kind: 'file' | 'notify'): string {
 
 /** The comment a repeat leaves. A security red names neither the test, the step nor the error. */
 export function commentFor(red: Red & { flaky: boolean }, ctx: RunContext, d: Extract<Decision, { kind: 'comment' }>): string {
-  const tc = ctx.toolchain(red.target);
+  const tc = factsOf(ctx, red);
   const lines = [
     `Still red${red.flaky ? ' (flaky: it passed on a later attempt of this run)' : ''}: ${ctx.runUrl} (attempt ${ctx.attempt}).`,
     `- Leg: \`${red.target}\`, OTP \`${red.otp}\`; channel \`${tc?.channel ?? 'unknown'}\`, version \`${tc?.version ?? 'unknown'}\`, sha256 \`${tc?.sha256 ?? 'unknown'}\``,
@@ -826,7 +867,7 @@ export function commentFor(red: Red & { flaky: boolean }, ctx: RunContext, d: Ex
  * candidate. Only toolchain and docs reds get here (followsLinks), so the test and error are named.
  */
 export function pendingCommentFor(red: Red & { flaky: boolean }, ctx: RunContext, p: PendingFix): string {
-  const tc = ctx.toolchain(red.target);
+  const tc = factsOf(ctx, red);
   const fix = p.fix?.length ? `\`${p.fix.join('`, `')}\`${p.note ? ` (${p.note})` : ''}` : `unknown${p.note ? ` (${p.note})` : ''}`;
   return [
     `Red on a candidate, not filed as a regression: ${p.reason} (BT-5599).`,
@@ -844,6 +885,19 @@ export function pendingCommentFor(red: Red & { flaky: boolean }, ctx: RunContext
   ].join('\n');
 }
 
+/**
+ * An outcome as the run's artifact shows it, which is public (BT-7559): no text of an issue (a
+ * private one's can hold an exploit), and of a security red only that there was one, and where.
+ */
+export function publicOutcome(o: Outcome): object {
+  if (o.kind === 'rerun') return o;
+  const { target, otp, attempt, cls, fingerprint } = o.red;
+  const red = o.red.cls === 'security' ? { target, otp, attempt, cls, fingerprint } : o.red;
+  if (!('issue' in o)) return { ...o, red };
+  const { description: _text, ...issue } = o.issue;
+  return { ...o, red, issue };
+}
+
 /** Create the Bug, or comment on the open one (linked, same fingerprint or same test); never twice for the same run. */
 export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean }, ctx: RunContext, kind: 'file' | 'notify', dest: Destination = { where: 'linear' }, related: string[] = []): Promise<Outcome> {
   const d = await decide(linear, red, kind, dest, ctx);
@@ -852,24 +906,25 @@ export async function fileRed(linear: LinearClient, red: Red & { flaky: boolean 
     let first: Outcome | null = null;
     for (const p of d.pending) {
       const done = p.issue.description?.includes(rt) || (await linear.hasComment(p.issue.id, rt));
-      if (!done) await linear.addComment(p.issue.id, pendingCommentFor(red, ctx, p));
+      if (!done) await linear.addComment(p.issue.id, sealed(pendingCommentFor(red, ctx, p), rt));
       first ??= { kind: done ? 'noop' : 'commented', red, issue: p.issue, via: 'pending-fix' };
     }
     return first!;
   }
   if (d.kind === 'create') {
     const issue = await linear.createIssue({
-      title: titleFor(red, kind),
-      description: `${bodyFor(red, ctx, kind, related, d.regressedFrom, d.fixedIn)}\n\n${runToken(ctx, red)}`,
-      labels: labelsFor(red, dest),
+      title: sealed(titleFor(red, kind)),
+      description: sealed(`${bodyFor(red, ctx, kind, related, d.regressedFrom, d.fixedIn)}\n\n${runToken(ctx, red)}`, fpToken(red.fingerprint), testToken(red.test, red.cls), runToken(ctx, red)),
+      labels: labelsFor(red, dest, ctx),
       priority: priorityFor(red, ctx),
+      ...(dest.where === 'github' && (dest.role === 'product' || dest.role === 'security') ? { type: 'Bug' } : {}),
     });
     return { kind: 'created', red, issue };
   }
   const open = d.issue;
   const rt = runToken(ctx, red);
   if (open.description?.includes(rt) || (await linear.hasComment(open.id, rt))) return { kind: 'noop', red, issue: open, via: d.via };
-  await linear.addComment(open.id, commentFor(red, ctx, d));
+  await linear.addComment(open.id, sealed(commentFor(red, ctx, d), rt));
   // A package issue filed since the Bug was created corrects its stale "NOT filed" note.
   // Only real links, and each once (a token per link), never "NOT filed" text.
   for (const r of related.filter((x) => !x.includes('NOT filed') && !open.description?.includes(x))) {
@@ -897,15 +952,17 @@ export function skipsAnalysis(o: Outcome): boolean {
  * comment. A security red (never analysed) and a GitHub-filed Bug are not counted. A tracker error counts it (fails toward analysing). A Bug of another run is not
  * counted: a known red repeating on every run must not cost an agent run.
  */
-export async function countCarried(outcomes: Outcome[], actions: Action[], linear: LinearClient, runId: number): Promise<number> {
+export async function countCarried(outcomes: Outcome[], actions: Action[], linear: LinearClient, runId: number, productRepo?: string): Promise<number> {
+  // `productRepo` (BT-7559): with the switch at `github` the product's Bugs are issues there.
+  const ours = (id: string): boolean => (productRepo ? id.startsWith(`${productRepo}#`) : /^BT-\d+$/.test(id));
   const analysable = new Set(actions.flatMap((a) => (a.kind === 'file' || a.kind === 'notify') && a.red.cls !== 'security' ? [a.red.fingerprint] : []));
   const seen = new Set<string>();
   let n = 0;
   for (const o of outcomes) {
     if ((o.kind !== 'commented' && o.kind !== 'noop') || o.via !== 'fingerprint') continue;
     const fp = o.red.fingerprint;
-    // Linear Bugs only: a GitHub-filed Bug (harness, downstream) cannot be checked with this client.
-    if (!analysable.has(fp) || !/^BT-\d+$/.test(o.issue.identifier) || seen.has(o.issue.identifier) || !o.issue.description?.includes(`uat-run-${runId}-`)) continue;
+    // The product's Bugs only: a harness or downstream one cannot be checked with this client.
+    if (!analysable.has(fp) || !ours(o.issue.identifier) || seen.has(o.issue.identifier) || !o.issue.description?.includes(`uat-run-${runId}-`)) continue;
     seen.add(o.issue.identifier);
     try {
       if (await linear.hasComment(o.issue.id, `uat-analysis-${runId}-${fp}`)) continue;
@@ -938,7 +995,9 @@ export function offlineTracker(): LinearClient {
  * Run the plan. `linear` is null in dry-run: nothing is looked up or written.
  * `github(repo)` is the GitHub tracker for a repository (null when no token): `harness`
  * reds and the owner notification go to this repo's issues, `downstream` reds to the
- * package's repo with a BT Bug linking it (ADR 0154 § 11).
+ * package's repo with a BT Bug linking it (ADR 0154 § 11). With `ctx.tracker` at `github`
+ * (BT-7559) the product's reds go to its repository and a security red to the private one; a red
+ * that has no token for its place is an error, so the triage run turns red.
  * `dryRun` with a tracker (BT-5449): look up, decide, and report the decision per red as
  * `skipped` ("dry-run: would ..."), writing nothing.
  */
@@ -977,12 +1036,17 @@ export async function executeTriage(
         else {
           const gh = github(dest.repo);
           if (!gh) {
-            if (dest.role === 'package') out.push(await fileRed(linear, a.red, ctx, a.kind, { where: 'linear' }, [`package issue NOT filed in ${dest.repo}: no GitHub token for it`]));
+            const product = productDestination(ctx);
+            const tracker = product.where === 'linear' ? linear : github(product.repo);
+            if (dest.role === 'package' && tracker) out.push(await fileRed(tracker, a.red, ctx, a.kind, product, [`package issue NOT filed in ${dest.repo}: no GitHub token for it`]));
+            // Never "skipped": a red of the product that nobody hears of (BT-7559).
+            else if (dest.role !== 'harness' && dest.role !== 'owner') out.push({ kind: 'error', red: a.red, message: `no token for issues in ${dest.repo}; nothing is filed` });
             else out.push({ kind: 'skipped', red: a.red, reason: `no GitHub tracker for ${dest.repo}` });
             continue;
           }
           const filed = await fileRed(gh, a.red, ctx, a.kind, dest);
-          if (dest.role === 'package' && filed.kind !== 'skipped' && filed.kind !== 'rerun' && filed.kind !== 'error') {
+          // On GitHub the package's issue is enough: an issue is where its code changes (BT-7559).
+          if (dest.role === 'package' && ctx.tracker !== 'github' && filed.kind !== 'skipped' && filed.kind !== 'rerun' && filed.kind !== 'error') {
             // linked from a BT comment: the BT Bug tracks the package's issue
             const bt = await fileRed(linear, a.red, ctx, a.kind, { where: 'linear' }, [`package issue ${filed.issue.url ?? filed.issue.identifier}`]);
             out.push(filed, bt);
@@ -1092,7 +1156,7 @@ export async function postAnalyses(trackers: LinearClient | LinearClient[], note
       out.push({ fingerprint: n.fingerprint, posted: false });
       continue;
     }
-    await linear.addComment(issue.id, `Automated analysis (written by an agent from untrusted logs; verify before acting):\n\n${n.text.trim().slice(0, 6000)}\n\n${token}`);
+    await linear.addComment(issue.id, `Automated analysis (written by an agent from untrusted logs; verify before acting):\n\n${sealed(n.text.trim().slice(0, 6000))}\n\n${token}`);
     out.push({ fingerprint: n.fingerprint, posted: true });
   }
   return out;

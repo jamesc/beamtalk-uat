@@ -121,6 +121,9 @@ gate cannot see (a crash while developing a test, contract drift by hand) are st
 yours to file with the Linear MCP; the full recipe is in `CLAUDE.md`. A red in a
 `Post-promotion` run is filed at priority 2.
 
+With `{"tracker": "github"}` in `.github/issue-tracker.json`, Bugs are issues on GitHub instead
+(BT-7559): see `CLAUDE.md` § Linear or GitHub. A security finding never goes to a public repository.
+
 ## The promotion handshake (BT-5314)
 
 Only `blocking` tests decide a gate run, and the result is one of three values:
