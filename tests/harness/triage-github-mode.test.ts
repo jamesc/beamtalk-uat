@@ -143,7 +143,7 @@ test('each repository gets its own token, the security repository a tracker that
   const asked: Array<{ url: string; auth: string | null; method: string }> = [];
   const fetchImpl = (async (url: string, init: RequestInit = {}) => {
     asked.push({ url, auth: new Headers(init.headers).get('authorization'), method: init.method ?? 'GET' });
-    return new Response(JSON.stringify(url.endsWith('/issues') && init.method === 'POST' ? { number: 1, html_url: 'https://github.com/a/b/issues/1', author_association: 'OWNER' } : { private: false }), { status: init.method === 'POST' ? 201 : 200 });
+    return new Response(JSON.stringify(url.endsWith('/issues') && init.method === 'POST' ? { number: 1, html_url: 'https://github.com/a/b/issues/1', author_association: 'OWNER' } : { private: false, login: 'jamesc' }), { status: init.method === 'POST' ? 201 : 200 });
   }) as typeof fetch;
   const env = { GH_TOKEN: 'uat', ISSUES_TOKEN: 'product', SECURITY_ISSUES_TOKEN: 'sec', DOWNSTREAM_TOKEN: 'down' };
   const t = trackersFor('github', UAT, env, fetchImpl);
@@ -174,7 +174,7 @@ test('a log that quotes the markers of another red swallows nothing: not its Bug
     const linear = new Fake('linear');
     const c = ctx({ tracker });
     const b = red({ fingerprint: 'b'.repeat(16), test: 'cli/other.test.ts::b' });
-    const quoted = `${fpToken(b.fingerprint)} ${runToken(c, b)}`;
+    const quoted = `${fpToken(b.fingerprint)} uat-fp-${fpToken(b.fingerprint)} uat-fp-${runToken(c, b)} ${fpToken('a'.repeat(16))}${fpToken(b.fingerprint)}`;
     const a = red({ errorRaw: quoted, error: quoted, step: quoted, caught: [{ step: quoted, line: quoted }] });
     expect((await run([a, b], w, c, linear)).map((o) => o.kind), tracker).toEqual(['created', 'created']);
     const made = (tracker === 'github' ? w.get(RELEASE_REPO)! : linear).made;
@@ -211,7 +211,7 @@ test('of a linked Bug in Linear a public issue says its number only, not what it
   gh.fixEvidence = async () => ({ links: [`https://github.com/${RELEASE_REPO}/commit/abcdef1234567`], comments: [] });
   await run([red({ linked: ['BT-1'] })], w);
   const body = gh.made[0]!.description;
-  expect(body).toContain('BT-1 (closed in Linear)');
+  expect(body).toContain('BT-1 (in Linear)');
   expect(body).not.toMatch(/BT-777|abcdef1234567/);
 });
 
@@ -220,4 +220,41 @@ test('the public artifact holds no text of an issue, and of a security red only 
   expect(JSON.stringify(o)).not.toMatch(/secret (name|error|detail)|the exploit/);
   expect(o).toMatchObject({ kind: 'commented', issue: { identifier: `${SECURITY_REPO}#1` }, red: { cls: 'security', target: 'linux-x86_64' } });
   expect(publicOutcome({ kind: 'created', red: red(), issue: { id: 'i', identifier: 'BT-1', description: 'text' } })).toMatchObject({ red: { test: red().test }, issue: { identifier: 'BT-1' } });
+});
+
+test('at linear a repository named in another case has the same token, and takes none from the harness reds', async () => {
+  const env = { LINEAR_API_KEY: 'k', GH_TOKEN: 'uat' };
+  const t = trackersFor('linear', UAT, env);
+  expect(t.github(UAT.toUpperCase())).not.toBeNull();
+  expect(t.github(UAT)).not.toBeNull();
+  expect(t.github('jamesc/pkg')).toBeNull();
+});
+
+test("a token that is no person's is refused before the first write; after an issue that is not ours no second one is made", async () => {
+  let posts = 0;
+  const world = (login: string | null) =>
+    trackersFor('github', UAT, { ISSUES_TOKEN: 'product' }, (async (url: string, init: RequestInit) => {
+      if (url.endsWith('/user')) return new Response(JSON.stringify({ login }), { status: login ? 200 : 403 });
+      if (init.method === 'POST') posts++;
+      return new Response(JSON.stringify({ number: 1, html_url: 'u', labels: [], author_association: 'OWNER' }), { status: 201 });
+    }) as typeof fetch).main;
+  const n = { title: 't', description: 'd', labels: ['uat-triage'], priority: 3 };
+  await expect(world(null).createIssue(n)).rejects.toThrow("no person's");
+  expect(posts).toBe(0);
+  const t = world('jamesc');
+  await expect(t.createIssue(n)).rejects.toThrow('the label uat-triage was dropped');
+  await expect(t.createIssue(n)).rejects.toThrow('nothing more is filed there in this run');
+  expect(posts).toBe(1);
+});
+
+test('a closed private issue that a test links swallows no red: its fix and date are withheld, so the red is filed', async () => {
+  const w = world(RELEASE_REPO);
+  w.get(RELEASE_REPO)!.states.set(`${SECURITY_REPO}#5`, { stateType: 'completed' });
+  expect((await run([red({ linked: [`${SECURITY_REPO}#5`] })], w)).map((o) => o.kind)).toEqual(['created']);
+});
+
+test('a report that names the security repository as a package files where people look', async () => {
+  const w = world(RELEASE_REPO, SECURITY_REPO);
+  await run([red({ cls: 'downstream', repo: 'jamesc/Beamtalk-UAT-security' })], w);
+  expect([w.get(SECURITY_REPO)!.made.length, w.get(RELEASE_REPO)!.made.length]).toEqual([0, 1]);
 });

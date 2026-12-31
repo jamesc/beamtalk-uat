@@ -474,7 +474,8 @@ was found by the `cli_*` scenarios, which is exactly the drift this gate is for.
   the last two never from its own comments, which quote logs.
 - **Tokens** (`scripts/triage/trackers.ts`): `GH_TOKEN` for this repository, `ISSUES_TOKEN` for jamesc/beamtalk,
   `SECURITY_ISSUES_TOKEN` for the private one, `DOWNSTREAM_TOKEN` for packages. A red without a token for its
-  place is an error, never skipped.
+  place is an error, never skipped. All but `GH_TOKEN` are a person's (fine-grained, issues only): an App's own
+  issues would not count as ours, so such a token is refused.
 - **`BT-…` numbers stay.** What was closed in Linear is not renumbered, and triage reads it there while
   `LINEAR_API_KEY` is set.
 

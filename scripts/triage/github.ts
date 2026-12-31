@@ -49,6 +49,11 @@ interface TimelineRow extends Author {
 export interface GithubTrackerOptions {
   /** A token for issues of another repository than `repo` (a linked one); undefined: read without a token, write never. */
   tokenFor?: (repo: string) => string | undefined;
+  /**
+   * The token has to be a person's. An App's own issues would not count as ours (`trusted`), and
+   * every run would file them again: refused before the first write.
+   */
+  personal?: boolean;
   /** Everybody's words count, as before BT-7559: for the switch at `linear`, where only package issues are strangers' ground. */
   trustAll?: boolean;
   /** Write only while the repository is private: security findings (BT-7559). */
@@ -96,6 +101,8 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
   /** `inRepo` is where the words stand: our own account there is that of the token we use there. */
   const trusted = async (a: Author, inRepo = repo): Promise<boolean> =>
     !!o.trustAll || byPerson(a) || (a.user?.type === 'Bot' && a.user.login === WORKFLOW_BOT) || (!!a.user && a.user.login === (await ownLogin(tokenOf(inRepo))));
+  /** Why no further issue is created in this run. */
+  let refused: string | undefined;
   /** A person's own words: not a comment of ours that a person's token posted. */
   const said = (c: TimelineRow): boolean => (byPerson(c) || !!o.trustAll) && !/uat-(?:run|analysis|related)-/.test(c.body ?? '');
   let wrote = false;
@@ -188,14 +195,14 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
       const names = (row.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? '')));
       // The area `docs` of Linear is the label `documentation` on GitHub.
       const labels = names.includes('documentation') && !names.includes('docs') ? [...names, 'docs'] : names;
+      const id = movedTo(row, identifier);
+      const secret = isSecret(place(id).repo);
       const closed = row.state === 'closed';
       const fromStranger = !(await trusted(row, at.repo));
       // Its author may close an issue as completed: from a stranger that is no word on a fix.
       const byStranger = closed && fromStranger && !!row.user && row.closed_by?.login === row.user.login;
       const stateType = !closed ? 'unstarted' : byStranger || row.state_reason === 'not_planned' ? 'canceled' : row.state_reason === 'duplicate' ? 'duplicate' : 'completed';
-      const stateName = byStranger ? 'closed by its author' : row.status?.name ?? { unstarted: 'Open', canceled: 'Not planned', duplicate: 'Duplicate', completed: 'Done' }[stateType];
-      const id = movedTo(row, identifier);
-      const secret = isSecret(place(id).repo);
+      const stateName = byStranger ? 'closed by its author' : (!secret && row.status?.name) || { unstarted: 'Open', canceled: 'Not planned', duplicate: 'Duplicate', completed: 'Done' }[stateType];
       // A stranger can write a run's token into their text, so it is not handed on.
       const issue: LinearIssue = { id, identifier: id, url: row.html_url, description: fromStranger || secret ? '' : (row.body ?? ''), labels, stateType, completedAt: closed && !secret ? (row.closed_at ?? null) : null };
       return { issue, stateType, stateName, duplicateOf: stateType === 'duplicate' && !secret ? await originalOf(place(id)) : null };
@@ -234,6 +241,8 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
     async createIssue(i) {
       await guardPrivate(repo);
       const post = (type?: string) => request(repo, `/issues`, { method: 'POST', body: JSON.stringify({ title: i.title, body: i.description, labels: i.labels, ...(type ? { type } : {}) }) });
+      if (refused) throw new Error(refused);
+      if (o.personal && !(await ownLogin(token))) throw new Error(`GitHub ${repo}: the token is no person's (or GitHub does not say whose); nothing was written`);
       let res = await post(i.type);
       if (res.status === 422 && i.type) res = await post(); // a repository without issue types
       if (!res.ok) throw new Error(`GitHub ${repo}/issues: HTTP ${res.status}`);
@@ -241,7 +250,9 @@ export function githubTracker(repo: string, token: string, opts: GithubTrackerOp
       // What the next run would not find again it would file again, every time: say so now.
       const labelled = !i.labels.includes(GITHUB_LABEL) || (row.labels ?? []).some((l) => (typeof l === 'string' ? l : l.name) === GITHUB_LABEL);
       if (!o.trustAll && (!labelled || !(await trusted(row)))) {
-        throw new Error(`filed as ${repo}#${row.number}, but the next run will not know it again: ${labelled ? `its author ${row.user?.login} may not write there` : `the label ${GITHUB_LABEL} was dropped`}`);
+        const why = labelled ? `its author ${row.user?.login} may not write there` : `the label ${GITHUB_LABEL} was dropped`;
+        refused = `GitHub ${repo}: nothing more is filed there in this run: ${why}`;
+        throw new Error(`filed as ${repo}#${row.number}, but the next run will not know it again: ${why}`);
       }
       return toIssue(row);
     },

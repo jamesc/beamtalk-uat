@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto';
 import { TargetName as TargetNameSchema, type TargetName } from '../schemas/index.ts';
 import { ANSI, PUBLIC_CLASSES, classify, normaliseError, type Annotation, type FailureClass } from './classify.ts';
 import { GLOBAL_TIMEOUT_ERROR, NON_FAILING_CLASSES } from './gate-result.ts';
+import { SECURITY_REPO } from './issue-ref.ts';
 import { gatesOn, statusOn, type TargetsFile } from './targets.ts';
 
 // ───────────────────────────── reds ─────────────────────────────
@@ -158,7 +159,7 @@ const fenced = (text: string): string[] => ['```', text.replace(/`{3,}/g, (m) =>
  * red's would swallow that red), and control characters (markdown ends a line at a lone CR).
  */
 const sealed = (text: string, ...own: string[]): string =>
-  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/uat-(?:fp|test|run|analysis|related)-[\w-]*/g, (m) => (own.includes(m) ? m : m.replace('uat-', 'uat_')));
+  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/uat-(?=(?:fp|test|run|analysis|related)-)/g, (m, at: number, all: string) => (own.some((o) => all.startsWith(o, at)) ? m : 'uat_'));
 /** The leg's facts as text: its report writes them, so only what a version, tag or file name needs stays. */
 function factsOf(ctx: Pick<RunContext, 'toolchain'>, red: Pick<Red, 'target'>): ToolchainFacts | null {
   const t = ctx.toolchain(red.target);
@@ -465,7 +466,8 @@ function productDestination(ctx: Partial<Pick<RunContext, 'tracker' | 'releaseRe
 export function destinationOf(red: Red, kind: 'file' | 'notify', ctx: Pick<RunContext, 'repo'> & Partial<Pick<RunContext, 'tracker' | 'releaseRepo' | 'securityRepo'>>): Destination {
   if (kind === 'notify') return { where: 'github', repo: ctx.repo, role: 'owner' }; // infra: nothing in BT; the owner is told here
   if (red.cls === 'harness') return { where: 'github', repo: ctx.repo, role: 'harness' }; // uat's own bug
-  if (red.cls === 'downstream' && red.repo) return { where: 'github', repo: red.repo, role: 'package' };
+  // The report names the package. The security repository is none: nobody would see the red there.
+  if (red.cls === 'downstream' && red.repo && red.repo.toLowerCase() !== SECURITY_REPO) return { where: 'github', repo: red.repo, role: 'package' };
   if (red.cls === 'security' && ctx.tracker === 'github') {
     // The product's repository is public: without the private one there is no place for it.
     if (!ctx.securityRepo) throw new Error('no private repository for security findings is configured; nothing is filed');
@@ -818,10 +820,13 @@ export async function decide(
     regressedFrom = r.closed;
     // Linear is not public and a Bug there can be a security one: of a `BT-…` a public issue says
     // the number that targets.toml names, never what it duplicates or where its fix is (BT-7559).
-    if (ctx.tracker === 'github') regressedFrom = regressedFrom.map((c) => c.replace(/^(BT-\d+) \(.*$/s, '$1 (closed in Linear)'));
+    if (ctx.tracker === 'github') regressedFrom = regressedFrom.map((c) => c.replace(/^(BT-\d+) \(.*$/s, '$1 (in Linear)'));
     // BT-5599: a Done link whose fix is not in the candidate explains the red: not a regression.
-    if (r.done.length) {
-      const f = await pendingFixes(tracker, r.done, red, ctx);
+    // A private issue withholds its date and its fix: "not yet in the candidate" could never end, so
+    // the red is filed.
+    const done = r.done.filter((d) => ctx.tracker !== 'github' || d.issue.identifier.startsWith('BT-') || d.issue.completedAt);
+    if (done.length) {
+      const f = await pendingFixes(tracker, done, red, ctx);
       if (f.pending.length) return { kind: 'pending', pending: f.pending, regressedFrom };
       fixedIn = ctx.tracker === 'github' ? f.fixedIn.map((x) => (x.startsWith('BT-') ? 'the fix of a linked Bug in Linear is in the candidate' : x)) : f.fixedIn;
     }

@@ -30,6 +30,7 @@ type Env = Record<string, string | undefined>;
  */
 export function trackersFor(tracker: Tracker, uatRepo: string, env: Env, fetchImpl: typeof fetch = fetch): Trackers {
   const linear = env.LINEAR_API_KEY ? linearClient(env.LINEAR_API_KEY, fetchImpl) : null;
+  const is = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   // One tracker per repository for the whole run: it keeps two writes a second apart.
   const once = (make: (r: string) => LinearClient | null) => {
     const made = new Map<string, LinearClient | null>();
@@ -41,12 +42,11 @@ export function trackersFor(tracker: Tracker, uatRepo: string, env: Env, fetchIm
   };
   if (tracker === 'linear') {
     const github = once((r) => {
-      const token = r === uatRepo ? env.GH_TOKEN : env.DOWNSTREAM_TOKEN;
+      const token = is(r, uatRepo) ? env.GH_TOKEN : env.DOWNSTREAM_TOKEN;
       return token ? githubTracker(r, token, { fetchImpl, trustAll: true }) : null;
     });
     return { main: linear ?? offlineTracker(), github, dryBecause: linear ? undefined : 'LINEAR_API_KEY is not set' };
   }
-  const is = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const tokenFor = (r: string): string | undefined =>
     (is(r, uatRepo) ? env.GH_TOKEN : is(r, RELEASE_REPO) ? env.ISSUES_TOKEN : is(r, SECURITY_REPO) ? env.SECURITY_ISSUES_TOKEN : env.DOWNSTREAM_TOKEN) || undefined;
   // A linked issue elsewhere: read with its own token, or with none. A package's token stays with its package.
@@ -54,7 +54,7 @@ export function trackersFor(tracker: Tracker, uatRepo: string, env: Env, fetchIm
   const github = once((r) => {
     const token = tokenFor(r);
     if (!token) return null;
-    const t = githubTracker(r, token, { fetchImpl, tokenFor: linkedToken, privateOnly: is(r, SECURITY_REPO) });
+    const t = githubTracker(r, token, { fetchImpl, tokenFor: linkedToken, privateOnly: is(r, SECURITY_REPO), personal: !is(r, uatRepo) });
     return is(r, RELEASE_REPO) ? withLinear(t, linear) : t;
   });
   const anyToken = [env.GH_TOKEN, env.ISSUES_TOKEN, env.SECURITY_ISSUES_TOKEN].some(Boolean);
