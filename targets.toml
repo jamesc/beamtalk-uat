@@ -956,17 +956,17 @@ issues = ["BT-5667", "BT-5877"]
 
 [[test]]
 id = "journeys/j3-packages.test.ts::J3: a registry package serves HTTP from new --app, through deps update and a warm rebuild, and stops cleanly"
-status = "incubating"
+status = "blocking"
 targets = ["linux-x86_64"]
 otp = ["min"]
 notes = ["new --app, deps add buccaneer (real registry), lockfile pins the closure, build --warnings-as-errors, run . serves GET / on $PORT, stop leaves nothing, deps update, warm rebuild"]
-# Red on 0.6.0-edge+afff161: run . drops $PORT (BT-5389); deps add pins only the direct dep (BT-5390);
+# Was red, before it graduated, on 0.6.0-edge+afff161: run . drops $PORT (BT-5389); deps add pins only the direct dep (BT-5390);
 # build after run . recompiles everything (BT-5391).
 issues = ["BT-5389", "BT-5390", "BT-5391", "BT-6201", "BT-6373"]
 
 [[test]]
 id = "journeys/j3-packages.test.ts::J3: offline, a locked project builds from cache and an unlocked deps add fails clearly"
-status = "incubating"
+status = "blocking"
 targets = ["linux-x86_64"]
 otp = ["min"]
 notes = ["HTTPS_PROXY (and every other proxy variable) at a dead port: build --force from the project's dependency cache; deps add of an uncached package fails naming it and the network"]
@@ -1703,15 +1703,13 @@ issues = ["BT-6429"]
 # J6 framing (BT-5414): what stays of j6-interim when it goes.
 [[test]]
 id = "journeys/j6-framing.test.ts::J6 framing: beamtalk-lsp over hand-rolled Content-Length framing answers hover, completion, definition and documentSymbol"
-status = "incubating"
-status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 
 [[test]]
 id = "journeys/j6-framing.test.ts::J6 framing: beamtalk-mcp over hand-rolled newline framing evaluates in the live workspace, with the project loaded"
-status = "incubating"
-status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+status = "blocking"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 
@@ -2602,114 +2600,128 @@ issues = ["BT-5405"]
 
 [[test]]
 id = "bench/perf.test.ts::compile.cold: build --force of hello_web and its registry deps, offline"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::compile.warm: build of hello_web after editing one source file, offline"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lifecycle.new_build_test: new, build and test a fresh project"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::repl.startup: from `beamtalk repl` to the first prompt, no workspace running"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::repl.eval_rtt: one evaluation in a REPL on a running workspace"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::release.start: from bin/<name> foreground to the first answered ping"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407", "BT-7254"]
 
 [[test]]
 id = "bench/perf.test.ts::actor.throughput: 100000 casts to one actor, then a sync send"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::actor.latency: 10000 sync sends to one actor"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::cluster.send: 1000 sync sends to an actor on another node"
+status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
 # Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 # Its baseline is recorded unavailable while the baseline release predates BT-5408 (< 0.7.0):
 # lib/bench.ts CLUSTER_SEND_BASELINE_SINCE (owner decision on BT-5657, option a).
-status = "incubating"
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::registry.resolve.cold: deps add buccaneer with an empty cache"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::registry.resolve.warm: deps add buccaneer with the cache already filled"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lsp.hover: hover on a class name"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lsp.completion: completion inside a method body"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
 
 [[test]]
 id = "bench/perf.test.ts::lsp.definition: go to the definition of a class"
-# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 status = "incubating"
+status_by_target = { linux-x86_64 = "blocking", macos-arm64 = "blocking" }
+# Gated on the ratio to the previous release (BT-5407); runs only in perf.yml ([[perf.leg]]).
 targets = ["linux-x86_64", "macos-arm64", "macos-x86_64"]
 otp = ["min", "max"]
 issues = ["BT-5407"]
