@@ -1944,7 +1944,7 @@ issues = ["BT-5970"]
 
 [[test]]
 id = "editors/vsix.test.ts::the candidate .vsix, installed in VS Code, gets a diagnostic for a broken .bt file from the bundle's LSP"
-status = "incubating"
+status = "blocking"
 targets = ["linux-x86_64", "macos-arm64"]
 otp = ["min", "max"]
 channels = ["nightly", "release"]
@@ -2445,7 +2445,7 @@ issues = ["BT-5422"]
 
 [[test]]
 id = "journeys/j7-liveview.test.ts::J7: the candidate IDE image (Linux, --network host) attaches to the installed workspace; eval, the System Browser and a method edited in the IDE are live in the workspace"
-status = "incubating"
+status = "blocking"
 # The candidate image runs on a Linux host only (--network host): the Linux variant of J7.
 targets = ["linux-x86_64"]
 otp = ["min", "max"]
